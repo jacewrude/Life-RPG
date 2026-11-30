@@ -4044,6 +4044,20 @@ function dayOrderRanks(d, dk) {
   });
   return map;
 }
+// Numbering a mission in TODAY'S ORDER should MOVE it, not just badge it.
+// Ordered missions lead, in the order they were numbered; everything else
+// keeps the order it already had, underneath them.
+function byDayOrder(ranks) {
+  return (x, y) => {
+    // dayOrderRanks gives a cleared mission rank 0 and renumbers the open ones
+    // from 1, so one you have finished leaves the running order and falls in
+    // with the unordered rest instead of holding the top spot all day.
+    const rx = ranks[x.id] > 0 ? ranks[x.id] : Infinity;
+    const ry = ranks[y.id] > 0 ? ranks[y.id] : Infinity;
+    if (rx !== ry) return rx - ry;
+    return (x.order ?? 0) - (y.order ?? 0);
+  };
+}
 // Insert so the mission lands on the rank actually tapped. The picker counts
 // only open missions, so walk past the cleared ones; a rank past the end just
 // means last, which is what makes a 20-button picker safe with three missions.
@@ -8458,44 +8472,23 @@ export default function App() {
                         padding:"9px 11px",borderRadius:BLOCK?0:11,
                         background:"rgba(255,255,255,0.03)",border:`1px solid ${LINE}`}}>
                       <span style={{fontSize:9,fontWeight:900,letterSpacing:1,color:FAINT,
-                        flexShrink:0}}>
+                        flex:1,minWidth:0}}>
                         ALSO TRACKING
-                      </span>
-                      {/* The quests themselves, as icons. Folded up it was a
-                          bare number, which told you how many were left but
-                          never WHICH — and knowing which is the whole reason
-                          to glance at a folded section. Cleared ones dim
-                          rather than disappearing, so the row does not jump
-                          about as the day goes on. */}
-                      <span style={{flex:1,minWidth:0,display:"flex",gap:3,
-                        alignItems:"center",overflow:"hidden"}}>
-                        {todayCasual.slice(0,8).map(t=>{
-                          const c = data.categories.find(x=>x.id===t.catId);
-                          const won = isWonOn(t, today);
-                          return (
-                            <span key={t.id} title={t.name}
-                              style={{fontSize:13,lineHeight:1,flexShrink:0,
-                                opacity: won ? 0.3 : 0.95,
-                                filter: won ? "grayscale(1)" : "none"}}>
-                              {iconFor(t, c)}
-                            </span>
-                          );
-                        })}
-                        {todayCasual.length > 8 && (
-                          <span style={{fontSize:9,fontWeight:900,color:FAINT,flexShrink:0}}>
-                            +{todayCasual.length - 8}
-                          </span>
-                        )}
                       </span>
                       <span style={{fontSize:10,fontWeight:900,color:DIM,flexShrink:0}}>
                         {done}/{todayCasual.length}
                       </span>
                       <span style={{fontSize:12,color:FAINT,fontWeight:900}}>{open?"▴":"▾"}</span>
                     </div>
-                    {open && (
+                    {open && (()=>{
+                      // Numbered missions rise to the top in their numbered
+                      // order; the rest keep the order they had below them.
+                      const shown = [...todayCasual].sort(byDayOrder(dayRanks));
+                      const ids = shown.map(x=>x.id);
+                      return (
                       <div style={{marginTop:9}}>
-                        {todayCasual.map(t=>(
-                          <div key={t.id}><QuestCard task={t} siblingIds={todayCasual.map(x=>x.id)}/></div>
+                        {shown.map(t=>(
+                          <div key={t.id}><QuestCard task={t} siblingIds={ids}/></div>
                         ))}
                         <div style={{fontSize:9,color:FAINT,fontWeight:700,lineHeight:1.5,
                           margin:"2px 2px 0"}}>
@@ -8503,7 +8496,8 @@ export default function App() {
                           MAKE ESSENTIAL to promote it, for today or for good.
                         </div>
                       </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 );
               })()}
