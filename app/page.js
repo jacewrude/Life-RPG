@@ -331,6 +331,7 @@ const QUEST_LAYOUTS = [
   { id:"scrolls", label:"SCROLLS", blurb:"Each mission as a sealed scroll. The rank is a wax seal, so the hardest ones look it." },
   { id:"path",    label:"PATH",    blurb:"A trail your character walks. Each mission is a stop; clearing one moves him on toward the gate." },
   { id:"focus",   label:"FOCUS",   blurb:"One mission at a time, full size. Swipe for the next. Nothing else on screen." },
+  { id:"village", label:"VILLAGE", blurb:"Your missions as a village you can walk around. Every one is a building; streaks raise it, neglect lets it go. Drag to look around, tap a building to log it." },
 ];
 const QUEST_LAYOUT_IDS = QUEST_LAYOUTS.map(l=>l.id);
 
@@ -1301,6 +1302,14 @@ function migrate(d) {
     // date -> list-of-numbers pairs survive a load: a junk entry here would
     // otherwise be read as "already settled" and quietly cancel a night's
     // charge, or be restored over a real standing.
+    // Which building this mission lives in, and where that building stands.
+    // Both are chosen for you until you choose otherwise, and both have to
+    // survive a load or the village rearranges itself every morning.
+    building: VILLAGE_TYPE_IDS.includes(t.building) ? t.building : null,
+    plot: (t.plot && Number.isFinite(Number(t.plot.c)) && Number.isFinite(Number(t.plot.r)))
+      ? { c: Math.max(0, Math.min(VILLAGE_COLS-1, Math.round(Number(t.plot.c)))),
+          r: Math.max(0, Math.min(VILLAGE_ROWS-1, Math.round(Number(t.plot.r)))) }
+      : null,
     slipDemoted: (()=>{
       const src = t.slipDemoted;
       if (!src || typeof src !== "object" || Array.isArray(src)) return {};
@@ -3361,6 +3370,635 @@ function rankWeight(task, essential) {
   };
 }
 
+// ── THE VILLAGE ─────────────────────────────────────────────────────────────
+// An isometric village where every mission is a building. Streaks raise a
+// building's level, neglect shows as disrepair, and clearing a mission from
+// here is the same completion as clearing it from a list.
+//
+// The geometry is a 2:1 diamond grid, which is what makes a plane of tiles
+// read as ground seen at an angle. Everything below is pure: it takes a tile,
+// a level and a condition and returns SVG, so it can be tested without a DOM.
+// Isometric village renderer, prototyped standalone so the art can be got
+// right before any of it is wired into the app.
+//
+// Screen position of a tile. The 2:1 diamond is the classic isometric ratio —
+// it is what makes a grid read as ground seen at an angle rather than a table.
+const TW = 64, TH = 32;
+const sx = (c, r) => (c - r) * (TW / 2);
+const sy = (c, r) => (c + r) * (TH / 2);
+
+// A diamond, as an SVG path, centred on the tile's top-left anchor.
+function tilePath(c, r) {
+  const x = sx(c, r), y = sy(c, r);
+  return `M ${x} ${y + TH/2} L ${x + TW/2} ${y} L ${x + TW} ${y + TH/2} L ${x + TW/2} ${y + TH} Z`;
+}
+
+// ── colour helpers ─────────────────────────────────────────────────────────
+function isoShade(hex, pct) {
+  const n = parseInt(hex.slice(1), 16);
+  let r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  const f = pct / 100;
+  r = Math.round(f < 0 ? r * (1 + f) : r + (255 - r) * f);
+  g = Math.round(f < 0 ? g * (1 + f) : g + (255 - g) * f);
+  b = Math.round(f < 0 ? b * (1 + f) : b + (255 - b) * f);
+  return "#" + ((r << 16) | (g << 8) | b).toString(16).padStart(6, "0");
+}
+
+// ── a building ─────────────────────────────────────────────────────────────
+// Drawn as a box standing on its tile: a top face (diamond) and two side faces
+// (parallelograms). The left face is darker than the right so the whole village
+// is lit from one direction and the boxes read as solid.
+// `lift` raises the whole box off the ground, which is how a storey SITS ON
+// the one below it. Growing `h` instead draws every storey from the ground up,
+// and with a growing inset that produces a stepped ziggurat rather than a tower.
+function box(c, r, { w = 1, d = 1, h = 26, color = "#8a6a44", roof = null, inset = 6, lift = 0 }) {
+  // The footprint's four ground corners, in screen space.
+  const x0 = sx(c, r) + TW/2, y0 = sy(c, r) + TH/2;              // north corner
+  const ex = (TW/2) * w, ey = (TH/2) * w;                         // east edge
+  const gx = -(TW/2) * d, gy = (TH/2) * d;                        // south edge
+  const N = [x0, y0];
+  const E = [x0 + ex, y0 + ey];
+  const S = [x0 + ex + gx, y0 + ey + gy];
+  const W = [x0 + gx, y0 + gy];
+  // Pull the walls in from the tile edge so buildings do not touch.
+  const k = inset / TW;
+  const lerp = (a, b, t) => [a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t];
+  const cen = [(N[0]+S[0])/2, (N[1]+S[1])/2];
+  const n = lerp(N, cen, k), e = lerp(E, cen, k), s = lerp(S, cen, k), w2 = lerp(W, cen, k);
+  // the box's own floor and ceiling, both raised by `lift`
+  const dn = (p) => [p[0], p[1] - lift];
+  const up = (p) => [p[0], p[1] - lift - h];
+  const P = (pts) => pts.map(p=>p.join(",")).join(" ");
+  const parts = [];
+  // left wall (facing south-west), right wall (facing south-east), then the top
+  parts.push(`<polygon points="${P([dn(w2), dn(s), up(s), up(w2)])}" fill="${isoShade(color,-34)}"/>`);
+  parts.push(`<polygon points="${P([dn(s), dn(e), up(e), up(s)])}" fill="${isoShade(color,-14)}"/>`);
+  parts.push(`<polygon points="${P([up(n), up(e), up(s), up(w2)])}" fill="${roof || isoShade(color, 16)}"/>`);
+  // `ceil` is where the next storey starts: this box's lift plus its height.
+  return { svg: parts.join(""), top: { n: up(n), e: up(e), s: up(s), w: up(w2) },
+           h, ceil: lift + h };
+}
+
+// A pitched roof sitting on top of a box: a ridge running north-east.
+function roofPitch(top, { rise = 14, color = "#8d3b2f" }) {
+  const { n, e, s, w } = top;
+  const midNE = [(n[0]+e[0])/2, (n[1]+e[1])/2 - rise];
+  const midSW = [(s[0]+w[0])/2, (s[1]+w[1])/2 - rise];
+  const P = (pts) => pts.map(p=>p.join(",")).join(" ");
+  return `<polygon points="${P([w, n, midNE, midSW])}" fill="${isoShade(color,-20)}"/>`
+       + `<polygon points="${P([n, e, midSW, midNE])}" fill="${color}"/>`
+       + `<polygon points="${P([e, s, midSW])}" fill="${isoShade(color,-34)}"/>`
+       + `<polygon points="${P([s, w, midSW])}" fill="${isoShade(color,-44)}"/>`;
+}
+
+function shadow(c, r, w = 1, d = 1) {
+  const x0 = sx(c, r) + TW/2, y0 = sy(c, r) + TH/2;
+  const pts = [[x0, y0], [x0 + (TW/2)*w, y0 + (TH/2)*w],
+               [x0 + (TW/2)*w - (TW/2)*d, y0 + (TH/2)*w + (TH/2)*d],
+               [x0 - (TW/2)*d, y0 + (TH/2)*d]];
+  return `<polygon points="${pts.map(p=>p.join(",")).join(" ")}" fill="rgba(0,0,0,0.26)"/>`;
+}
+
+
+const P = (pts) => pts.map(p=>p.join(",")).join(" ");
+
+// The Will of Fire mark, drawn so it needs no font anywhere.
+function flame(cx, cy, h, color) {
+  const w = h * 0.62;
+  return `<path d="M ${cx} ${cy - h*0.52}`
+    + ` C ${cx + w*0.52} ${cy - h*0.12}, ${cx + w*0.40} ${cy + h*0.34}, ${cx} ${cy + h*0.5}`
+    + ` C ${cx - w*0.40} ${cy + h*0.34}, ${cx - w*0.52} ${cy - h*0.12}, ${cx} ${cy - h*0.52} Z"`
+    + ` fill="${color}"/>`
+    + `<path d="M ${cx} ${cy - h*0.08}`
+    + ` C ${cx + w*0.26} ${cy + h*0.12}, ${cx + w*0.20} ${cy + h*0.34}, ${cx} ${cy + h*0.44}`
+    + ` C ${cx - w*0.20} ${cy + h*0.34}, ${cx - w*0.26} ${cy + h*0.12}, ${cx} ${cy - h*0.08} Z"`
+    + ` fill="${isoShade(color, 42)}"/>`;
+}
+
+// ── BUILDING RECIPES ───────────────────────────────────────────────────────
+// Each takes its tile, a level 1-5 and a condition 0-1 (1 = kept up, 0 = let go)
+// and returns SVG. Level changes the SHAPE — storeys, a tower, a banner — not
+// just the colour, because a recolour does not feel like an upgrade.
+const VB = {};
+
+VB.tower = (c, r, lv, cond) => {          // Hokage Tower — the centre of it all
+  const base = cond > 0.5 ? "#d9534a" : "#9b5f58";
+  const wall = cond > 0.5 ? "#e8ddc8" : "#b9b2a4";
+  let s = shadow(c, r, 2, 2);
+  // Storeys, each sitting on the ceiling of the one below and stepped in a
+  // little, so it tapers like a tower instead of stepping like a pyramid.
+  const storeys = 1 + Math.min(3, Math.floor((lv - 1) / 1.4));
+  let lift = 0, top = null;
+  for (let i = 0; i < storeys; i++) {
+    const bx = box(c, r, { w:2, d:2, h: i === 0 ? 16 : 11,
+      color: wall, roof: isoShade(wall,-10), inset: 9 + i*4, lift });
+    s += bx.svg; lift = bx.ceil; top = bx.top;
+  }
+  s += roofPitch(top, { rise: 9, color: base });
+  if (lv >= 3) {   // the fire emblem, once it is earned
+    // Drawn, not typed. A CJK glyph depends on a font being present, and the
+    // one place this must never fail is the centre of the village.
+    const cx = (top.n[0]+top.s[0])/2, cy = (top.n[1]+top.s[1])/2 - 7;
+    const rr = 6 + lv*0.7;
+    s += `<circle cx="${cx}" cy="${cy}" r="${rr}" fill="#f2e9d2" stroke="${isoShade(base,-30)}" stroke-width="1.6"/>`;
+    s += flame(cx, cy, rr*1.25, base);
+  }
+  return s;
+};
+
+VB.academy = (c, r, lv, cond) => {        // Ninja Academy — a long hall
+  const col = cond > 0.5 ? "#c49a63" : "#8d7a5e";
+  let s = shadow(c, r, 2, 1);
+  const b1 = box(c, r, { w:2, d:1, h:11 + lv*1.4, color:col, inset:7 });
+  s += b1.svg + roofPitch(b1.top, { rise: 8 + lv, color: cond > 0.5 ? "#3f6d8c" : "#5a6a74" });
+  if (lv >= 2) {  // a second wing
+    const b2 = box(c, r+1, { w:1, d:1, h:9 + lv*0.8, color:col, inset:8 });
+    s += shadow(c, r+1, 1, 1) + b2.svg + roofPitch(b2.top, { rise: 8, color: cond > 0.5 ? "#3f6d8c" : "#5a6a74" });
+  }
+  if (lv >= 4) {  // training posts out front
+    const x = sx(c+2, r) + TW/2, y = sy(c+2, r) + TH/2;
+    for (let i=0;i<3;i++) s += `<rect x="${x-3+i*9}" y="${y-16-i*2}" width="4" height="17" rx="1.5" fill="#6b5436"/>`;
+  }
+  return s;
+};
+
+VB.spring = (c, r, lv, cond) => {         // Chakra Spring — the collector
+  const water = cond > 0.5 ? "#49b6d6" : "#5c7f8a";
+  let s = shadow(c, r, 1, 1);
+  const b1 = box(c, r, { w:1, d:1, h:9, color:"#8e8a82", roof:"#a6a29a", inset:10 });
+  s += b1.svg;
+  const { n, e, s: so, w } = b1.top;
+  const cx = (n[0]+so[0])/2, cy = (n[1]+so[1])/2;
+  s += `<ellipse cx="${cx}" cy="${cy}" rx="${13}" ry="${6.5}" fill="${water}"/>`;
+  s += `<ellipse cx="${cx}" cy="${cy-1}" rx="${8}" ry="${4}" fill="${isoShade(water,24)}"/>`;
+  // the fill level IS the level
+  for (let i=0;i<lv;i++) {
+    s += `<circle cx="${cx - 6 + i*3.4}" cy="${cy - 9 - i*4.5}" r="${2.6 - i*0.25}" fill="${isoShade(water,38)}" opacity="${0.85 - i*0.1}"/>`;
+  }
+  return s;
+};
+
+VB.library = (c, r, lv, cond) => {        // Scroll Library
+  const col = cond > 0.5 ? "#9c6f4a" : "#7d6a56";
+  let s = shadow(c, r, 1, 2);
+  const b1 = box(c, r, { w:1, d:2, h:12 + lv*1.6, color:col, inset:7 });
+  s += b1.svg + roofPitch(b1.top, { rise: 7 + lv*0.7, color: cond > 0.5 ? "#5e4a7a" : "#5d5668" });
+  if (lv >= 3) {   // scrolls stacked on the balcony
+    const { n, e } = b1.top;
+    for (let i=0;i<Math.min(4,lv);i++)
+      s += `<rect x="${n[0]-4+i*6}" y="${n[1]-6}" width="5" height="9" rx="2.5" fill="#efe3c4" stroke="#b9a884"/>`;
+  }
+  return s;
+};
+
+VB.onsen = (c, r, lv, cond) => {          // Onsen — tied to downtime
+  const water = cond > 0.5 ? "#7fd4c8" : "#6f8f8a";
+  let s = shadow(c, r, 2, 1);
+  const rim = box(c, r, { w:2, d:1, h:7, color:"#7d7368", roof:"#8f857a", inset:9 });
+  s += rim.svg;
+  const { n, s: so } = rim.top;
+  const cx = (n[0]+so[0])/2, cy = (n[1]+so[1])/2;
+  s += `<ellipse cx="${cx}" cy="${cy}" rx="24" ry="11" fill="${water}"/>`;
+  s += `<ellipse cx="${cx}" cy="${cy-1}" rx="17" ry="7" fill="${isoShade(water,20)}"/>`;
+  for (let i=0;i<2+lv;i++)   // steam
+    s += `<ellipse cx="${cx-14+i*7}" cy="${cy-13-(i%3)*7}" rx="${5-(i%3)}" ry="${3-(i%3)*0.6}" fill="#ffffff" opacity="${0.26-(i%3)*0.06}"/>`;
+  return s;
+};
+
+VB.ramen = (c, r, lv, cond) => {          // Ichiraku — morale
+  const col = cond > 0.5 ? "#c8603e" : "#8e6a5c";
+  let s = shadow(c, r, 1, 1);
+  const b1 = box(c, r, { w:1, d:1, h:10 + lv*0.7, color:"#cdb189", inset:9 });
+  s += b1.svg;
+  const { n, e, s: so, w } = b1.top;
+  // the noren curtain
+  s += `<polygon points="${P([n, e, [e[0], e[1]+9], [n[0], n[1]+9]])}" fill="${col}"/>`;
+  s += `<polygon points="${P([[n[0],n[1]+2],[e[0],e[1]+2],[e[0],e[1]+4],[n[0],n[1]+4]])}" fill="#f2e2c6"/>`;
+  s += roofPitch(b1.top, { rise: 7, color: "#6b5d49" });
+  return s;
+};
+
+VB.memorial = (c, r, lv, cond) => {       // Memorial Stone — forbidden missions
+  const stone = cond > 0.5 ? "#8f9aa4" : "#6d737a";
+  let s = shadow(c, r, 1, 1);
+  const x = sx(c, r) + TW/2, y = sy(c, r) + TH/2;
+  s += `<polygon points="${P([[x-13,y+5],[x,y-1],[x+13,y+5],[x,y+11]])}" fill="${isoShade(stone,-28)}"/>`;
+  s += `<polygon points="${P([[x-11,y+4],[x-5,y-16-lv*2],[x+5,y-16-lv*2],[x+11,y+4],[x,y+9]])}" fill="${stone}"/>`;
+  s += `<polygon points="${P([[x,y+9],[x+11,y+4],[x+5,y-16-lv*2],[x,y-13-lv*2]])}" fill="${isoShade(stone,-22)}"/>`;
+  return s;
+};
+
+VB.watchtower = (c, r, lv, cond) => {
+  const col = cond > 0.5 ? "#9a8c6e" : "#7b7363";
+  let s = shadow(c, r, 1, 1);
+  const b1 = box(c, r, { w:1, d:1, h:16 + lv*3, color:col, inset:13 });
+  s += b1.svg + roofPitch(b1.top, { rise: 8, color: cond > 0.5 ? "#4b6b4e" : "#55604f" });
+  return s;
+};
+
+// The screen centre of a w x d footprint. Anchoring an overlay to the tile's
+// corner instead put every label off to one side and made it look like it
+// belonged to the building next door.
+function centre(c, r, w = 1, d = 1) {
+  const nx = sx(c, r) + TW/2, ny = sy(c, r) + TH/2;
+  return [ nx + (TW/2) * (w - d) / 2, ny + (TH/2) * (w + d) / 2 ];
+}
+
+// ── DISREPAIR ──────────────────────────────────────────────────────────────
+// A building that has been let go must be obviously let go. A duller colour is
+// not enough — at a glance a dull building just looks like a different
+// building. So neglect adds THINGS: boards come loose, weeds come up, and a
+// warning pip sits over it. All of it comes off, instantly, when you log.
+function disrepair(c, r, cond, h, w = 1, d = 1) {
+  if (cond > 0.66) return "";
+  const [x, y] = centre(c, r, w, d);
+  const bad = 1 - cond;            // 0 fine .. 1 derelict
+  let s = "";
+  // weeds creeping over the footprint
+  const weeds = Math.round(bad * 6);
+  for (let i = 0; i < weeds; i++) {
+    const a = (i * 2.399) % (Math.PI * 2);
+    const wx = x + Math.cos(a) * 20, wy = y + Math.sin(a) * 10 + 3;
+    s += `<path d="M ${wx} ${wy} q 1.5 -5 0.5 -8 M ${wx} ${wy} q -2 -4 -3 -6.5" `
+      + `stroke="#6d8a3f" stroke-width="1.6" fill="none" stroke-linecap="round" opacity="0.85"/>`;
+  }
+  // a board hanging loose off the near wall
+  if (bad > 0.45) {
+    s += `<polygon points="${x-6},${y-h*0.45} ${x+2},${y-h*0.52} ${x+3},${y-h*0.30} ${x-5},${y-h*0.23}" `
+      + `fill="#6b5436" transform="rotate(14 ${x} ${y - h*0.4})"/>`;
+  }
+  // and a pip, so you can find it without hunting
+  if (bad > 0.33) {
+    s += `<circle cx="${x}" cy="${y - h - 13}" r="7.5" fill="#1a1115" stroke="#ff6b4a" stroke-width="1.6"/>`;
+    s += `<rect x="${x-1}" y="${y-h-17}" width="2" height="5.5" rx="1" fill="#ff6b4a"/>`;
+    s += `<circle cx="${x}" cy="${y-h-9.6}" r="1.2" fill="#ff6b4a"/>`;
+  }
+  return s;
+}
+
+// ── THE PIP ────────────────────────────────────────────────────────────────
+// Clash does not caption every building, and neither should this: a village
+// captioned on every roof is a list with extra steps. The pip is just the
+// level, small, and a warning ring when the building is asking for attention.
+// The NAME belongs on tap, where there is room for it.
+function pip(c, r, h, lv, accent, due, w = 1, d = 1) {
+  const [x, y0] = centre(c, r, w, d);
+  const y = y0 - h - 9;
+  let s = "";
+  if (due) {
+    // The call to action, not decoration — it gets the loud treatment.
+    s += `<circle cx="${x}" cy="${y}" r="9.5" fill="#1a1115" stroke="#ff6b4a" stroke-width="1.8"/>`;
+    s += `<rect x="${x-1.2}" y="${y-5}" width="2.4" height="6" rx="1.2" fill="#ff6b4a"/>`;
+    s += `<circle cx="${x}" cy="${y+3.4}" r="1.4" fill="#ff6b4a"/>`;
+    return s;
+  }
+  s += `<circle cx="${x}" cy="${y}" r="7.6" fill="rgba(10,12,18,0.86)" stroke="${accent}" stroke-width="1.5"/>`;
+  s += `<text x="${x}" y="${y + 3}" font-size="9" font-weight="900" text-anchor="middle"`
+    + ` fill="${accent}" font-family="sans-serif">${lv}</text>`;
+  return s;
+}
+
+// ── GROUND ─────────────────────────────────────────────────────────────────
+// Environment tiers: the ground itself improves as the village is kept up.
+const GROUND = [
+  { name:"DUST",   base:"#6e6150", alt:"#655a4b" },
+  { name:"SCRUB",  base:"#5f6b4a", alt:"#586343" },
+  { name:"GRASS",  base:"#4f7a45", alt:"#487040" },
+  { name:"GARDEN", base:"#47854a", alt:"#3f7b44" },
+  { name:"STONE",  base:"#5c7f52", alt:"#6d7a63" },
+];
+
+
+
+// ── THE REST OF THE CATALOGUE ──────────────────────────────────────────────
+VB.mine = (c, r, lv, cond) => {           // Ore Mine — a collector, like a gold mine
+  const rock = cond > 0.5 ? "#8a8176" : "#726c64";
+  let s = shadow(c, r, 1, 1);
+  const b1 = box(c, r, { w:1, d:1, h:8, color:rock, roof:isoShade(rock,12), inset:10 });
+  s += b1.svg;
+  const [x, y] = centre(c, r, 1, 1);
+  // the headframe, taller as it levels
+  const hh = 10 + lv*3;
+  s += `<path d="M ${x-9} ${y-8} L ${x} ${y-8-hh} L ${x+9} ${y-8} Z" fill="none" stroke="${isoShade(rock,-30)}" stroke-width="2.4"/>`;
+  s += `<rect x="${x-1.4}" y="${y-8-hh}" width="2.8" height="${hh*0.55}" fill="${isoShade(rock,-36)}"/>`;
+  for (let i=0;i<Math.min(4,lv);i++)   // ore heaped beside it
+    s += `<circle cx="${x+10+((i%2)*5)}" cy="${y-2-Math.floor(i/2)*4}" r="3.1" fill="${cond>0.5?"#c9a24a":"#8e8058"}"/>`;
+  return s;
+};
+
+VB.storehouse = (c, r, lv, cond) => {     // Storehouse — a HUB, several missions
+  const col = cond > 0.5 ? "#a8884f" : "#847558";
+  let s = shadow(c, r, 2, 2);
+  const b1 = box(c, r, { w:2, d:2, h:13 + lv*2, color:col, inset:8 });
+  s += b1.svg + roofPitch(b1.top, { rise: 9 + lv, color: cond > 0.5 ? "#7a5236" : "#64584a" });
+  // barrels against the wall — one per level
+  const [x, y] = centre(c, r, 2, 2);
+  for (let i=0;i<Math.min(5,lv);i++)
+    s += `<ellipse cx="${x-18+i*9}" cy="${y+10}" rx="3.6" ry="4.6" fill="${isoShade(col,-16)}" stroke="${isoShade(col,-40)}" stroke-width="0.8"/>`;
+  return s;
+};
+
+VB.barracks = (c, r, lv, cond) => {       // Barracks — a HUB
+  const col = cond > 0.5 ? "#7d6f58" : "#6b6557";
+  let s = shadow(c, r, 2, 1);
+  const b1 = box(c, r, { w:2, d:1, h:12 + lv*1.6, color:col, inset:8 });
+  s += b1.svg + roofPitch(b1.top, { rise: 7 + lv*0.6, color: cond > 0.5 ? "#4a5a46" : "#525648" });
+  const [x, y] = centre(c, r, 2, 1);
+  for (let i=0;i<Math.min(4,lv);i++)     // spears racked outside
+    s += `<path d="M ${x-14+i*8} ${y+8} l 2 -17" stroke="${isoShade(col,-42)}" stroke-width="1.8" stroke-linecap="round"/>`;
+  return s;
+};
+
+VB.workshop = (c, r, lv, cond) => {       // Seal Workshop — a HUB
+  const col = cond > 0.5 ? "#6f5b7d" : "#625a68";
+  let s = shadow(c, r, 1, 1);
+  const b1 = box(c, r, { w:1, d:1, h:12 + lv*2, color:col, inset:9 });
+  s += b1.svg + roofPitch(b1.top, { rise: 8, color: cond > 0.5 ? "#4a3a60" : "#4c4653" });
+  const [x, y] = centre(c, r, 1, 1);
+  if (lv >= 2) s += `<circle cx="${x}" cy="${y - 14 - lv*2}" r="${3 + lv}" fill="none" stroke="${cond>0.5?"#c9a0ff":"#8a8294"}" stroke-width="1.6" opacity="0.9"/>`;
+  if (lv >= 4) s += `<circle cx="${x}" cy="${y - 14 - lv*2}" r="${1.6 + lv*0.5}" fill="${cond>0.5?"#c9a0ff":"#8a8294"}" opacity="0.65"/>`;
+  return s;
+};
+
+VB.compound = (c, r, lv, cond) => {       // Clan Compound — a HUB
+  const col = cond > 0.5 ? "#8d5f52" : "#75615a";
+  let s = shadow(c, r, 2, 2);
+  const b1 = box(c, r, { w:2, d:2, h:11 + lv, color:col, inset:7 });
+  s += b1.svg + roofPitch(b1.top, { rise: 10 + lv, color: cond > 0.5 ? "#5e3a34" : "#55474a" });
+  const [x, y] = centre(c, r, 2, 2);
+  if (lv >= 3) {    // the clan fan
+    s += `<path d="M ${x} ${y-24-lv} l 8 11 l -16 0 Z" fill="${cond>0.5?"#d8584a":"#8f6d66"}"/>`;
+    s += `<path d="M ${x} ${y-24-lv} l 8 11 l -8 0 Z" fill="#f0e6d6"/>`;
+  }
+  return s;
+};
+
+VB.hospital = (c, r, lv, cond) => {       // Medical Corps
+  const col = cond > 0.5 ? "#dcd8d0" : "#aaa69e";
+  let s = shadow(c, r, 2, 1);
+  const b1 = box(c, r, { w:2, d:1, h:13 + lv*2, color:col, inset:8 });
+  s += b1.svg + roofPitch(b1.top, { rise: 7, color: cond > 0.5 ? "#8fb6a8" : "#7f8c88" });
+  const [x, y] = centre(c, r, 2, 1);
+  const g = cond > 0.5 ? "#4fae82" : "#6f8a7c";
+  s += `<rect x="${x-2.2}" y="${y-18-lv*2}" width="4.4" height="12" rx="1" fill="${g}"/>`;
+  s += `<rect x="${x-6}" y="${y-14-lv*2}" width="12" height="4.4" rx="1" fill="${g}"/>`;
+  return s;
+};
+
+VB.shrine = (c, r, lv, cond) => {         // Sannin Shrine
+  const col = cond > 0.5 ? "#c2543f" : "#8d6257";
+  let s = shadow(c, r, 1, 1);
+  const [x, y] = centre(c, r, 1, 1);
+  const hh = 16 + lv*2;
+  // a torii
+  s += `<rect x="${x-11}" y="${y-hh}" width="3.4" height="${hh}" fill="${isoShade(col,-24)}"/>`;
+  s += `<rect x="${x+7.6}" y="${y-hh}" width="3.4" height="${hh}" fill="${col}"/>`;
+  s += `<rect x="${x-15}" y="${y-hh-5}" width="30" height="4" rx="1.6" fill="${col}"/>`;
+  s += `<rect x="${x-12}" y="${y-hh+2.5}" width="24" height="3" rx="1.2" fill="${isoShade(col,-14)}"/>`;
+  if (lv >= 3) for (let i=0;i<Math.min(3,lv-2);i++)   // lanterns
+    s += `<circle cx="${x-9+i*9}" cy="${y-hh-10}" r="2.6" fill="${cond>0.5?"#ffd27a":"#9a9183"}"/>`;
+  return s;
+};
+
+VB.gate = (c, r, lv, cond) => {           // Village Gate
+  const col = cond > 0.5 ? "#8a6a44" : "#736354";
+  let s = shadow(c, r, 1, 2);
+  const [x, y] = centre(c, r, 1, 2);
+  const hh = 20 + lv*3;
+  s += `<rect x="${x-20}" y="${y-hh}" width="6" height="${hh}" fill="${isoShade(col,-28)}"/>`;
+  s += `<rect x="${x+14}" y="${y-hh}" width="6" height="${hh}" fill="${col}"/>`;
+  s += `<rect x="${x-24}" y="${y-hh-7}" width="48" height="7" rx="2" fill="${isoShade(col,10)}"/>`;
+  if (lv >= 2) s += `<rect x="${x-14}" y="${y-hh*0.72}" width="28" height="${hh*0.72}" fill="${isoShade(col,-40)}"/>`;
+  return s;
+};
+
+VB.dojo = (c, r, lv, cond) => {           // Dojo — training missions
+  const col = cond > 0.5 ? "#9c7d52" : "#7c6d58";
+  let s = shadow(c, r, 2, 2);
+  const b1 = box(c, r, { w:2, d:2, h:10 + lv*1.4, color:col, inset:9 });
+  s += b1.svg + roofPitch(b1.top, { rise: 12 + lv*1.2, color: cond > 0.5 ? "#4a5f74" : "#55606a" });
+  const [x, y] = centre(c, r, 2, 2);
+  if (lv >= 2) for (let i=0;i<Math.min(3,lv-1);i++)   // makiwara posts
+    s += `<rect x="${x-16+i*13}" y="${y+2}" width="4.4" height="14" rx="2" fill="#6b5436"/>`;
+  return s;
+};
+
+VB.wall = (c, r, lv, cond) => {           // a stretch of village wall
+  const col = cond > 0.5 ? "#8e8a7e" : "#767267";
+  const b1 = box(c, r, { w:1, d:1, h:7 + lv*1.6, color:col, roof:isoShade(col,14), inset:4 });
+  return shadow(c, r, 1, 1) + b1.svg;
+};
+
+VB.carpenter = (c, r, lv, cond) => {      // Carpenter's Hut
+  const col = cond > 0.5 ? "#a37d4f" : "#80705a";
+  let s = shadow(c, r, 1, 1);
+  const b1 = box(c, r, { w:1, d:1, h:10 + lv, color:col, inset:11 });
+  s += b1.svg + roofPitch(b1.top, { rise: 7, color: cond > 0.5 ? "#7b4f32" : "#645647" });
+  const [x, y] = centre(c, r, 1, 1);
+  s += `<path d="M ${x+9} ${y-2} l 7 -9" stroke="${isoShade(col,-40)}" stroke-width="2.2" stroke-linecap="round"/>`;
+  return s;
+};
+
+VB.grounds = (c, r, lv, cond) => {        // Training Grounds — a HUB, flat
+  const dirt = cond > 0.5 ? "#8a7350" : "#73685a";
+  let s = "";
+  for (let i=0;i<2;i++) for (let j=0;j<2;j++)
+    s += `<path d="${tilePath(c+i, r+j)}" fill="${(i+j)%2?isoShade(dirt,-6):dirt}" stroke="${isoShade(dirt,-14)}" stroke-width="0.5"/>`;
+  const [x, y] = centre(c, r, 2, 2);
+  for (let i=0;i<Math.min(5,lv+1);i++)   // targets
+    s += `<circle cx="${x-20+i*10}" cy="${y-6}" r="4.2" fill="none" stroke="${cond>0.5?"#d6604a":"#8d7a72"}" stroke-width="1.8"/>`;
+  return s;
+};
+
+// ── THE CATALOGUE ──────────────────────────────────────────────────────────
+// Clash's roles, mapped to the village. `hub` marks a building several missions
+// can share — a place to send the odds and ends rather than giving every small
+// habit its own hut. `h` is the drawn height, which the pip and the disrepair
+// overlay both need; guessing it put every marker in the wrong place.
+const VILLAGE_TYPES = [
+  { id:"tower",     label:"Hokage Tower",   w:2, d:2, h:(lv)=>16+Math.min(3,Math.floor((lv-1)/1.4))*11+9, accent:"#ff8a5c", fixed:true,  blurb:"The heart of the village. Its level is your rank." },
+  { id:"dojo",      label:"Dojo",           w:2, d:2, h:(lv)=>10+lv*1.4+12+lv*1.2, accent:"#7fb2d6", blurb:"Training, lifting, anything physical." },
+  { id:"academy",   label:"Ninja Academy",  w:2, d:1, h:(lv)=>11+lv*1.4+8+lv,      accent:"#5ab0d6", blurb:"Learning a skill, practising a craft." },
+  { id:"library",   label:"Scroll Library", w:1, d:2, h:(lv)=>12+lv*1.6+7+lv*0.7,  accent:"#a98ad6", blurb:"Reading and study." },
+  { id:"spring",    label:"Chakra Spring",  w:1, d:1, h:()=>11,                    accent:"#49b6d6", blurb:"A collector. Fills as you keep it up." },
+  { id:"mine",      label:"Ore Mine",       w:1, d:1, h:(lv)=>18+lv*3,             accent:"#c9a24a", blurb:"A collector for the grind — applications, outreach, admin." },
+  { id:"hospital",  label:"Medical Corps",  w:2, d:1, h:(lv)=>13+lv*2+7,           accent:"#4fae82", blurb:"Sleep, food, anything you do to stay in one piece." },
+  { id:"onsen",     label:"Onsen",          w:2, d:1, h:()=>10,                    accent:"#7fd4c8", blurb:"Rest and downtime." },
+  { id:"ramen",     label:"Ichiraku",       w:1, d:1, h:(lv)=>10+lv*0.7+7,         accent:"#e2622a", blurb:"Small pleasures worth keeping." },
+  { id:"workshop",  label:"Seal Workshop",  w:1, d:1, h:(lv)=>12+lv*2+8,           accent:"#c9a0ff", hub:true, blurb:"A hub. Send several missions here." },
+  { id:"storehouse",label:"Storehouse",     w:2, d:2, h:(lv)=>13+lv*2+9+lv,        accent:"#a8884f", hub:true, blurb:"A hub for the odds and ends." },
+  { id:"barracks",  label:"Barracks",       w:2, d:1, h:(lv)=>12+lv*1.6+7+lv*0.6,  accent:"#8a9a6a", hub:true, blurb:"A hub for anything with a squad feel." },
+  { id:"grounds",   label:"Training Grounds",w:2,d:2, h:()=>8,                     accent:"#d6604a", hub:true, blurb:"A flat hub. Several missions, no walls." },
+  { id:"compound",  label:"Clan Compound",  w:2, d:2, h:(lv)=>11+lv+10+lv,         accent:"#d8584a", hub:true, blurb:"A hub for family and home." },
+  { id:"watchtower",label:"Watchtower",     w:1, d:1, h:(lv)=>16+lv*3+8,           accent:"#8fbf6a", blurb:"Keeping guard — a habit you hold rather than do." },
+  { id:"memorial",  label:"Memorial Stone", w:1, d:1, h:(lv)=>16+lv*2,             accent:"#8f9aa4", blurb:"For the forbidden. Stands clean as long as you hold out." },
+  { id:"shrine",    label:"Sannin Shrine",  w:1, d:1, h:(lv)=>16+lv*2+5,           accent:"#c2543f", blurb:"A streak you want in front of you." },
+  { id:"gate",      label:"Village Gate",   w:1, d:2, h:(lv)=>20+lv*3+7,           accent:"#8a6a44", blurb:"The way in and out." },
+  { id:"carpenter", label:"Carpenter's Hut",w:1, d:1, h:(lv)=>10+lv+7,             accent:"#a37d4f", blurb:"Fixing and making." },
+  { id:"wall",      label:"Village Wall",   w:1, d:1, h:(lv)=>7+lv*1.6,            accent:"#8e8a7e", deco:true, blurb:"Decoration. Walls off a district." },
+];
+const VILLAGE_TYPE_IDS = VILLAGE_TYPES.map(t=>t.id);
+const villageType = (id) => VILLAGE_TYPES.find(t=>t.id===id) || VILLAGE_TYPES[1];
+
+// Which building a mission gets if you never choose one. Guessing from the name
+// is better than dropping everything into one shed, and you can always move it.
+const VILLAGE_GUESS = [
+  [/gym|lift|weight|workout|train|run|cardio|exercise|push|squat|ab\b/i, "dojo"],
+  [/read|book|page|study|learn|course|class|lecture|revis/i,             "library"],
+  [/apply|applicat|job|resume|cv|outreach|cold|email|invoice|admin/i,    "mine"],
+  [/sleep|bed|water|eat|meal|cook|vitamin|stretch|walk|hygiene|teeth/i,  "hospital"],
+  [/rest|relax|game|watch|scroll|youtube|instagram|clash|tv/i,           "onsen"],
+  [/code|build|project|write|draw|design|practice|guitar|music/i,        "academy"],
+  [/clean|tidy|laundry|dish|chore|fix|repair|house/i,                    "carpenter"],
+  [/family|call|mom|dad|wife|kid|son|daughter|friend/i,                  "compound"],
+  [/pray|meditat|journal|gratitude|reflect/i,                            "shrine"],
+];
+function guessVillageType(task) {
+  if (!task) return "spring";
+  if (task.vice) return "memorial";          // the forbidden get the stone
+  const name = String(task.name || "");
+  for (const [re, id] of VILLAGE_GUESS) if (re.test(name)) return id;
+  return "spring";
+}
+
+// ── LEVEL AND CONDITION ────────────────────────────────────────────────────
+// A building's LEVEL is what you have built up: the streak. Its CONDITION is
+// whether you have kept it up lately. The two are deliberately different — a
+// long streak you have just broken should look like a fine building gone to
+// seed, not like a shack.
+const VILLAGE_LEVELS = [0, 3, 7, 14, 30];     // streak days for levels 1-5
+function villageLevel(streak) {
+  const s = Math.max(0, Number(streak) || 0);
+  let lv = 1;
+  for (let i = 0; i < VILLAGE_LEVELS.length; i++) if (s >= VILLAGE_LEVELS[i]) lv = i + 1;
+  return Math.min(5, lv);
+}
+// 1.0 the day you log, falling away over a week of silence. Weekly missions are
+// judged on their own clock, or every one of them would look derelict by Friday.
+function villageCondition(daysSince, graceDays) {
+  const g = Math.max(1, Number(graceDays) || 1);
+  const d = Math.max(0, Number(daysSince) || 0);
+  if (d <= g) return 1;
+  return Math.max(0, 1 - (d - g) / 6);
+}
+
+// ── THE GROUND PLAN ────────────────────────────────────────────────────────
+// Buildings claim the cells under them, so two can never share ground. Plots
+// are handed out in rings from the tower outward: the first missions land in
+// the middle, so a village with four buildings looks like a village rather
+// than four sheds scattered over a field.
+const VILLAGE_COLS = 17, VILLAGE_ROWS = 17;
+const VILLAGE_CENTRE = { c: 7, r: 7 };        // where the Hokage Tower stands
+
+function footprintCells(c, r, w, d) {
+  const out = [];
+  for (let i = 0; i < w; i++) for (let j = 0; j < d; j++) out.push((c+i) + "," + (r+j));
+  return out;
+}
+// A building claims a ring of ground around itself as well. The footprint alone
+// is not enough: roofs overhang their walls in this projection, so two
+// buildings on touching tiles have their roofs run into each other and the
+// village reads as one dark heap. The halo is claimed but never drawn.
+function haloCells(c, r, w, d) {
+  const out = [];
+  for (let i = -1; i <= w; i++) for (let j = -1; j <= d; j++) out.push((c+i) + "," + (r+j));
+  return out;
+}
+function fitsAt(taken, c, r, w, d) {
+  if (c < 0 || r < 0 || c + w > VILLAGE_COLS || r + d > VILLAGE_ROWS) return false;
+  return footprintCells(c, r, w, d).every(k => !taken.has(k));
+}
+// Rings outward from the centre, nearest first. Deterministic, so a mission
+// does not jump plot every time the page renders.
+function spiralOrder() {
+  const out = [];
+  for (let ring = 1; ring <= Math.max(VILLAGE_COLS, VILLAGE_ROWS); ring++) {
+    for (let dc = -ring; dc <= ring; dc++) for (let dr = -ring; dr <= ring; dr++) {
+      if (Math.max(Math.abs(dc), Math.abs(dr)) !== ring) continue;
+      out.push([VILLAGE_CENTRE.c + dc, VILLAGE_CENTRE.r + dr]);
+    }
+  }
+  return out;
+}
+const SPIRAL = spiralOrder();
+
+// Lay out the village. A mission keeps a plot once it has one — a village that
+// rearranges itself behind your back is not a place.
+function allocateVillage(entries) {
+  const taken = new Set(haloCells(VILLAGE_CENTRE.c, VILLAGE_CENTRE.r, 2, 2));
+  const placed = [];
+  // Anything already holding a valid plot keeps it.
+  const pending = [];
+  for (const e of entries) {
+    const t = villageType(e.type);
+    const p = e.plot;
+    if (p && Number.isFinite(p.c) && Number.isFinite(p.r) && fitsAt(taken, p.c, p.r, t.w, t.d)) {
+      haloCells(p.c, p.r, t.w, t.d).forEach(k=>taken.add(k));
+      placed.push({ ...e, c: p.c, r: p.r, w: t.w, d: t.d, moved: false });
+    } else pending.push(e);
+  }
+  // The rest take the nearest free ground.
+  for (const e of pending) {
+    const t = villageType(e.type);
+    const spot = SPIRAL.find(([c,r]) => fitsAt(taken, c, r, t.w, t.d));
+    if (!spot) continue;                       // village full: it simply is not drawn
+    haloCells(spot[0], spot[1], t.w, t.d).forEach(k=>taken.add(k));
+    placed.push({ ...e, c: spot[0], r: spot[1], w: t.w, d: t.d, moved: true });
+  }
+  return placed;
+}
+
+// ── DRAWING THE WHOLE THING ────────────────────────────────────────────────
+function villageSvg(buildings, tier, opts) {
+  const o = opts || {};
+  const g = GROUND[Math.max(0, Math.min(GROUND.length-1, tier))];
+  let out = "";
+  for (let r = 0; r < VILLAGE_ROWS; r++) for (let c = 0; c < VILLAGE_COLS; c++) {
+    const fill = (c + r) % 2 === 0 ? g.base : g.alt;
+    out += `<path d="${tilePath(c,r)}" fill="${fill}" stroke="${isoShade(fill,-7)}" stroke-width="0.5"/>`;
+  }
+  // Painted back to front, so nearer buildings overlap farther ones. Without
+  // this the village looks like cut-outs pasted in whatever order.
+  // Normalised ONCE, here, rather than in twenty recipes — and before anything
+  // is drawn, so the drawing and the marker over it cannot disagree. The whole
+  // village is a single SVG string: one recipe throwing on a stray level takes
+  // down the entire scene rather than one building, and a level of 0 left the
+  // tower with no storeys and no roof to put on them.
+  const sorted = [...buildings]
+    .map(b => ({
+      ...b,
+      lv: Math.max(1, Math.min(5, Math.round(Number(b.lv)) || 1)),
+      cond: Number.isFinite(Number(b.cond))
+        ? Math.max(0, Math.min(1, Number(b.cond))) : 1,
+      h: Number.isFinite(Number(b.h)) ? Math.max(0, Number(b.h)) : 24,
+      w: Math.max(1, Math.round(Number(b.w)) || 1),
+      d: Math.max(1, Math.round(Number(b.d)) || 1),
+      accent: /^#[0-9a-f]{6}$/i.test(b.accent) ? b.accent : "#ffb020",
+    }))
+    .sort((a,b)=>(a.c+a.r)-(b.c+b.r));
+  for (const b of sorted) {
+    const fn = VB[b.type] || VB.spring;
+    try {
+      out += fn(b.c, b.r, b.lv, b.cond);
+      out += disrepair(b.c, b.r, b.cond, b.h, b.w, b.d);
+    } catch { /* one building missing beats a blank village */ }
+  }
+  for (const b of sorted) {
+    if (b.noPip) continue;
+    try { out += pip(b.c, b.r, b.h, b.lv, b.accent, b.due, b.w, b.d); } catch {}
+  }
+  const minX = sx(0, VILLAGE_ROWS-1) - 24, maxX = sx(VILLAGE_COLS-1, 0) + TW + 24;
+  const minY = -80, maxY = sy(VILLAGE_COLS-1, VILLAGE_ROWS-1) + TH + 26;
+  return { svg: out, box: { minX, minY, w: maxX-minX, h: maxY-minY } };
+}
+
+// Where a building's tap target sits, in the same coordinates as the SVG.
+function villageHit(b) {
+  const [cx, cy] = centre(b.c, b.r, b.w, b.d);
+  const wpx = (b.w + b.d) * (TW/2);
+  return { cx, cy, w: wpx, h: (b.h || 24) + (b.w + b.d) * (TH/2) };
+}
+
 // ── HAND SIGNS ───────────────────────────────────────────────────────────────
 // Effort should scale with what is at stake: a D-rank is a tap-and-hold, an S+
 // asks you to run the seals. Mechanically this is still the one hold gesture —
@@ -4443,6 +5081,14 @@ export default function App() {
   // rolling over can never leave it pointing past the end.
   const [focusIdx, setFocusIdx] = useState(0);
   const focusSwipe = useRef(null);
+
+  // The village pans. Kept in a ref during the drag and mirrored to state only
+  // on release, so dragging does not re-render the whole page sixty times a
+  // second with an SVG the size of this one inside it.
+  const [villagePan, setVillagePan] = useState(null);   // null = centre on the tower
+  const panRef = useRef(null);
+  const villageBoxRef = useRef(null);
+  const [villageOpen, setVillageOpen] = useState(null);  // which building's sheet
   const barPreviewRef = useRef(null);
   const [listEdit, setListEdit] = useState(null);  // {kind:"list"|"item", listId, itemId, parentId, text}
   const [recCursor, setRecCursor] = useState({y:dayNow().getFullYear(), m:dayNow().getMonth()});
@@ -6320,6 +6966,55 @@ export default function App() {
   const slipPreview = demoteCats(data.categories);
   const slipToName = slipPreview.drop > 0
     ? rankNameAt(data, slipPreview.cats) : "";
+
+  // ── THE VILLAGE, BUILT FROM THE MISSIONS ────────────────────────────────────
+  // One pass over the day's missions, turning each into a building. Nothing is
+  // invented here: the level is the streak the app already keeps, the condition
+  // is how long since it was last logged, and whether it is "due" is the same
+  // question the list asks. The village is a VIEW of the day, not a second
+  // copy of it that can drift.
+  const villagePlan = (()=>{
+    const all = data.tasks.filter(t =>
+      data.categories.find(c=>c.id===t.catId) && isScheduledOn(t, today));
+    const entries = all.map(t => {
+      const ty = villageType(t.building || guessVillageType(t));
+      const weekly = isWeekly(t);
+      const streak = weekly ? weeklyStreak(t) : getStreak(t);
+      // How long since this one was last satisfied. A forbidden mission is
+      // satisfied by being left alone, so its clean run is its freshness.
+      const last = (()=>{
+        if (t.vice) return getReps(t, today) > 0 ? 99 : 0;
+        for (let i = 0; i < 40; i++) {
+          const dk = addDays(today, -i);
+          if (isCompletedOn(t, dk)) return i;
+        }
+        return 99;
+      })();
+      const done = t.vice ? getReps(t, today) === 0 : isCompletedOn(t, today);
+      return {
+        id: t.id, task: t, type: ty.id, accent: ty.accent, plot: t.plot,
+        lv: villageLevel(streak),
+        cond: villageCondition(last, weekly ? 8 : 1),
+        h: ty.h(villageLevel(streak)),
+        due: !done,
+        streak, weekly,
+      };
+    });
+    const placed = allocateVillage(entries);
+    // The tower is not a mission; it is you. Its level is your rank, so the
+    // middle of the village grows as you do.
+    const tower = {
+      id: "__tower", type: "tower", accent: "#ff8a5c", lv: Math.max(1, Math.min(5, 1 + Math.floor(level.lvl / 2))),
+      cond: 1, c: VILLAGE_CENTRE.c, r: VILLAGE_CENTRE.r, w: 2, d: 2, due: false,
+      h: villageType("tower").h(Math.max(1, Math.min(5, 1 + Math.floor(level.lvl / 2)))),
+    };
+    // The ground itself improves with how much of the village is being kept up.
+    const kept = placed.filter(b=>b.cond > 0.66).length;
+    const tier = placed.length === 0 ? 2
+      : Math.max(0, Math.min(GROUND.length-1, Math.round((kept / placed.length) * 4)));
+    return { buildings: [tower, ...placed], tier, placed };
+  })();
+
 
   // Everything above your rank floor, in display XP. This is the most you are
   // allowed to put on him — which is what makes a loss survivable: it can cost
@@ -8263,9 +8958,200 @@ export default function App() {
               {todayTasks.length===0 && (
                 <div style={{...C.glass,textAlign:"center",color:DIM,fontSize:13,fontWeight:600}}>No missions scheduled today.</div>
               )}
-              {/* SCROLLS · PATH · FOCUS — three more ways to draw the same day.
-                  All three read homeList and nothing else. */}
-              {["scrolls","path","focus"].includes(S.questLayout) ? (()=>{
+              {/* The sheet a building opens. Clash tells you what a thing is, what
+                  level it is and what the next level costs; this does the same,
+                  except the cost is days. */}
+              {villageOpen && S.questLayout === "village" && (()=>{
+                const b = villagePlan.buildings.find(x=>x.id===villageOpen);
+                if (!b || !b.task) return null;
+                const ty = villageType(b.type);
+                const t = b.task;
+                const cat = data.categories.find(c=>c.id===t.catId);
+                const reps = getReps(t, today), target = t.targetReps||1;
+                const nextAt = VILLAGE_LEVELS[b.lv] ;   // undefined at level 5
+                return (
+                  <div onClick={()=>setVillageOpen(null)} style={modalBox}>
+                    <div onClick={e=>e.stopPropagation()} style={C.sheet}>
+                      <div style={{display:"flex",alignItems:"center",gap:12}}>
+                        {isScheduledOn(t, today) ? (
+                          <HoldRing color={ty.accent} checkColor="#fff"
+                            trackColor="rgba(255,255,255,0.2)" size={64}
+                            reps={reps} target={target} icon={iconFor(t, cat)}
+                            signs={signsForRank(t.importance, S.handSigns)} taskId={t.id}
+                            onComplete={(x,y)=>{ addRep(t.id, today);
+                              celebrate(x, y, ty.accent, S.showXP
+                                ? `+${xpInt(taskGainOn(t, today)/target)}` : "✦ NICE", t.id); }}
+                            onShortTap={()=>toast$("HOLD TO COMPLETE")}/>
+                        ) : (
+                          <div style={{width:64,textAlign:"center",fontSize:9,color:FAINT,
+                            fontWeight:900,lineHeight:1.4}}>REST<br/>DAY</div>
+                        )}
+                        <div style={{flex:1,minWidth:0}}>
+                          <div style={{fontSize:17,fontWeight:900,color:"#fff",lineHeight:1.2}}>{t.name}</div>
+                          <div style={{fontSize:10.5,color:ty.accent,fontWeight:900,marginTop:3,
+                            letterSpacing:0.5}}>
+                            {ty.label.toUpperCase()} · LEVEL {b.lv}
+                          </div>
+                          <div style={{fontSize:10,color:DIM,fontWeight:700,marginTop:3}}>
+                            {b.streak} {b.weekly ? "week" : "day"}{b.streak===1?"":"s"} running
+                            {b.cond <= 0.66 && <span style={{color:"#ff6b4a"}}> · falling into disrepair</span>}
+                          </div>
+                        </div>
+                      </div>
+                      <div style={{marginTop:14,padding:"10px 12px",background:"rgba(255,255,255,0.03)",
+                        borderRadius:12,border:`1px solid ${LINE}`}}>
+                        <div style={{fontSize:10,color:DIM,fontWeight:700,lineHeight:1.55}}>
+                          {ty.blurb}
+                          {nextAt != null
+                            ? ` A ${nextAt}-day run takes it to level ${b.lv+1}.`
+                            : " This is as far as it goes — you have maxed it out."}
+                        </div>
+                      </div>
+                      {/* move it to another building */}
+                      <div style={{...C.label,marginTop:16}}>BUILDING</div>
+                      <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:4}}>
+                        {VILLAGE_TYPES.filter(x=>!x.fixed && !x.deco).map(x=>(
+                          <button key={x.id} style={C.chip(b.type===x.id)}
+                            onClick={()=>{
+                              setData(cur=>{
+                                const tasks = cur.tasks.map(z=>z.id===t.id
+                                  ? { ...z, building:x.id, plot:null } : z);
+                                const n = { ...cur, tasks }; persistRaw(n); return n;
+                              });
+                              toast$(`MOVED TO ${x.label.toUpperCase()}`, GOOD);
+                            }}>{x.label}</button>
+                        ))}
+                      </div>
+                      <div style={{fontSize:9.5,color:FAINT,fontWeight:700,marginBottom:14,lineHeight:1.5}}>
+                        Changing the building gives it fresh ground near the tower.
+                        The ones marked as hubs can hold several missions at once.
+                      </div>
+                      <div style={{display:"flex",gap:8}}>
+                        <button onClick={()=>{ setVillageOpen(null); setDetailTaskId(t.id);
+                          setCalCursor({y:dayNow().getFullYear(), m:dayNow().getMonth()}); }}
+                          style={{...C.btnSm,flex:1,textAlign:"center"}}>FULL DETAILS</button>
+                        <button onClick={()=>setVillageOpen(null)}
+                          style={{...C.btnSm,flex:1,textAlign:"center"}}>CLOSE</button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* THE VILLAGE. Every mission is a building; its level is the streak
+                  and its condition is how lately you kept it up. Tapping one
+                  completes that mission, so this is a way to log, not a trophy
+                  cabinet you visit. */}
+              {S.questLayout === "village" ? (()=>{
+                const { buildings, tier, placed } = villagePlan;
+                const { svg, box } = villageSvg(buildings, tier);
+                const Z = 1;
+                // Centre on the tower unless the village has been dragged.
+                const home = centre(VILLAGE_CENTRE.c, VILLAGE_CENTRE.r, 2, 2);
+                const pan = villagePan || { x: home[0], y: home[1] };
+                // A little closer than one-to-one: at 360 across you see six tiles and the
+                // buildings read small on a phone. 300 is about five tiles and they
+                // have some presence without the village feeling cramped.
+                const VWIDE = 300, VHIGH = 350;
+                // 0.56 rather than a flat half: a building is drawn UPWARDS from
+                // its tile, so centring on the tile centre leaves the thing you
+                // are looking at sitting low with empty ground above it.
+                const vb = `${pan.x - VWIDE/2} ${pan.y - VHIGH*0.56} ${VWIDE} ${VHIGH}`;
+
+                const onDown = (e) => {
+                  // No setPointerCapture: capturing on the container means the
+                  // pointerup is delivered to the CONTAINER, so the tap targets
+                  // laid over the buildings never hear it and nothing opens.
+                  // touchAction:none is what keeps the browser from stealing
+                  // the gesture, and that is enough.
+                  panRef.current = { x:e.clientX, y:e.clientY, from:{...pan}, moved:false };
+                };
+                const onMove = (e) => {
+                  const st = panRef.current; if (!st) return;
+                  const dx = e.clientX - st.x, dy = e.clientY - st.y;
+                  if (!st.moved && dx*dx + dy*dy < 36) return;   // a tap, not a drag
+                  st.moved = true;
+                  // The SVG is scaled to the box width, so a screen pixel is
+                  // not an SVG unit — without this the village slides away
+                  // faster than your finger.
+                  const el = villageBoxRef.current;
+                  const k = el ? VWIDE / el.clientWidth : 1;
+                  setVillagePan({ x: st.from.x - dx*k, y: st.from.y - dy*k });
+                };
+                const onUp = () => { const st = panRef.current; panRef.current = null; return st; };
+
+                return (
+                  <div style={{marginBottom:12}}>
+                    <div ref={villageBoxRef} data-village="1"
+                      onPointerDown={onDown} onPointerMove={onMove}
+                      onPointerUp={onUp} onPointerCancel={onUp}
+                      style={{position:"relative", width:"100%", aspectRatio:"300 / 350",
+                        borderRadius:BLOCK?0:18, overflow:"hidden", cursor:"grab",
+                        touchAction:"none", userSelect:"none", WebkitUserSelect:"none",
+                        background:`linear-gradient(180deg, ${T.sky[0]} 0%, ${T.sky[1]} 54%, ${T.sky[2]} 100%)`,
+                        border:`1px solid ${LINE}`}}>
+                      <svg viewBox={vb} width="100%" height="100%"
+                        style={{display:"block", position:"absolute", inset:0}}
+                        dangerouslySetInnerHTML={{ __html: svg }}/>
+                      {/* Tap targets, laid over the drawing. Hit-testing polygons
+                          would mean one React element per face; this is one box
+                          per building, positioned from the same geometry. */}
+                      {buildings.map(b=>{
+                        if (b.id === "__tower") return null;
+                        const hit = villageHit(b);
+                        const left = ((hit.cx - hit.w/2) - (pan.x - VWIDE/2)) / VWIDE * 100;
+                        const top  = ((hit.cy - b.h - 10) - (pan.y - VHIGH*0.56)) / VHIGH * 100;
+                        const wpc  = hit.w / VWIDE * 100;
+                        const hpc  = (b.h + 10 + (b.w + b.d) * 16) / VHIGH * 100;
+                        if (left < -40 || left > 140 || top < -40 || top > 140) return null;
+                        return (
+                          <div key={b.id}
+                            onPointerUp={(e)=>{
+                              const st = panRef.current;
+                              if (st && st.moved) return;         // that was a pan
+                              e.stopPropagation();
+                              setVillageOpen(b.id);
+                            }}
+                            style={{position:"absolute", left:`${left}%`, top:`${top}%`,
+                              width:`${wpc}%`, height:`${hpc}%`, cursor:"pointer"}}/>
+                        );
+                      })}
+                      {/* the HUD */}
+                      <div style={{position:"absolute",left:9,top:9,right:9,display:"flex",
+                        gap:7,alignItems:"center",pointerEvents:"none"}}>
+                        <div style={{background:"rgba(10,12,18,0.72)",borderRadius:9,
+                          padding:"4px 9px",fontSize:8.5,fontWeight:900,letterSpacing:0.8,
+                          color:T.accent,border:`1px solid ${T.accent}44`}}>
+                          {GROUND[tier].name} · {placed.filter(b=>b.cond>0.66).length}/{placed.length} KEPT
+                        </div>
+                        <div style={{flex:1}}/>
+                        {placed.some(b=>b.due) && (
+                          <div style={{background:"rgba(10,12,18,0.72)",borderRadius:9,
+                            padding:"4px 9px",fontSize:8.5,fontWeight:900,letterSpacing:0.8,
+                            color:"#ff6b4a",border:"1px solid #ff6b4a44"}}>
+                            {placed.filter(b=>b.due).length} NEED YOU
+                          </div>
+                        )}
+                      </div>
+                      {villagePan && (
+                        <button onClick={(e)=>{e.stopPropagation(); setVillagePan(null);}}
+                          style={{position:"absolute",right:9,bottom:9,background:"rgba(10,12,18,0.78)",
+                            border:`1px solid ${LINE}`,borderRadius:9,color:DIM,fontSize:8.5,
+                            fontWeight:900,letterSpacing:0.8,padding:"5px 10px",cursor:"pointer"}}>
+                          RECENTRE
+                        </button>
+                      )}
+                    </div>
+                    {placed.length === 0 && (
+                      <div style={{textAlign:"center",fontSize:10.5,color:FAINT,fontWeight:700,
+                        marginTop:9,lineHeight:1.5}}>
+                        Nothing scheduled today, so the village is quiet. Every mission you
+                        add puts up a building; keep it up and the building grows.
+                      </div>
+                    )}
+                  </div>
+                );
+              })() : ["scrolls","path","focus"].includes(S.questLayout) ? (()=>{
                 const { shown, ids, prio, open, isDone } = homeList;
                 if (!shown.length) return null;
                 const tint = (t)=> t.color || (data.categories.find(c=>c.id===t.catId)||{}).color || T.accent;
@@ -8547,11 +9433,12 @@ export default function App() {
                 );
               })() : S.questLayout==="circles" ? (()=>{
                 // Essentials only: the ordering bar is for the work that counts.
-                const byOrder = [...todayEssential].sort((x,y)=>(x.order??0)-(y.order??0));
+                // Taken from homeList rather than worked out again here — this
+                // was a third copy of the same sort, and three copies of one
+                // rule is three chances for it to diverge.
+                const { byOrder, prio } = homeList;
                 const n = byOrder.length;
                 if (!n) return null;
-                const prioN = Math.max(0, Math.min(n, priBarPos));
-                const prio  = new Set(byOrder.slice(0,prioN).map(t=>t.id));
                 // Must-dos lead, then whatever's still open, then the finished ones.
                 const shown = [...byOrder].sort((x,y)=>{
                   const px = prio.has(x.id)?0:1, py = prio.has(y.id)?0:1;
@@ -8607,17 +9494,11 @@ export default function App() {
                   </div>
                 );
               })() : (()=>{
-                // True running order — independent of what's checked off, so the bar can't drift.
-                // Essentials only: the ordering bar is for the work that counts.
-                const byOrder = [...todayEssential].sort((x,y)=>(x.order??0)-(y.order??0));
-                const ids = byOrder.map(t=>t.id);
-                const n = Math.max(0, Math.min(byOrder.length, barPreview!=null ? barPreview : priBarPos));
-                const prio = new Set(byOrder.slice(0,n).map(t=>t.id));
-                const settle = (arr)=>[...arr].sort((x,y)=>{
-                  const xd=isCompletedOn(x,today)?1:0, yd=isCompletedOn(y,today)?1:0;
-                  if (xd!==yd) return xd-yd;
-                  return (x.order??0)-(y.order??0);
-                });
+                // True running order — independent of what's checked off, so the bar
+                // can't drift. Essentials only: the ordering bar is for the work that
+                // counts. All of it comes from homeList, which is the one place that
+                // decides what the day holds and in what order.
+                const { byOrder, ids, prio, mustN: n, settle } = homeList;
                 // While dragging, hold pure order so nothing shuffles under your thumb.
                 const above = barDrag ? byOrder.slice(0,n) : settle(byOrder.slice(0,n));
                 const below = barDrag ? byOrder.slice(n)   : settle(byOrder.slice(n));
