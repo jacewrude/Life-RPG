@@ -448,7 +448,7 @@ const DEFAULT_SETTINGS = {
   statStyle: "radar", // "radar" | "bars" | "none"
   theme: "ember",
   cardStyle: "vivid", // "vivid" | "tinted"
-  questLayout: "list", // see QUEST_LAYOUTS
+  questLayout: "village", // see QUEST_LAYOUTS
   handSigns: false,    // S-rank missions ask you to run the seals
   questWeekView: "last7", // "last7" | "week" (Mon→Sun)
   navOrder: [],   // bottom-bar arrangement; empty means the default order
@@ -1127,6 +1127,22 @@ function applyDecay(data) {
     lost, gained };
 }
 
+// ── MOVING AN EXISTING SAVE TO THE VILLAGE ─────────────────────────────────
+// A new default only reaches a NEW save. Every save that already exists has a
+// layout stored in it, so shipping the village as a default changed nothing for
+// anybody already using the app — the home page looked exactly as before and
+// the village may as well not have been there.
+//
+// So an existing save is moved across once, and the flag means once. If you
+// then pick another layout it sticks: this never runs again and never argues
+// with a choice you made.
+function moveToVillage(d) {
+  if ((d.flags||{}).villageDefault) return d;
+  return { ...d,
+    settings: { ...(d.settings||{}), questLayout: "village" },
+    flags: { ...(d.flags||{}), villageDefault: true } };
+}
+
 // ── ONE-OFF REPAIR ─────────────────────────────────────────────────────────
 // Asked for directly: his standing read 315 before a run of overnight charges
 // he disputes, and his save lives in his own database, which nothing outside
@@ -1233,7 +1249,7 @@ function migrate(d) {
   if (settings.theme !== LIVE_THEME && !THEMES[settings.theme]) settings.theme = "ember";
   if (!["radar","bars","none"].includes(settings.statStyle)) settings.statStyle = "radar";
   if (!["vivid","tinted"].includes(settings.cardStyle)) settings.cardStyle = "vivid";
-  if (!QUEST_LAYOUT_IDS.includes(settings.questLayout)) settings.questLayout = "list";
+  if (!QUEST_LAYOUT_IDS.includes(settings.questLayout)) settings.questLayout = "village";
   settings.handSigns = !!settings.handSigns;
   if (!["last7","week"].includes(settings.questWeekView)) settings.questWeekView = "last7";
   settings.navOrder = Array.isArray(settings.navOrder)
@@ -1524,7 +1540,7 @@ function migrate(d) {
       return out;
     })(),
   };
-  return restoreStanding(settlePerfectDays(refundWeeklyDecay(runBeastUpkeep(stampGlobalFreeze(out)))));
+  return moveToVillage(restoreStanding(settlePerfectDays(refundWeeklyDecay(runBeastUpkeep(stampGlobalFreeze(out))))));
 }
 
 // A global freeze is open-ended, so it can't be written into the per-mission
@@ -3880,6 +3896,33 @@ function villageCondition(daysSince, graceDays) {
   const d = Math.max(0, Number(daysSince) || 0);
   if (d <= g) return 1;
   return Math.max(0, 1 - (d - g) / 6);
+}
+
+// ── A PORTRAIT OF ONE BUILDING ─────────────────────────────────────────────
+// Clash shows you the thing itself when you open it, and shows you what the
+// next level looks like before you pay for it. Both matter: a level is only
+// meaningful if you can see what it buys. This draws a single building on its
+// own patch of ground, framed tight, so the sheet can show NOW beside NEXT.
+function buildingPortrait(typeId, lv, cond) {
+  const t = VILLAGE_TYPES.find(x=>x.id===typeId) || VILLAGE_TYPES[1];
+  const L = Math.max(1, Math.min(5, Math.round(Number(lv)) || 1));
+  const C = Number.isFinite(Number(cond)) ? Math.max(0, Math.min(1, Number(cond))) : 1;
+  const h = t.h(L);
+  let g = "";
+  // the ground it stands on, one tile wider than the footprint all round
+  for (let i = -1; i <= t.w; i++) for (let j = -1; j <= t.d; j++) {
+    const fill = (i + j) % 2 === 0 ? "#4f7a45" : "#487040";
+    g += `<path d="${tilePath(i, j)}" fill="${fill}" stroke="${isoShade(fill,-7)}" stroke-width="0.5"/>`;
+  }
+  let art = "";
+  try { art = (VB[t.id] || VB.spring)(0, 0, L, C); } catch { art = ""; }
+  // Frame it on the footprint's centre rather than the tile corner, or the
+  // building sits off to one side of its own portrait.
+  const [cx, cy] = centre(0, 0, t.w, t.d);
+  const halfW = (t.w + t.d) * (TW/2) / 2 + TW * 0.75;
+  const top = cy - h - 22;
+  const bot = cy + (t.w + t.d) * (TH/2) / 2 + TH * 0.9;
+  return { svg: g + art, box: `${cx - halfW} ${top} ${halfW*2} ${bot - top}` };
 }
 
 // ── THE GROUND PLAN ────────────────────────────────────────────────────────
@@ -8690,6 +8733,10 @@ export default function App() {
 
       <div style={{position:"relative",zIndex:1}}>
         {/* ══ HEADER ══ */}
+        {/* The village is meant to be the screen, so on it the title bar steps
+            aside along with everything else — the only furniture left is the
+            hotbar. Every other page keeps its header. */}
+        {!(view==="dashboard" && S.questLayout==="village") && (
         <div style={C.header}>
           <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
             <div>
@@ -8712,9 +8759,16 @@ export default function App() {
             </div>
           </div>
         </div>
+        )}
 
         {/* ══ DASHBOARD ══ */}
-        {view==="dashboard" && (
+        {/* The village is not a panel on the home page — it IS the home page.
+            Everything the old dashboard stacked above and below it (the hero
+            scene, the XP block, trials, the rival strip, the running order,
+            downtime, also tracking, this week, the stat chart) is gone from
+            here, because a field with six cards bolted under it is not a place
+            you walk around. None of it is lost: each has its own tab. */}
+        {view==="dashboard" && S.questLayout !== "village" && (
           <div>
             {/* HERO SCENE — character in the landscape */}
             <div style={{position:"relative",height:252,overflow:"hidden",marginBottom:4}}>
@@ -8958,200 +9012,11 @@ export default function App() {
               {todayTasks.length===0 && (
                 <div style={{...C.glass,textAlign:"center",color:DIM,fontSize:13,fontWeight:600}}>No missions scheduled today.</div>
               )}
-              {/* The sheet a building opens. Clash tells you what a thing is, what
-                  level it is and what the next level costs; this does the same,
-                  except the cost is days. */}
-              {villageOpen && S.questLayout === "village" && (()=>{
-                const b = villagePlan.buildings.find(x=>x.id===villageOpen);
-                if (!b || !b.task) return null;
-                const ty = villageType(b.type);
-                const t = b.task;
-                const cat = data.categories.find(c=>c.id===t.catId);
-                const reps = getReps(t, today), target = t.targetReps||1;
-                const nextAt = VILLAGE_LEVELS[b.lv] ;   // undefined at level 5
-                return (
-                  <div onClick={()=>setVillageOpen(null)} style={modalBox}>
-                    <div onClick={e=>e.stopPropagation()} style={C.sheet}>
-                      <div style={{display:"flex",alignItems:"center",gap:12}}>
-                        {isScheduledOn(t, today) ? (
-                          <HoldRing color={ty.accent} checkColor="#fff"
-                            trackColor="rgba(255,255,255,0.2)" size={64}
-                            reps={reps} target={target} icon={iconFor(t, cat)}
-                            signs={signsForRank(t.importance, S.handSigns)} taskId={t.id}
-                            onComplete={(x,y)=>{ addRep(t.id, today);
-                              celebrate(x, y, ty.accent, S.showXP
-                                ? `+${xpInt(taskGainOn(t, today)/target)}` : "✦ NICE", t.id); }}
-                            onShortTap={()=>toast$("HOLD TO COMPLETE")}/>
-                        ) : (
-                          <div style={{width:64,textAlign:"center",fontSize:9,color:FAINT,
-                            fontWeight:900,lineHeight:1.4}}>REST<br/>DAY</div>
-                        )}
-                        <div style={{flex:1,minWidth:0}}>
-                          <div style={{fontSize:17,fontWeight:900,color:"#fff",lineHeight:1.2}}>{t.name}</div>
-                          <div style={{fontSize:10.5,color:ty.accent,fontWeight:900,marginTop:3,
-                            letterSpacing:0.5}}>
-                            {ty.label.toUpperCase()} · LEVEL {b.lv}
-                          </div>
-                          <div style={{fontSize:10,color:DIM,fontWeight:700,marginTop:3}}>
-                            {b.streak} {b.weekly ? "week" : "day"}{b.streak===1?"":"s"} running
-                            {b.cond <= 0.66 && <span style={{color:"#ff6b4a"}}> · falling into disrepair</span>}
-                          </div>
-                        </div>
-                      </div>
-                      <div style={{marginTop:14,padding:"10px 12px",background:"rgba(255,255,255,0.03)",
-                        borderRadius:12,border:`1px solid ${LINE}`}}>
-                        <div style={{fontSize:10,color:DIM,fontWeight:700,lineHeight:1.55}}>
-                          {ty.blurb}
-                          {nextAt != null
-                            ? ` A ${nextAt}-day run takes it to level ${b.lv+1}.`
-                            : " This is as far as it goes — you have maxed it out."}
-                        </div>
-                      </div>
-                      {/* move it to another building */}
-                      <div style={{...C.label,marginTop:16}}>BUILDING</div>
-                      <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:4}}>
-                        {VILLAGE_TYPES.filter(x=>!x.fixed && !x.deco).map(x=>(
-                          <button key={x.id} style={C.chip(b.type===x.id)}
-                            onClick={()=>{
-                              setData(cur=>{
-                                const tasks = cur.tasks.map(z=>z.id===t.id
-                                  ? { ...z, building:x.id, plot:null } : z);
-                                const n = { ...cur, tasks }; persistRaw(n); return n;
-                              });
-                              toast$(`MOVED TO ${x.label.toUpperCase()}`, GOOD);
-                            }}>{x.label}</button>
-                        ))}
-                      </div>
-                      <div style={{fontSize:9.5,color:FAINT,fontWeight:700,marginBottom:14,lineHeight:1.5}}>
-                        Changing the building gives it fresh ground near the tower.
-                        The ones marked as hubs can hold several missions at once.
-                      </div>
-                      <div style={{display:"flex",gap:8}}>
-                        <button onClick={()=>{ setVillageOpen(null); setDetailTaskId(t.id);
-                          setCalCursor({y:dayNow().getFullYear(), m:dayNow().getMonth()}); }}
-                          style={{...C.btnSm,flex:1,textAlign:"center"}}>FULL DETAILS</button>
-                        <button onClick={()=>setVillageOpen(null)}
-                          style={{...C.btnSm,flex:1,textAlign:"center"}}>CLOSE</button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
-
               {/* THE VILLAGE. Every mission is a building; its level is the streak
                   and its condition is how lately you kept it up. Tapping one
                   completes that mission, so this is a way to log, not a trophy
                   cabinet you visit. */}
-              {S.questLayout === "village" ? (()=>{
-                const { buildings, tier, placed } = villagePlan;
-                const { svg, box } = villageSvg(buildings, tier);
-                const Z = 1;
-                // Centre on the tower unless the village has been dragged.
-                const home = centre(VILLAGE_CENTRE.c, VILLAGE_CENTRE.r, 2, 2);
-                const pan = villagePan || { x: home[0], y: home[1] };
-                // A little closer than one-to-one: at 360 across you see six tiles and the
-                // buildings read small on a phone. 300 is about five tiles and they
-                // have some presence without the village feeling cramped.
-                const VWIDE = 300, VHIGH = 350;
-                // 0.56 rather than a flat half: a building is drawn UPWARDS from
-                // its tile, so centring on the tile centre leaves the thing you
-                // are looking at sitting low with empty ground above it.
-                const vb = `${pan.x - VWIDE/2} ${pan.y - VHIGH*0.56} ${VWIDE} ${VHIGH}`;
-
-                const onDown = (e) => {
-                  // No setPointerCapture: capturing on the container means the
-                  // pointerup is delivered to the CONTAINER, so the tap targets
-                  // laid over the buildings never hear it and nothing opens.
-                  // touchAction:none is what keeps the browser from stealing
-                  // the gesture, and that is enough.
-                  panRef.current = { x:e.clientX, y:e.clientY, from:{...pan}, moved:false };
-                };
-                const onMove = (e) => {
-                  const st = panRef.current; if (!st) return;
-                  const dx = e.clientX - st.x, dy = e.clientY - st.y;
-                  if (!st.moved && dx*dx + dy*dy < 36) return;   // a tap, not a drag
-                  st.moved = true;
-                  // The SVG is scaled to the box width, so a screen pixel is
-                  // not an SVG unit — without this the village slides away
-                  // faster than your finger.
-                  const el = villageBoxRef.current;
-                  const k = el ? VWIDE / el.clientWidth : 1;
-                  setVillagePan({ x: st.from.x - dx*k, y: st.from.y - dy*k });
-                };
-                const onUp = () => { const st = panRef.current; panRef.current = null; return st; };
-
-                return (
-                  <div style={{marginBottom:12}}>
-                    <div ref={villageBoxRef} data-village="1"
-                      onPointerDown={onDown} onPointerMove={onMove}
-                      onPointerUp={onUp} onPointerCancel={onUp}
-                      style={{position:"relative", width:"100%", aspectRatio:"300 / 350",
-                        borderRadius:BLOCK?0:18, overflow:"hidden", cursor:"grab",
-                        touchAction:"none", userSelect:"none", WebkitUserSelect:"none",
-                        background:`linear-gradient(180deg, ${T.sky[0]} 0%, ${T.sky[1]} 54%, ${T.sky[2]} 100%)`,
-                        border:`1px solid ${LINE}`}}>
-                      <svg viewBox={vb} width="100%" height="100%"
-                        style={{display:"block", position:"absolute", inset:0}}
-                        dangerouslySetInnerHTML={{ __html: svg }}/>
-                      {/* Tap targets, laid over the drawing. Hit-testing polygons
-                          would mean one React element per face; this is one box
-                          per building, positioned from the same geometry. */}
-                      {buildings.map(b=>{
-                        if (b.id === "__tower") return null;
-                        const hit = villageHit(b);
-                        const left = ((hit.cx - hit.w/2) - (pan.x - VWIDE/2)) / VWIDE * 100;
-                        const top  = ((hit.cy - b.h - 10) - (pan.y - VHIGH*0.56)) / VHIGH * 100;
-                        const wpc  = hit.w / VWIDE * 100;
-                        const hpc  = (b.h + 10 + (b.w + b.d) * 16) / VHIGH * 100;
-                        if (left < -40 || left > 140 || top < -40 || top > 140) return null;
-                        return (
-                          <div key={b.id}
-                            onPointerUp={(e)=>{
-                              const st = panRef.current;
-                              if (st && st.moved) return;         // that was a pan
-                              e.stopPropagation();
-                              setVillageOpen(b.id);
-                            }}
-                            style={{position:"absolute", left:`${left}%`, top:`${top}%`,
-                              width:`${wpc}%`, height:`${hpc}%`, cursor:"pointer"}}/>
-                        );
-                      })}
-                      {/* the HUD */}
-                      <div style={{position:"absolute",left:9,top:9,right:9,display:"flex",
-                        gap:7,alignItems:"center",pointerEvents:"none"}}>
-                        <div style={{background:"rgba(10,12,18,0.72)",borderRadius:9,
-                          padding:"4px 9px",fontSize:8.5,fontWeight:900,letterSpacing:0.8,
-                          color:T.accent,border:`1px solid ${T.accent}44`}}>
-                          {GROUND[tier].name} · {placed.filter(b=>b.cond>0.66).length}/{placed.length} KEPT
-                        </div>
-                        <div style={{flex:1}}/>
-                        {placed.some(b=>b.due) && (
-                          <div style={{background:"rgba(10,12,18,0.72)",borderRadius:9,
-                            padding:"4px 9px",fontSize:8.5,fontWeight:900,letterSpacing:0.8,
-                            color:"#ff6b4a",border:"1px solid #ff6b4a44"}}>
-                            {placed.filter(b=>b.due).length} NEED YOU
-                          </div>
-                        )}
-                      </div>
-                      {villagePan && (
-                        <button onClick={(e)=>{e.stopPropagation(); setVillagePan(null);}}
-                          style={{position:"absolute",right:9,bottom:9,background:"rgba(10,12,18,0.78)",
-                            border:`1px solid ${LINE}`,borderRadius:9,color:DIM,fontSize:8.5,
-                            fontWeight:900,letterSpacing:0.8,padding:"5px 10px",cursor:"pointer"}}>
-                          RECENTRE
-                        </button>
-                      )}
-                    </div>
-                    {placed.length === 0 && (
-                      <div style={{textAlign:"center",fontSize:10.5,color:FAINT,fontWeight:700,
-                        marginTop:9,lineHeight:1.5}}>
-                        Nothing scheduled today, so the village is quiet. Every mission you
-                        add puts up a building; keep it up and the building grows.
-                      </div>
-                    )}
-                  </div>
-                );
-              })() : ["scrolls","path","focus"].includes(S.questLayout) ? (()=>{
+              {["scrolls","path","focus"].includes(S.questLayout) ? (()=>{
                 const { shown, ids, prio, open, isDone } = homeList;
                 if (!shown.length) return null;
                 const tint = (t)=> t.color || (data.categories.find(c=>c.id===t.catId)||{}).color || T.accent;
@@ -9923,6 +9788,413 @@ export default function App() {
             </div>
           </div>
         )}
+
+        {/* The sheet a building opens. Clash tells you what a thing is, what
+            level it is and what the next level costs; this does the same,
+            except the cost is days. */}
+        {/* The sheet a building opens.
+            The first version crowded its text into a column and explained
+            nothing: it told you the level but not what the level meant,
+            not what the next one would look like, and not what it would
+            take to get there. This one answers those in order — what you
+            are looking at, what it does, what it is worth, what the next
+            level changes, and exactly what it costs in days. */}
+        {villageOpen && S.questLayout === "village" && (()=>{
+          const b = villagePlan.buildings.find(x=>x.id===villageOpen);
+          if (!b || !b.task) return null;
+          const ty = villageType(b.type);
+          const t = b.task;
+          const cat = data.categories.find(c=>c.id===t.catId);
+          const reps = getReps(t, today), target = t.targetReps||1;
+          const maxed = b.lv >= 5;
+          const nextAt = maxed ? null : VILLAGE_LEVELS[b.lv];
+          const toGo = maxed ? 0 : Math.max(0, nextAt - b.streak);
+          const prevAt = VILLAGE_LEVELS[b.lv-1] || 0;
+          const bandPct = maxed ? 100
+            : Math.max(0, Math.min(100, ((b.streak - prevAt) / Math.max(1, nextAt - prevAt)) * 100));
+          // Everything this building and its next level are worth, so the
+          // two can be shown side by side rather than described.
+          const now = buildingPortrait(ty.id, b.lv, b.cond);
+          const next = maxed ? null : buildingPortrait(ty.id, b.lv + 1, 1);
+          const unit = b.weekly ? "week" : "day";
+          // Hubs can hold more than one mission; show what is actually in there.
+          const housed = ty.hub
+            ? villagePlan.placed.filter(x=>x.type===ty.id)
+            : [b];
+
+          const Row = ({label, value, hint}) => (
+            <div style={{display:"flex",alignItems:"baseline",gap:10,
+              padding:"9px 0",borderBottom:`1px solid ${LINE}`}}>
+              <span style={{fontSize:10.5,fontWeight:800,color:DIM,flexShrink:0,
+                minWidth:116}}>{label}</span>
+              <span style={{flex:1,minWidth:0,textAlign:"right"}}>
+                <span style={{fontSize:12.5,fontWeight:900,color:"#fff"}}>{value}</span>
+                {hint && <div style={{fontSize:9.5,color:FAINT,fontWeight:700,
+                  marginTop:2,lineHeight:1.4}}>{hint}</div>}
+              </span>
+            </div>
+          );
+
+          return (
+            <div onClick={()=>setVillageOpen(null)} style={modalBox}>
+              <div onClick={e=>e.stopPropagation()} style={C.sheet}>
+
+                {/* ── TITLE ───────────────────────────────────────── */}
+                <div style={{display:"flex",alignItems:"flex-start",gap:10,
+                  marginBottom:14}}>
+                  <div style={{flex:1,minWidth:0}}>
+                    <div style={{fontSize:19,fontWeight:900,color:"#fff",
+                      lineHeight:1.15}}>{ty.label}</div>
+                    <div style={{fontSize:11,fontWeight:900,color:ty.accent,
+                      letterSpacing:0.8,marginTop:4}}>
+                      LEVEL {b.lv}{maxed ? " \u00b7 MAXED" : ` OF 5`}
+                    </div>
+                  </div>
+                  <button onClick={()=>setVillageOpen(null)}
+                    style={{flexShrink:0,width:32,height:32,borderRadius:10,
+                      background:"rgba(255,255,255,0.07)",border:`1px solid ${LINE}`,
+                      color:DIM,fontSize:15,fontWeight:900,cursor:"pointer",
+                      lineHeight:1,padding:0}}>{"\u2715"}</button>
+                </div>
+
+                {/* ── NOW vs NEXT, so a level means something you can see ── */}
+                <div style={{display:"flex",gap:9,marginBottom:14}}>
+                  {[["NOW", now, b.lv, true], ["NEXT", next, b.lv + 1, false]]
+                    .filter(([,art])=>!!art).map(([cap, art, lv, isNow])=>(
+                    <div key={cap} style={{flex:1,minWidth:0,
+                      background:"rgba(0,0,0,0.26)",borderRadius:14,
+                      border:`1px solid ${isNow ? `${ty.accent}66` : LINE}`,
+                      overflow:"hidden"}}>
+                      <svg viewBox={art.box} width="100%" height="96"
+                        preserveAspectRatio="xMidYMid meet"
+                        style={{display:"block"}}
+                        dangerouslySetInnerHTML={{ __html: art.svg }}/>
+                      <div style={{textAlign:"center",padding:"5px 0 7px",
+                        fontSize:8.5,fontWeight:900,letterSpacing:1,
+                        color: isNow ? ty.accent : FAINT,
+                        borderTop:`1px solid ${LINE}`}}>
+                        {cap} · LV {lv}
+                      </div>
+                    </div>
+                  ))}
+                  {maxed && (
+                    <div style={{flex:1,display:"flex",alignItems:"center",
+                      justifyContent:"center",background:"rgba(0,0,0,0.26)",
+                      borderRadius:14,border:`1px solid ${LINE}`,padding:"10px",
+                      fontSize:10,fontWeight:800,color:FAINT,textAlign:"center",
+                      lineHeight:1.5}}>
+                      Nothing above this.<br/>It is finished.
+                    </div>
+                  )}
+                </div>
+
+                {/* ── WHAT IT TAKES — the question that was unanswered ── */}
+                <div style={{background: maxed ? "rgba(255,255,255,0.04)" : `${ty.accent}14`,
+                  border:`1px solid ${maxed ? LINE : `${ty.accent}55`}`,
+                  borderRadius:14,padding:"12px 13px",marginBottom:14}}>
+                  <div style={{fontSize:8.5,fontWeight:900,letterSpacing:1,
+                    color: maxed ? FAINT : ty.accent, marginBottom:7}}>
+                    {maxed ? "FULLY UPGRADED" : `TO REACH LEVEL ${b.lv + 1}`}
+                  </div>
+                  {maxed ? (
+                    <div style={{fontSize:11.5,color:DIM,fontWeight:700,lineHeight:1.5}}>
+                      {b.streak} {unit}s unbroken. There is no level above this one —
+                      keeping it up now just keeps it standing.
+                    </div>
+                  ) : (
+                    <>
+                      <div style={{fontSize:14.5,fontWeight:900,color:"#fff",
+                        lineHeight:1.3}}>
+                        {toGo === 0
+                          ? `Ready \u2014 it levels up tonight`
+                          : `${toGo} more ${unit}${toGo===1?"":"s"} in a row`}
+                      </div>
+                      <div style={{height:7,background:"rgba(0,0,0,0.4)",
+                        borderRadius:4,overflow:"hidden",margin:"9px 0 6px"}}>
+                        <div style={{height:"100%",width:`${bandPct}%`,
+                          background:`linear-gradient(90deg,${ty.accent},${isoShade(ty.accent,40)})`,
+                          borderRadius:4,transition:"width .45s"}}/>
+                      </div>
+                      <div style={{fontSize:10,color:DIM,fontWeight:700}}>
+                        {b.streak} of {nextAt} {unit}s · one miss and this
+                        bar starts again
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* ── LOG IT FROM HERE ────────────────────────────── */}
+                <div style={{display:"flex",alignItems:"center",gap:13,
+                  background:"rgba(255,255,255,0.03)",border:`1px solid ${LINE}`,
+                  borderRadius:14,padding:"12px 13px",marginBottom:14}}>
+                  {isScheduledOn(t, today) ? (
+                    <HoldRing color={ty.accent} checkColor="#fff"
+                      trackColor="rgba(255,255,255,0.2)" size={62}
+                      reps={reps} target={target} icon={iconFor(t, cat)}
+                      signs={signsForRank(t.importance, S.handSigns)} taskId={t.id}
+                      onComplete={(x,y)=>{ addRep(t.id, today);
+                        celebrate(x, y, ty.accent, S.showXP
+                          ? `+${xpInt(taskGainOn(t, today)/target)}` : "\u2726 NICE", t.id); }}
+                      onShortTap={()=>toast$("HOLD TO COMPLETE")}/>
+                  ) : (
+                    <div style={{width:62,textAlign:"center",fontSize:9,color:FAINT,
+                      fontWeight:900,lineHeight:1.4}}>REST<br/>DAY</div>
+                  )}
+                  <div style={{flex:1,minWidth:0}}>
+                    <div style={{fontSize:14,fontWeight:900,color:"#fff",
+                      lineHeight:1.25}}>{t.name}</div>
+                    <div style={{fontSize:10,color: b.due ? "#ff6b4a" : GOOD,
+                      fontWeight:800,marginTop:3}}>
+                      {b.due
+                        ? (isScheduledOn(t, today) ? "Not done today \u2014 hold the ring"
+                                                   : "Not due today")
+                        : "Done today"}
+                    </div>
+                    {target > 1 && (
+                      <div style={{fontSize:9.5,color:FAINT,fontWeight:700,marginTop:2}}>
+                        {reps} of {target} today
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* ── THE FACTS, as a table ───────────────────────── */}
+                <div style={{marginBottom:14}}>
+                  <Row label="What it is"
+                    value={ty.hub ? "Hub" : "Single mission"}
+                    hint={ty.blurb}/>
+                  <Row label="Missions assigned"
+                    value={housed.length}
+                    hint={housed.map(x=>x.task ? x.task.name : "").filter(Boolean).join(", ")
+                          || "none"}/>
+                  <Row label="Run so far"
+                    value={`${b.streak} ${unit}${b.streak===1?"":"s"}`}
+                    hint={ty.hub && housed.length > 1
+                      ? "A hub levels on this mission's own run"
+                      : null}/>
+                  <Row label="Repair"
+                    value={b.cond >= 0.95 ? "Good"
+                      : b.cond > 0.66 ? "Worn"
+                      : b.cond > 0.3 ? "Falling apart" : "Derelict"}
+                    hint={b.cond > 0.66
+                      ? "Log it and it stays in good order"
+                      : "Weeds and loose boards. One log clears all of it."}/>
+                  {S.showXP && (
+                    <Row label="Earns a day"
+                      value={`+${xpInt(taskGainOn(t, today))} XP`}
+                      hint={`Risks \u2212${xpInt(taskDecayOn(t, today))} XP if missed`}/>
+                  )}
+                  <Row label="Rank"
+                    value={diffShort(t.importance)}
+                    hint={isEssentialOn(t, today)
+                      ? "Essential — this one moves your level"
+                      : "Not essential — a small gain, and it never decays"}/>
+                </div>
+
+                {/* ── MOVE IT ─────────────────────────────────────── */}
+                <div style={{...C.label}}>MOVE TO ANOTHER BUILDING</div>
+                <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:7}}>
+                  {VILLAGE_TYPES.filter(x=>!x.fixed && !x.deco).map(x=>(
+                    <button key={x.id} style={{...C.chip(b.type===x.id),
+                      fontSize:10.5,padding:"7px 10px"}}
+                      onClick={()=>{
+                        setData(cur=>{
+                          const tasks = cur.tasks.map(z=>z.id===t.id
+                            ? { ...z, building:x.id, plot:null } : z);
+                          const n = { ...cur, tasks }; persistRaw(n); return n;
+                        });
+                        toast$(`MOVED TO ${x.label.toUpperCase()}`, GOOD);
+                      }}>
+                      {x.label}{x.hub ? " \u00b7 hub" : ""}
+                    </button>
+                  ))}
+                </div>
+                <div style={{fontSize:9.5,color:FAINT,fontWeight:700,
+                  marginBottom:16,lineHeight:1.5}}>
+                  Moving it gives it fresh ground near the tower. Its level and
+                  run are the mission's, not the building's, so nothing is lost
+                  by moving.
+                </div>
+
+                <button onClick={()=>{ setVillageOpen(null); setDetailTaskId(t.id);
+                  setCalCursor({y:dayNow().getFullYear(), m:dayNow().getMonth()}); }}
+                  style={{...C.btn,width:"100%",textAlign:"center"}}>
+                  FULL MISSION DETAILS
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* ══ THE VILLAGE — the whole screen ══ */}
+        {view==="dashboard" && S.questLayout === "village" && (()=>{
+          const { buildings, tier, placed } = villagePlan;
+          const { svg } = villageSvg(buildings, tier);
+          // The field is the viewport, less the hotbar. dvh rather than vh so
+          // the mobile browser's collapsing address bar does not leave a strip
+          // of page showing under the village.
+          const home = centre(VILLAGE_CENTRE.c, VILLAGE_CENTRE.r, 2, 2);
+          const pan = villagePan || { x: home[0], y: home[1] };
+          // The window on the world, in SVG units. Wider than it is tall reads
+          // as a landscape; the exact numbers only set how much you can see.
+          // With preserveAspectRatio "slice" the TALLER of the two ratios wins,
+          // so on a phone it is VHIGH that decides how much world you see. At
+          // 460 that was fourteen rows of tiles and a village of seven
+          // buildings sat in a field of grass. 350 is about ten rows.
+          const VWIDE = 320, VHIGH = 400;
+          const vb = `${pan.x - VWIDE/2} ${pan.y - VHIGH*0.58} ${VWIDE} ${VHIGH}`;
+          const kept = placed.filter(b=>b.cond > 0.66).length;
+          const due = placed.filter(b=>b.due).length;
+
+          const onDown = (e) => {
+            panRef.current = { x:e.clientX, y:e.clientY, from:{...pan}, moved:false };
+          };
+          const onMove = (e) => {
+            const st = panRef.current; if (!st) return;
+            const dx = e.clientX - st.x, dy = e.clientY - st.y;
+            if (!st.moved && dx*dx + dy*dy < 36) return;     // a tap, not a drag
+            st.moved = true;
+            const el = villageBoxRef.current;
+            const k = el ? VWIDE / el.clientWidth : 1;
+            setVillagePan({ x: st.from.x - dx*k, y: st.from.y - dy*k });
+          };
+          const onUp = () => { panRef.current = null; };
+
+          // Where the character stands: on the tower's step, in the field
+          // rather than in a separate scene above it.
+          const standAt = centre(VILLAGE_CENTRE.c, VILLAGE_CENTRE.r + 2, 2, 1);
+          const charX = ((standAt[0]) - (pan.x - VWIDE/2)) / VWIDE * 100;
+          const charY = ((standAt[1]) - (pan.y - VHIGH*0.58)) / VHIGH * 100;
+
+          return (
+            <div ref={villageBoxRef} data-village="1"
+              onPointerDown={onDown} onPointerMove={onMove}
+              onPointerUp={onUp} onPointerCancel={onUp}
+              style={{position:"relative", width:"100%",
+                height:"calc(100dvh - env(safe-area-inset-bottom, 0px) - 86px)",
+                minHeight:360, overflow:"hidden", cursor:"grab",
+                touchAction:"none", userSelect:"none", WebkitUserSelect:"none",
+                background:`linear-gradient(180deg, ${T.sky[0]} 0%, ${T.sky[1]} 46%, ${T.sky[2]} 100%)`}}>
+
+              <svg viewBox={vb} width="100%" height="100%" preserveAspectRatio="xMidYMid slice"
+                style={{display:"block", position:"absolute", inset:0}}
+                dangerouslySetInnerHTML={{ __html: svg }}/>
+
+              {/* the character, standing in the field */}
+              <div style={{position:"absolute", left:`${charX}%`, top:`${charY}%`,
+                transform:"translate(-50%,-100%)", pointerEvents:"none",
+                filter:"drop-shadow(0 4px 9px rgba(0,0,0,0.55))",
+                animation: charReact ? "charHit .45s ease-out" : undefined}}>
+                <PixelCharacter level={wornLvl} character={cz} scale={2.6}
+                  idle cosmetics={cosmetics} pet={pet}/>
+              </div>
+
+              {/* tap targets over the buildings */}
+              {buildings.map(b=>{
+                if (b.id === "__tower") return null;
+                const hit = villageHit(b);
+                const left = ((hit.cx - hit.w/2) - (pan.x - VWIDE/2)) / VWIDE * 100;
+                const top  = ((hit.cy - b.h - 10) - (pan.y - VHIGH*0.58)) / VHIGH * 100;
+                const wpc  = hit.w / VWIDE * 100;
+                const hpc  = (b.h + 10 + (b.w + b.d) * 16) / VHIGH * 100;
+                if (left < -40 || left > 140 || top < -40 || top > 140) return null;
+                return (
+                  <div key={b.id}
+                    onPointerUp={(e)=>{
+                      const st = panRef.current;
+                      if (st && st.moved) return;              // that was a pan
+                      e.stopPropagation();
+                      setVillageOpen(b.id);
+                    }}
+                    style={{position:"absolute", left:`${left}%`, top:`${top}%`,
+                      width:`${wpc}%`, height:`${hpc}%`, cursor:"pointer"}}/>
+                );
+              })}
+
+              {/* ── THE HUD ──────────────────────────────────────────────────
+                  Clash keeps its resources in a bar across the top and leaves
+                  the rest of the screen to the village. Same here: rank, the
+                  bar, and what the village needs. Nothing else. */}
+              <div style={{position:"absolute", left:0, right:0,
+                top:"calc(env(safe-area-inset-top, 0px) + 8px)", padding:"0 10px",
+                pointerEvents:"none", display:"flex", flexDirection:"column", gap:6}}>
+                <div style={{display:"flex", alignItems:"center", gap:7}}>
+                  <div style={{background:GLASS_HEAVY, backdropFilter:"blur(12px)",
+                    WebkitBackdropFilter:"blur(12px)", border:`1px solid ${T.accent}55`,
+                    borderRadius:13, padding:"5px 10px", display:"flex",
+                    alignItems:"center", gap:6, flexShrink:0}}>
+                    <span style={{fontSize:11,fontWeight:900,color:T.accent}}>LV {level.lvl}</span>
+                    <span style={{fontSize:10.5,fontWeight:800,color:"#fff",whiteSpace:"nowrap"}}>
+                      {getTitle(data, level.lvl)}
+                    </span>
+                  </div>
+                  <div style={{flex:1,minWidth:0}}/>
+                  <button onClick={(e)=>{e.stopPropagation(); setTrialsOpen(true);}}
+                    style={{pointerEvents:"auto", background:GLASS_HEAVY,
+                      backdropFilter:"blur(12px)", WebkitBackdropFilter:"blur(12px)",
+                      border:`1px solid ${LINE}`, borderRadius:13, padding:"5px 9px",
+                      cursor:"pointer", display:"flex", alignItems:"center", gap:5,
+                      flexShrink:0}}>
+                    <span style={{fontSize:12,lineHeight:1}}>{"\u{1F3C5}"}</span>
+                    <span style={{fontSize:9,fontWeight:900,letterSpacing:0.6,
+                      color:DIM}}>BADGES</span>
+                  </button>
+                </div>
+                {/* the rank bar, Clash-style: thin, always there */}
+                <div ref={xpBarRef} style={{background:GLASS_HEAVY,
+                  backdropFilter:"blur(12px)", WebkitBackdropFilter:"blur(12px)",
+                  border:`1px solid ${LINE}`, borderRadius:11, padding:"6px 10px 7px",
+                  animation: charReact ? "barHit .5s ease-out" : undefined}}>
+                  <div style={{height:6,background:"rgba(0,0,0,0.38)",borderRadius:4,
+                    overflow:"hidden"}}>
+                    <div style={{height:"100%",width:`${lvlProgress}%`,
+                      background: inReserve
+                        ? `linear-gradient(90deg,${T.accent},#ffd873)`
+                        : "linear-gradient(90deg,rgba(255,255,255,0.8),#ffffff)",
+                      borderRadius:4, transition:"width .45s"}}/>
+                  </div>
+                  <div style={{display:"flex",alignItems:"center",gap:8,marginTop:5}}>
+                    <span style={{fontSize:9,fontWeight:900,color:T.accent,
+                      letterSpacing:0.5}}>
+                      {GROUND[tier].name} · {kept}/{placed.length} KEPT
+                    </span>
+                    <span style={{flex:1}}/>
+                    {due > 0 && (
+                      <span style={{fontSize:9,fontWeight:900,color:"#ff6b4a",
+                        letterSpacing:0.5}}>{due} NEED YOU</span>
+                    )}
+                    {due === 0 && placed.length > 0 && (
+                      <span style={{fontSize:9,fontWeight:900,color:GOOD,
+                        letterSpacing:0.5}}>ALL CLEAR</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {villagePan && (
+                <button onClick={(e)=>{e.stopPropagation(); setVillagePan(null);}}
+                  style={{position:"absolute",right:10,
+                    bottom:"calc(env(safe-area-inset-bottom, 0px) + 12px)",
+                    background:GLASS_HEAVY, backdropFilter:"blur(12px)",
+                    WebkitBackdropFilter:"blur(12px)",
+                    border:`1px solid ${LINE}`,borderRadius:11,color:DIM,fontSize:9,
+                    fontWeight:900,letterSpacing:0.8,padding:"6px 11px",cursor:"pointer"}}>
+                  RECENTRE
+                </button>
+              )}
+
+              {placed.length === 0 && (
+                <div style={{position:"absolute",left:16,right:16,
+                  bottom:"calc(env(safe-area-inset-bottom, 0px) + 54px)",
+                  textAlign:"center",fontSize:11,color:"rgba(255,255,255,0.85)",
+                  fontWeight:700,lineHeight:1.55,textShadow:"0 2px 8px rgba(0,0,0,0.8)"}}>
+                  Nothing scheduled today, so the village is quiet. Every mission you
+                  add puts up a building — keep it up and the building grows.
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* ══ MISSIONS (HabitKit-style grid) ══ */}
         {view==="tasks" && (()=>{
