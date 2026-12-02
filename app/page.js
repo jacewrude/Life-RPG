@@ -321,7 +321,52 @@ const NAV_ICON_DEFAULTS = {
   dashboard:"⛰", tasks:"⚔", boss:"🔥", training:"🧘", plan:"🗓",
   board:"🧮", downtime:"⏳", shop:"🦊", stats:"🪵", settings:"⚙",
 };
+// ── THE WAYS A DAY CAN BE DRAWN ──────────────────────────────────────────────
+// Five presentations of the same missions. They are alternatives, not layers:
+// the list cannot also be a path. Keeping them in one table means the picker,
+// the save guard and the renderer can never disagree about which exist.
+const QUEST_LAYOUTS = [
+  { id:"list",    label:"LIST",    blurb:"Rows, with the must-do bar you can drag." },
+  { id:"circles", label:"CIRCLES", blurb:"Big tappable rings. They shrink as you add missions so everything stays on one page." },
+  { id:"scrolls", label:"SCROLLS", blurb:"Each mission as a sealed scroll. The rank is a wax seal, so the hardest ones look it." },
+  { id:"path",    label:"PATH",    blurb:"A trail your character walks. Each mission is a stop; clearing one moves him on toward the gate." },
+  { id:"focus",   label:"FOCUS",   blurb:"One mission at a time, full size. Swipe for the next. Nothing else on screen." },
+];
+const QUEST_LAYOUT_IDS = QUEST_LAYOUTS.map(l=>l.id);
+
 const THEME_KEYS = Object.keys(THEMES);
+
+// ── THE SKY THAT FOLLOWS THE DAY ─────────────────────────────────────────────
+// The scene was whichever theme you picked once, forever — so the thing you
+// look at most never changed, and a screen you have stared at for months looks
+// the same at 6am as at 11pm. "Live" picks from the themes you already have by
+// where you actually are in the day, measured against the 3am rollover rather
+// than midnight, so the sky agrees with the day the app is counting.
+//
+// Two of these are not times of day at all. If essentials are still open with
+// the rollover closing in, the sky turns, because that IS the news.
+const LIVE_THEME = "live";
+const LIVE_BANDS = [
+  { from: 3,  key: "ember"    },  // first light
+  { from: 7,  key: "forest"   },  // morning
+  { from: 12, key: "ocean"    },  // afternoon
+  { from: 17, key: "rose"     },  // sunset
+  { from: 20, key: "midnight" },  // night
+];
+// `hour` is 0-23 local; `atRisk` means decay is coming for something unfinished.
+function liveThemeKey(hour, atRisk) {
+  if (atRisk) return "crimson";
+  const h = ((Math.floor(hour) % 24) + 24) % 24;
+  // Before 3am you are still in the previous day, which is its deepest part.
+  if (h < 3) return "midnight";
+  let key = "midnight";
+  for (const b of LIVE_BANDS) if (h >= b.from) key = b.key;
+  return key;
+}
+function resolveTheme(themeKey, hour, atRisk) {
+  if (themeKey === LIVE_THEME) return THEMES[liveThemeKey(hour, atRisk)] || THEMES.ember;
+  return THEMES[themeKey] || THEMES.ember;
+}
 
 // ══════════════════════════════════════════════════════════════════════════════
 // BLOCKLAND — an original voxel skin. Hard edges, bevelled panels, dithered
@@ -402,7 +447,8 @@ const DEFAULT_SETTINGS = {
   statStyle: "radar", // "radar" | "bars" | "none"
   theme: "ember",
   cardStyle: "vivid", // "vivid" | "tinted"
-  questLayout: "list", // "list" | "circles"
+  questLayout: "list", // see QUEST_LAYOUTS
+  handSigns: false,    // S-rank missions ask you to run the seals
   questWeekView: "last7", // "last7" | "week" (Mon→Sun)
   navOrder: [],   // bottom-bar arrangement; empty means the default order
   casinoEnabled: false,
@@ -1183,10 +1229,11 @@ function refundWeeklyDecay(d) {
 function migrate(d) {
   if (!d || !d.categories || !d.tasks) return { ...INIT, lastDecayDate: dateKey() };
   const settings = { ...DEFAULT_SETTINGS, ...(d.settings||{}) };
-  if (!THEMES[settings.theme]) settings.theme = "ember";
+  if (settings.theme !== LIVE_THEME && !THEMES[settings.theme]) settings.theme = "ember";
   if (!["radar","bars","none"].includes(settings.statStyle)) settings.statStyle = "radar";
   if (!["vivid","tinted"].includes(settings.cardStyle)) settings.cardStyle = "vivid";
-  if (!["list","circles"].includes(settings.questLayout)) settings.questLayout = "list";
+  if (!QUEST_LAYOUT_IDS.includes(settings.questLayout)) settings.questLayout = "list";
+  settings.handSigns = !!settings.handSigns;
   if (!["last7","week"].includes(settings.questWeekView)) settings.questWeekView = "last7";
   settings.navOrder = Array.isArray(settings.navOrder)
     ? settings.navOrder.filter((v,i,a)=>NAV_ORDERABLE.includes(v) && a.indexOf(v)===i) : [];
@@ -2940,13 +2987,18 @@ function PixelCharacter({ level, character, scale=7, previewAllGear=false, idle=
 }
 
 // ── HOLD-TO-COMPLETE BUTTON (chunky Not Boring style) ─────────────────────────
-function HoldRing({ color="#ffffff", checkColor="#222", trackColor="rgba(255,255,255,0.35)", reps, target, onComplete, onShortTap, size=54, holdMs=650, icon=null }) {
+function HoldRing({ color="#ffffff", checkColor="#222", trackColor="rgba(255,255,255,0.35)", reps, target, onComplete, onShortTap, size=54, holdMs=650, icon=null, signs=0, taskId=null }) {
+  // With seals the hold is longer and segmented; with none it is exactly the
+  // hold it has always been, down to the millisecond.
+  const seals = signs > 0 ? signSequence(taskId, signs) : null;
+  const holdFor = seals ? signs * SIGN_HOLD_MS : holdMs;
   const [prog, setProg] = useState(0);
   const raf = useRef(null);
   const startT = useRef(0);
   const fired = useRef(false);
   const moved = useRef(false);      // finger travelled → this was a scroll, not a press
   const buzzed = useRef(false);     // haptic waits out the grace window
+  const sealsDone = useRef(0);      // how many seals have locked in this press
   const startXY = useRef(null);
   const boxRef = useRef(null);
   const startBox = useRef(null);   // the ring's centre at press time
@@ -2965,6 +3017,7 @@ function HoldRing({ color="#ffffff", checkColor="#222", trackColor="rgba(255,255
     // No preventDefault here — that's what used to kill the page scroll.
     e.stopPropagation();
     fired.current = false; moved.current = false; buzzed.current = false;
+    sealsDone.current = 0;
     startXY.current = { x:e.clientX, y:e.clientY };
     // Where the ring is RIGHT NOW, while the element is certainly mounted.
     // By the time the hold completes the ref can be null — a re-render during
@@ -2978,9 +3031,18 @@ function HoldRing({ color="#ffffff", checkColor="#222", trackColor="rgba(255,255
     const tick = (t) => {
       if (moved.current) return;
       const el = t - startT.current;
-      const p = Math.min(1, el / holdMs);
+      const p = Math.min(1, el / holdFor);
       if (el > GRACE_MS) {
         if (!buzzed.current) { buzzed.current = true; try { navigator.vibrate && navigator.vibrate(8); } catch {} }
+        // One tick per seal as it locks in, so the sequence is felt as well as
+        // seen. sealsDone is a ref so a tick cannot fire twice for one seal.
+        if (seals) {
+          const locked = Math.min(signs, Math.floor(p * signs));
+          if (locked > sealsDone.current) {
+            sealsDone.current = locked;
+            try { navigator.vibrate && navigator.vibrate(18); } catch {}
+          }
+        }
         setProg(p);
       }
       if (p >= 1) {
@@ -3034,16 +3096,41 @@ function HoldRing({ color="#ffffff", checkColor="#222", trackColor="rgba(255,255
       <svg width={size} height={size}>
         <circle cx={size/2} cy={size/2} r={r} fill={done ? color : "rgba(0,0,0,0.18)"}
           stroke={trackColor} strokeWidth={stroke}/>
+        {/* With seals the arc is cut into one segment per seal, so you can see
+            how many are left rather than watching one unbroken sweep. */}
+        {seals && !done && (
+          <circle cx={size/2} cy={size/2} r={r} fill="none"
+            stroke="rgba(255,255,255,0.14)" strokeWidth={stroke}
+            strokeDasharray={`${(circ/signs) - 4} 4`}
+            transform={`rotate(-90 ${size/2} ${size/2})`}/>
+        )}
         <circle cx={size/2} cy={size/2} r={r} fill="none"
-          stroke={color} strokeWidth={stroke} strokeLinecap="round"
-          strokeDasharray={circ} strokeDashoffset={circ * (1 - ringPct)}
+          stroke={color} strokeWidth={stroke} strokeLinecap={seals ? "butt" : "round"}
+          strokeDasharray={seals && !done
+            ? `${(circ/signs) - 4} 4`
+            : circ}
+          strokeDashoffset={seals && !done ? 0 : circ * (1 - ringPct)}
           transform={`rotate(-90 ${size/2} ${size/2})`}
           style={{ transition: prog>0 ? "none" : "stroke-dashoffset .3s ease",
-            filter: prog>0||done ? `drop-shadow(0 0 7px ${color})` : "none" }}/>
+            filter: prog>0||done ? `drop-shadow(0 0 7px ${color})` : "none",
+            ...(seals && !done ? { clipPath:`inset(0 ${(1-ringPct)*100}% 0 0)` } : {}) }}/>
       </svg>
       <div style={{ position:"absolute", inset:0, display:"flex", alignItems:"center",
         justifyContent:"center", pointerEvents:"none" }}>
-        {done
+        {seals && prog > 0 && !done
+          ? <span style={{ display:"flex", flexDirection:"column", alignItems:"center",
+              lineHeight:1, gap:2 }}>
+              <span style={{ fontSize: Math.max(7, size*0.15), fontWeight:900,
+                letterSpacing:0.5, color:"#fff",
+                textShadow:`0 0 7px ${color}` }}>
+                {seals[Math.min(signs-1, Math.floor(prog * signs))]}
+              </span>
+              <span style={{ fontSize: Math.max(6.5, size*0.12), fontWeight:900,
+                color:"rgba(255,255,255,0.75)" }}>
+                {Math.min(signs, Math.floor(prog * signs) + 1)}/{signs}
+              </span>
+            </span>
+        : done
           ? <span style={{ color:checkColor, fontSize:size*0.44, fontWeight:900 }}>✓</span>
           : icon
             ? <span style={{ display:"flex", flexDirection:"column", alignItems:"center", lineHeight:1 }}>
@@ -3245,6 +3332,59 @@ function Switch({ on, onToggle, color=GOOD }) {
 }
 
 // ── WEEK PILLS (white-on-color, for colored mission cards) ──────────────────────
+// ── HOW HEAVY A MISSION LOOKS ────────────────────────────────────────────────
+// An S+ essential and a C-rank you tick for the sake of it used to be the same
+// card in the same colour, with the rank shrunk to a 10px chip at the bottom
+// corner — so the screen said nothing about what mattered. Everything visual
+// that separates them is worked out here, once, so a new layout inherits the
+// scale instead of inventing its own and drifting away from it.
+function rankWeight(task, essential) {
+  // Clamping alone is not enough: Math.min(10, NaN) is NaN and Math.max(1, NaN)
+  // is NaN too, so a single bad importance would turn every size and colour on
+  // the card into NaN and the mission would render as a blank sliver.
+  const raw = task && task.importance != null ? Number(task.importance) : 5;
+  const imp = Number.isFinite(raw) ? Math.max(1, Math.min(10, raw)) : 5;
+  const t = (imp - 1) / 9;                 // 0 at the bottom of the ladder, 1 at the top
+  const e = !!essential;
+  return {
+    imp, t,
+    // The rank's own colour, so the EDGE of a mission says what rank it is.
+    // The fill still comes from its category, which is how they are grouped —
+    // the rank rides the border and the glow instead of fighting the fill.
+    hue:    diffColor(imp),
+    pad:    Math.round(10 + t * 7),        // 10 .. 17
+    radius: Math.round(15 + t * 9),        // 15 .. 24
+    title:  +(13.2 + t * 4.3).toFixed(2),  // 13.2 .. 17.5
+    border: +((e ? 1.2 : 0.8) + t * 1.7).toFixed(2),
+    glow:   +((e ? 0.30 : 0) + t * (e ? 0.60 : 0.42)).toFixed(3),
+    ring:   Math.round(46 + t * 14),       // 46 .. 60
+  };
+}
+
+// ── HAND SIGNS ───────────────────────────────────────────────────────────────
+// Effort should scale with what is at stake: a D-rank is a tap-and-hold, an S+
+// asks you to run the seals. Mechanically this is still the one hold gesture —
+// it is a LONGER hold, broken into segments that lock in one at a time. It is
+// deliberately not a swipe sequence: a swipe inside a scrolling list fights the
+// scroller, and the hold already handles that properly.
+//
+// Off unless you turn it on, because it makes the thing you do most take longer.
+const HAND_SIGNS = ["TIGER","RAM","SNAKE","OX","DOG","BIRD","HORSE","MONKEY",
+                    "BOAR","DRAGON","RAT","HARE"];
+const SIGN_HOLD_MS = 520;          // per seal
+function signsForRank(imp, enabled) {
+  if (!enabled) return 0;
+  const i = Number.isFinite(Number(imp)) ? Number(imp) : 5;
+  return i >= 9 ? 3 : i >= 7 ? 2 : 0;   // only the top two bands ask for seals
+}
+// Deterministic per mission: the same mission always wants the same seals, so
+// it becomes something you know rather than a fresh lottery every morning.
+function signSequence(taskId, n) {
+  const seed = String(taskId || "").split("")
+    .reduce((a,c)=>(a + c.charCodeAt(0) * 7) % 9973, 17);
+  return Array.from({length:n}, (_,k)=> HAND_SIGNS[(seed + k*5) % HAND_SIGNS.length]);
+}
+
 function WeekPills({ task, cardColor, tinted }) {
   const wk = weekDateKeys();
   const labels = ["M","T","W","T","F","S","S"];
@@ -4298,6 +4438,11 @@ export default function App() {
   const [barDrag, setBarDrag] = useState(false);   // priority divider being dragged
   const barDragRef = useRef(false);
   const [barPreview, setBarPreview] = useState(null); // live position while dragging
+  // FOCUS shows one mission at a time; this is which one. It is an index into
+  // the day's list, clamped at render, so a mission being cleared or the day
+  // rolling over can never leave it pointing past the end.
+  const [focusIdx, setFocusIdx] = useState(0);
+  const focusSwipe = useRef(null);
   const barPreviewRef = useRef(null);
   const [listEdit, setListEdit] = useState(null);  // {kind:"list"|"item", listId, itemId, parentId, text}
   const [recCursor, setRecCursor] = useState({y:dayNow().getFullYear(), m:dayNow().getMonth()});
@@ -4754,6 +4899,15 @@ export default function App() {
       toast$(`💀 ${prevBoss.title.toUpperCase()} ESCAPED — −${xpInt(prevBoss.xp)} XP`, "#ef4444");
     }
   }, [currentDay, data]);
+
+  // ── SKY CLOCK ───────────────────────────────────────────────────────────────
+  // Only needed by the "live" sky, but the hook itself is unconditional — a
+  // hook behind an `if` is the bug this app has had more than any other.
+  const [skyTick, setSkyTick] = useState(0);
+  useEffect(() => {
+    const it = setInterval(()=>setSkyTick(x=>x+1), 60000);
+    return ()=>clearInterval(it);
+  }, []);
 
   // ── POMODORO TICK ───────────────────────────────────────────────────────────
   useEffect(() => {
@@ -5986,7 +6140,6 @@ export default function App() {
 
   // ── COMPUTED ────────────────────────────────────────────────────────────────
   const S = data.settings;
-  const T = THEMES[S.theme] || THEMES.ember;   // removed themes fall back
   const cz = data.character;
   const today = currentDay;
   const todayTasks = data.tasks.filter(t=>t.catId && data.categories.find(c=>c.id===t.catId)
@@ -6002,6 +6155,26 @@ export default function App() {
   const todayEssential = todayTasks.filter(t=>isEssentialOn(t, today));
   const todayCasual    = todayTasks.filter(t=>!isEssentialOn(t, today));
   const todayScored = [...todayEssential, ...todayVices.filter(t=>isEssentialOn(t, today))];
+
+  // ── THE SKY ─────────────────────────────────────────────────────────────────
+  // A fixed theme resolves straight through; "live" reads the clock and the
+  // state of the day. skyTick is in the expression only to make this recompute
+  // on the minute — without it the sky would not turn until something else
+  // re-rendered the page.
+  const atRisk = (()=>{
+    void skyTick;
+    // Forbidden missions are deliberately NOT counted. There is nothing to
+    // finish on one: a forbidden mission you have not touched is the good
+    // outcome, so counting it as unfinished would turn the sky red every
+    // evening you were winning.
+    const openEssentials = todayEssential.filter(t => !isCompletedOn(t, today)).length;
+    // No warning before the last stretch either, or it is red all evening.
+    return openEssentials > 0 && msToRollover() <= 3 * 3600 * 1000;
+  })();
+  // The WALL CLOCK hour, not dayNow() — dayNow is shifted back three hours so
+  // that date keys land on the right day, which makes its getHours() useless
+  // for "what does the sky look like right now" (1am would read as 10pm).
+  const T = resolveTheme(S.theme, new Date().getHours(), atRisk);
   const weeklyHabits = data.tasks.filter(t=>t.catId && data.categories.find(c=>c.id===t.catId) && isWeekly(t) && isLiveOn(t, today));
   const todayDone = todayScored.filter(t=>isWonOn(t,today)).length;
   const allDone = todayScored.length>0 && todayDone===todayScored.length;
@@ -6102,6 +6275,27 @@ export default function App() {
   const priDow = new Date(today+"T00:00:00").getDay();
   const priBarPos = (()=>{ const arr = Array.isArray(data.priorityBar)?data.priorityBar:[0,0,0,0,0,0,0];
     return Math.max(0, Math.min(todayTasks.length, parseInt(arr[priDow])||0)); })();
+  // ── WHAT THE HOME LIST HOLDS ────────────────────────────────────────────────
+  // Every layout reads this and nothing else. Five layouts each working out
+  // their own answer is exactly how rules in this app have drifted apart
+  // before — one predicate copied is one predicate that will diverge.
+  const homeList = (()=>{
+    const byOrder = [...todayEssential].sort((x,y)=>(x.order??0)-(y.order??0));
+    const mustN = Math.max(0, Math.min(byOrder.length,
+      barPreview != null ? barPreview : priBarPos));
+    const prio = new Set(byOrder.slice(0, mustN).map(t=>t.id));
+    const isDone = (t)=> isCompletedOn(t, today);
+    // Must-dos lead, then whatever is still open, then the finished ones.
+    const settle = (arr)=>[...arr].sort((x,y)=>{
+      const xd = isDone(x)?1:0, yd = isDone(y)?1:0;
+      if (xd!==yd) return xd-yd;
+      return (x.order??0)-(y.order??0);
+    });
+    const shown = settle(byOrder);
+    return { byOrder, shown, ids: byOrder.map(t=>t.id), prio, mustN, settle, isDone,
+             open: shown.filter(t=>!isDone(t)) };
+  })();
+
   const setPriBar = (idx, persist) => {
     const arr = Array.isArray(data.priorityBar) ? [...data.priorityBar] : [0,0,0,0,0,0,0];
     while (arr.length < 7) arr.push(0);
@@ -6478,6 +6672,7 @@ export default function App() {
     const qpct = questLevelPct(task);
     const schedToday = isScheduledOn(task, today);
     const burstLabel = S.showXP ? `+${xpInt(taskGainOn(task, today)/target)}` : "✦ NICE";
+    const W = rankWeight(task, isEssentialOn(task, today));
     const sibs = siblingIds || [];
     const sIdx = sibs.indexOf(task.id);
     const isFirst = sIdx === 0, isLast = sIdx === sibs.length-1;
@@ -6488,15 +6683,18 @@ export default function App() {
         style={ tinted ? {
           background:`linear-gradient(155deg,${color}24 0%,${color}0e 50%,${GLASS} 100%)`,
           backdropFilter:"blur(14px)", WebkitBackdropFilter:"blur(14px)",
-          border:`1px solid ${done?`${color}66`:`${color}33`}`,
-          borderRadius:22, padding:"13px 14px", marginBottom:11, cursor:"pointer",
+          border:`${W.border}px solid ${done?`${color}55`:`${W.hue}${W.t>0.6?"cc":W.t>0.3?"88":"44"}`}`,
+          borderRadius:BLOCK?0:W.radius, padding:`${W.pad}px ${W.pad+1}px`,
+          marginBottom:11, cursor:"pointer",
           opacity: done ? 0.65 : 1, transition:"all .25s",
-          boxShadow:"0 4px 18px rgba(0,0,0,0.3)",
+          boxShadow:`0 4px 18px rgba(0,0,0,0.3)${W.glow>0.02&&!done?`, 0 0 ${Math.round(W.glow*26)}px ${W.hue}${Math.round(W.glow*130).toString(16).padStart(2,"0")}`:""}`,
         } : {
           background:`linear-gradient(155deg,${color} 0%,${shade(color,-58)} 100%)`,
-          borderRadius:22, padding:"13px 14px", marginBottom:11, cursor:"pointer",
+          border:`${W.border}px solid ${done?"rgba(255,255,255,0.14)":`${W.hue}${W.t>0.6?"ee":W.t>0.3?"aa":"55"}`}`,
+          borderRadius:BLOCK?0:W.radius, padding:`${W.pad}px ${W.pad+1}px`,
+          marginBottom:11, cursor:"pointer",
           opacity: done ? 0.6 : 1, transition:"all .25s",
-          boxShadow:`0 8px 24px ${color}40, 0 2px 8px rgba(0,0,0,0.3)`,
+          boxShadow:`0 ${4+Math.round(W.t*6)}px ${18+Math.round(W.t*12)}px ${color}40${W.glow>0.02&&!done?`, 0 0 ${Math.round(W.glow*22)}px ${W.hue}${Math.round(W.glow*110).toString(16).padStart(2,"0")}`:""}, 0 2px 8px rgba(0,0,0,0.3)`,
         }}>
         <div style={{display:"flex",alignItems:"center",gap:12}}>
           {/* COMPLETE BUTTON — left side so it never fights your scroll thumb */}
@@ -6505,15 +6703,16 @@ export default function App() {
               color={tinted ? color : "#ffffff"}
               checkColor={tinted ? "#ffffff" : color}
               trackColor={tinted ? "rgba(255,255,255,0.2)" : "rgba(255,255,255,0.35)"}
-              reps={reps} target={target} icon={iconFor(task, cat)}
+              reps={reps} target={target} icon={iconFor(task, cat)} size={W.ring}
+              signs={signsForRank(task.importance, S.handSigns)} taskId={task.id}
               onComplete={(x,y)=>{ addRep(task.id, today); celebrate(x, y, tinted ? color : "#ffffff", burstLabel, task.id); }}
               onShortTap={()=>toast$("HOLD TO COMPLETE")} />
           ) : (
-            <div style={{width:54,textAlign:"center",fontSize:8.5,color:"rgba(255,255,255,0.6)",fontWeight:900,lineHeight:1.5,flexShrink:0}}>REST<br/>DAY</div>
+            <div style={{width:W.ring,textAlign:"center",fontSize:8.5,color:"rgba(255,255,255,0.6)",fontWeight:900,lineHeight:1.5,flexShrink:0}}>REST<br/>DAY</div>
           )}
           <div style={{flex:1,minWidth:0}}>
             <div style={{display:"flex",alignItems:"center",gap:7}}>
-              <div style={{fontSize:15.5,fontWeight:800,color:"#fff",textDecoration:done?"line-through":"none",
+              <div style={{fontSize:W.title,fontWeight:W.t>0.55?900:800,color:"#fff",textDecoration:done?"line-through":"none",
                 whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",textShadow:tinted?"none":"0 1px 4px rgba(0,0,0,0.25)"}}>{task.name}</div>
               {priority && (
                 <div style={{flexShrink:0,fontSize:9,fontWeight:900,color:"#2a1a00",background:PRI,
@@ -6528,9 +6727,12 @@ export default function App() {
             <div style={{height:6,background:"rgba(0,0,0,0.3)",borderRadius:3,overflow:"hidden",marginTop:7,marginBottom:7}}>
               <div style={{height:"100%",width:`${qpct}%`,background:tinted?color:"rgba(255,255,255,0.92)",borderRadius:3,transition:"width .5s ease"}}/>
             </div>
-            <WeekPills task={task} cardColor={color} tinted={tinted}/>
-            {/* Its own line: seven day pills plus three badges will not fit on
-                one, and wrapping them mid-strip was worse than a second row. */}
+            {/* The week strip used to live here, on every row. Seven pills
+                multiplied by every mission on the page was the single largest
+                source of noise on the screen, for information that barely
+                changes between one glance and the next. It has moved to the
+                detail sheet, next to the calendar it belongs with — nothing was
+                lost, it is one tap away instead of permanently in the way. */}
             <div style={{marginTop:7}}>
               <MissionBadges task={task} streak={isWeekly(task)?weeklyStreak(task):streak}/>
             </div>
@@ -7503,6 +7705,7 @@ export default function App() {
               <HoldRing color={detailColor} checkColor="#fff" trackColor="rgba(255,255,255,0.25)" size={76}
                 reps={getReps(detailTask,today)} target={detailTask.targetReps||1}
                 icon={iconFor(detailTask, detailCat)}
+                signs={signsForRank(detailTask.importance, S.handSigns)} taskId={detailTask.id}
                 onComplete={(x,y)=>{ addRep(detailTask.id, today); celebrate(x, y, detailColor, S.showXP?`+${xpInt(taskGainOn(detailTask, today)/(detailTask.targetReps||1))}`:"✦ NICE", detailTask.id); }}
                 onShortTap={()=>toast$("HOLD TO COMPLETE")}/>
               <div style={{flex:1}}>
@@ -7518,6 +7721,14 @@ export default function App() {
                       {curseMarkEls(8.5,8.5,8,1)}</svg>
                   )}
                 </div>
+                {/* Moved off the mission card to here. This is where you come
+                    to look at a mission rather than tick it, so this is where
+                    the week belongs. */}
+                {!isWeekly(detailTask) && (
+                  <div style={{marginTop:8}}>
+                    <WeekPills task={detailTask} cardColor={detailColor} tinted={true}/>
+                  </div>
+                )}
                 <div style={{fontSize:11.5,color:DIM,marginTop:4,fontWeight:700}}>
                   {detailCat?.icon} {detailCat?.name} · {diffLabel(detailTask.importance??5)}
                   {` · +${xpInt(taskGainOn(detailTask, today))} / −${xpInt(taskDecayOn(detailTask, today))} XP`}
@@ -7928,107 +8139,92 @@ export default function App() {
                 </div>
               </div>
 
-              {/* STAT DISPLAY */}
-              {S.statStyle === "radar" && (
-                <div style={C.glass}>
-                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-                    <div style={{...C.label,marginBottom:0}}>STAT CHART</div>
-                    <div style={{display:"flex",alignItems:"center",gap:10}}>
-                      <div style={{display:"flex",alignItems:"center",gap:4}}><div style={{width:16,height:2,background:"#fff",borderRadius:1}}/><div style={{fontSize:8.5,color:DIM,fontWeight:800}}>NOW</div></div>
-                      <div style={{display:"flex",alignItems:"center",gap:4}}><div style={{width:16,height:0,borderTop:`2px dashed ${GOOD}`}}/><div style={{fontSize:8.5,color:GOOD,fontWeight:800}}>POTENTIAL</div></div>
-                    </div>
-                  </div>
-                  <div style={{display:"flex",justifyContent:"center"}}>
-                    <RadarChart categories={data.categories} ghostCategories={ghostCategories} accent={T.accent}/>
-                  </div>
-                </div>
-              )}
-              {S.statStyle === "bars" && (
-                <div style={C.glass}>
-                  <div style={C.label}>ATTRIBUTES</div>
-                  {data.categories.map(c=>{
-                    const pct = (c.value/c.maxValue)*100;
-                    const ghost = ghostCategories.find(g=>g.id===c.id);
-                    const gpct = ghost ? (ghost.value/c.maxValue)*100 : pct;
-                    return (
-                      <div key={c.id} style={{marginBottom:12}}>
-                        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:5}}>
-                          <span style={{fontSize:13,fontWeight:800,color:"#fff"}}>{c.icon} {c.name}</span>
-                          <span style={{fontSize:12,fontWeight:900,color:"#fff"}}>{S.showXP ? xpInt(c.value) : `${Math.round(pct)}%`}</span>
-                        </div>
-                        <div style={{height:11,background:"rgba(0,0,0,0.3)",borderRadius:6,overflow:"hidden",position:"relative"}}>
-                          {gpct > pct && <div style={{position:"absolute",inset:0,width:`${gpct}%`,background:`${c.color}44`,borderRadius:6}}/>}
-                          <div style={{position:"absolute",inset:0,width:`${pct}%`,background:c.color,borderRadius:6,boxShadow:`0 0 10px ${c.color}88`,transition:"width .6s ease"}}/>
-                        </div>
-                      </div>
-                    );
-                  })}
-                  <div style={{fontSize:8.5,color:FAINT,textAlign:"center",fontWeight:800,marginTop:4}}>LIGHTER ZONE = TODAY'S POTENTIAL</div>
-                </div>
-              )}
-
+              {/* The order the page is read in is the order the day is lived in:
+                  the character, then what you are doing about it, then the
+                  planning and the spending. Missions used to sit behind six
+                  blocks of context, so the one thing you do ten times a day
+                  was the one thing below the fold. */}
               {/* TODAY'S MISSIONS */}
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",margin:"6px 2px 11px"}}>
                 <div style={C.sectionTitle}>Today's Missions</div>
                 <div style={{fontSize:11,color:DIM,fontWeight:800}}>{todayDone} of {todayScored.length}</div>
               </div>
+              {/* TRIALS + RIVAL, as one strip. These were two full cards stacked
+                  between the heading and the first mission — about 200px of
+                  standing before you could touch anything. Neither is something
+                  you act on from here; both are a number you glance at and a tap
+                  through to the real page. So: one row, two halves, a number
+                  each. Nothing was removed, only folded. */}
               {(()=>{
                 const trials = dailyTrialsFor(data, today);
-                if (!trials.length) return null;
                 const t0 = trials[0];
-                const p0 = trialProgress(t0);
-                const claimed = !!((data.challengeClaims||{})[today]||{})[t0.id];
-                const open = trials.filter(t=>!((data.challengeClaims||{})[today]||{})[t.id]).length;
-                const pct = Math.min(100,(p0/t0.need)*100);
-                const comboHot = data.combo && (Date.now()-(data.combo.lastAt||0))<=COMBO_WINDOW_MS && (data.combo.count||0)>=1;
-                return (
-                  <div onClick={()=>setTrialsOpen(true)}
-                    style={{...C.glass, border:`1.5px solid ${claimed?LINE:`${T.accent}66`}`, marginBottom:11, padding:"11px 14px", cursor:"pointer"}}>
-                    <div style={{display:"flex",alignItems:"center",gap:11}}>
-                      <div style={{fontSize:20}}>{claimed?"🏅":"🎯"}</div>
-                      <div style={{flex:1,minWidth:0}}>
-                        <div style={{fontSize:8.5,fontWeight:900,letterSpacing:1.3,color:T.accent}}>
-                          TODAY&rsquo;S TRIALS · {open} OPEN · TAP
-                        </div>
-                        <div style={{fontSize:12.5,fontWeight:800,color:"#fff",marginTop:1}}>{t0.label}</div>
-                        <div style={{height:5,borderRadius:3,background:"rgba(0,0,0,0.3)",marginTop:6,overflow:"hidden"}}>
-                          <div style={{height:"100%",width:`${pct}%`,borderRadius:3,background:T.accent,transition:"width .4s"}}/>
-                        </div>
-                      </div>
-                      <div style={{textAlign:"center",whiteSpace:"nowrap"}}>
-                        <div style={{fontSize:13,fontWeight:900,color:"#fff"}}>{Math.min(p0,t0.need)}/{t0.need}</div>
-                        <div style={{fontSize:8,fontWeight:800,color:DIM}}>+{xpInt(t0.xp)} XP</div>
-                      </div>
+                const claims = (data.challengeClaims||{})[today] || {};
+                const haveTrials = !!t0;
+                const p0 = haveTrials ? trialProgress(t0) : 0;
+                const claimed = haveTrials && !!claims[t0.id];
+                const openN = trials.filter(t=>!claims[t.id]).length;
+                const pct = haveTrials ? Math.min(100,(p0/t0.need)*100) : 0;
+                const comboHot = data.combo
+                  && (Date.now()-(data.combo.lastAt||0))<=COMBO_WINDOW_MS
+                  && (data.combo.count||0)>=1;
+                const haveRival = S.bossEnabled !== false;
+                const caught = haveRival && playerPow >= rivalPow;
+                const aur = ["#7a3fd6","#9a3fd6","#c23fa8","#e0432f","#ffb020"][stage];
+                if (!haveTrials && !haveRival) return null;
+
+                const half = (opts) => (
+                  <div onClick={opts.onClick} style={{flex:1,minWidth:0,cursor:"pointer",
+                    position:"relative",overflow:"hidden",
+                    background:"rgba(255,255,255,0.03)",
+                    borderRadius:BLOCK?0:12,
+                    border:`1px solid ${opts.edge}`,
+                    padding:"8px 10px 9px",
+                    ...(opts.pulse?{animation:"glowPulse 1.6s ease-in-out infinite"}:{})}}>
+                    <div style={{display:"flex",alignItems:"center",gap:7}}>
+                      <span style={{fontSize:14,lineHeight:1,flexShrink:0}}>{opts.icon}</span>
+                      <span style={{flex:1,minWidth:0,fontSize:8.5,fontWeight:900,
+                        letterSpacing:1.1,color:opts.tint,whiteSpace:"nowrap",
+                        overflow:"hidden",textOverflow:"ellipsis"}}>{opts.kicker}</span>
+                      <span style={{fontSize:12.5,fontWeight:900,color:"#fff",
+                        whiteSpace:"nowrap",flexShrink:0}}>{opts.value}</span>
                     </div>
-                    {comboHot && (
-                      <div style={{fontSize:9,fontWeight:800,color:"#ff9a4e",marginTop:7}}>🔥 MOMENTUM</div>
+                    <div style={{fontSize:9.5,color:DIM,fontWeight:700,marginTop:3,
+                      whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>
+                      {opts.sub}
+                    </div>
+                    {opts.pct != null && (
+                      <div style={{position:"absolute",left:0,right:0,bottom:0,height:2.5,
+                        background:"rgba(0,0,0,0.35)"}}>
+                        <div style={{height:"100%",width:`${opts.pct}%`,
+                          background:opts.tint,transition:"width .4s"}}/>
+                      </div>
                     )}
                   </div>
                 );
-              })()}
-              {S.bossEnabled === false ? null : (()=>{
-                const caught = playerPow >= rivalPow;
-                const aur = ["#7a3fd6","#9a3fd6","#c23fa8","#e0432f","#ffb020"][stage];
+
                 return (
-                  <div onClick={()=>setView("boss")} style={{...C.glass, marginBottom:11, padding:"11px 14px", cursor:"pointer",
-                    display:"flex",alignItems:"center",gap:12,
-                    border:`1.5px solid ${caught?T.accent:aur}66`,
-                    ...(caught?{animation:"glowPulse 1.6s ease-in-out infinite"}:{})}}>
-                    <div style={{width:40,height:40,borderRadius:"50%",flexShrink:0,overflow:"hidden",
-                      background:`radial-gradient(circle,${aur}55,transparent 70%)`,
-                      display:"flex",alignItems:"center",justifyContent:"center"}}>
-                      <KaedoArt stage={stage} style={{width:74,height:74,marginTop:14}}/>
-                    </div>
-                    <div style={{flex:1,minWidth:0}}>
-                      <div style={{fontSize:12,fontWeight:900,color:"#fff"}}>
-                        {caught ? <span style={{color:T.accent}}>YOU'VE CAUGHT {RIVAL_NAME} — FIGHT HIM</span>
-                                : <>{RIVAL_NAME} is <span style={{color:aur}}>{gap.toLocaleString()}</span> ahead</>}
-                      </div>
-                      <div style={{fontSize:9.5,color:DIM,fontWeight:700,marginTop:2}}>
-                        {caught ? "he's waiting at the gate" : `he trains ${Math.round(R.rate||28)} a day · you're at ${playerPow.toLocaleString()}`}
-                      </div>
-                    </div>
-                    <div style={{fontSize:18,color:FAINT}}>›</div>
+                  <div style={{display:"flex",gap:8,marginBottom:11,alignItems:"stretch"}}>
+                    {haveTrials && half({
+                      onClick: ()=>setTrialsOpen(true),
+                      edge: claimed ? LINE : `${T.accent}55`,
+                      icon: claimed ? "\u{1F3C5}" : (comboHot ? "\u{1F525}" : "\u{1F3AF}"),
+                      tint: comboHot ? "#ff9a4e" : T.accent,
+                      kicker: comboHot ? "MOMENTUM" : `TRIALS \u00b7 ${openN} OPEN`,
+                      value: `${Math.min(p0,t0.need)}/${t0.need}`,
+                      sub: t0.label,
+                      pct,
+                    })}
+                    {haveRival && half({
+                      onClick: ()=>setView("boss"),
+                      edge: `${caught?T.accent:aur}55`,
+                      icon: caught ? "\u2694\ufe0f" : "\u{1F464}",
+                      tint: caught ? T.accent : aur,
+                      kicker: caught ? "FIGHT HIM" : RIVAL_NAME.toUpperCase(),
+                      value: caught ? "\u203a" : `+${gap.toLocaleString()}`,
+                      sub: caught ? "he's waiting at the gate"
+                                  : `you're at ${playerPow.toLocaleString()}`,
+                      pulse: caught,
+                    })}
                   </div>
                 );
               })()}
@@ -8067,6 +8263,483 @@ export default function App() {
               {todayTasks.length===0 && (
                 <div style={{...C.glass,textAlign:"center",color:DIM,fontSize:13,fontWeight:600}}>No missions scheduled today.</div>
               )}
+              {/* SCROLLS · PATH · FOCUS — three more ways to draw the same day.
+                  All three read homeList and nothing else. */}
+              {["scrolls","path","focus"].includes(S.questLayout) ? (()=>{
+                const { shown, ids, prio, open, isDone } = homeList;
+                if (!shown.length) return null;
+                const tint = (t)=> t.color || (data.categories.find(c=>c.id===t.catId)||{}).color || T.accent;
+                const fire = (t)=>(x,y)=>{ addRep(t.id, today);
+                  celebrate(x, y, tint(t), S.showXP ? `+${xpInt(taskGainOn(t, today)/(t.targetReps||1))}` : "\u2726 NICE", t.id); };
+
+                // ── SCROLLS ─────────────────────────────────────────────────
+                // A sealed mission scroll. The wax seal carries the rank, big,
+                // at the top — so the thing that decides what a mission is
+                // worth is the first thing on it rather than a 10px chip in a
+                // corner. The paper is notched top and bottom so it reads as a
+                // scroll rather than another rounded rectangle.
+                if (S.questLayout === "scrolls") return (
+                  <div style={{padding:"2px 0 10px"}}>
+                    {shown.map(t=>{
+                      const cat = data.categories.find(c=>c.id===t.catId);
+                      const W = rankWeight(t, isEssentialOn(t, today));
+                      const done = isDone(t);
+                      const must = prio.has(t.id);
+                      const reps = getReps(t, today), target = t.targetReps||1;
+                      return (
+                        <div key={t.id} data-qrow="1"
+                          onClick={()=>{ setDetailTaskId(t.id); setCalCursor({y:dayNow().getFullYear(), m:dayNow().getMonth()}); }}
+                          style={{position:"relative",marginBottom:13,cursor:"pointer",
+                            opacity: done ? 0.55 : 1, transition:"opacity .25s"}}>
+                          {/* the paper */}
+                          <div style={{
+                            background:`linear-gradient(176deg,#efe2c4 0%,#e3d2ad 42%,#d4bf93 100%)`,
+                            clipPath:"polygon(0 6px, 3% 0, 7% 6px, 11% 0, 15% 6px, 19% 0, 23% 6px, 27% 0, 31% 6px, 35% 0, 39% 6px, 43% 0, 47% 6px, 51% 0, 55% 6px, 59% 0, 63% 6px, 67% 0, 71% 6px, 75% 0, 79% 6px, 83% 0, 87% 6px, 91% 0, 95% 6px, 100% 0, 100% calc(100% - 6px), 95% 100%, 91% calc(100% - 6px), 87% 100%, 83% calc(100% - 6px), 79% 100%, 75% calc(100% - 6px), 71% 100%, 67% calc(100% - 6px), 63% 100%, 59% calc(100% - 6px), 55% 100%, 51% calc(100% - 6px), 47% 100%, 43% calc(100% - 6px), 39% 100%, 35% calc(100% - 6px), 31% 100%, 27% calc(100% - 6px), 23% 100%, 19% calc(100% - 6px), 15% 100%, 11% calc(100% - 6px), 7% 100%, 3% calc(100% - 6px), 0 100%)",
+                            padding:`${W.pad+7}px 14px ${W.pad+7}px 14px`,
+                            boxShadow: done ? "none"
+                              : `0 ${3+Math.round(W.t*5)}px ${14+Math.round(W.t*14)}px rgba(0,0,0,0.45)${W.glow>0.02?`, 0 0 ${Math.round(W.glow*26)}px ${W.hue}55`:""}`,
+                          }}>
+                            <div style={{display:"flex",alignItems:"center",gap:12}}>
+                              {isScheduledOn(t, today) || done ? (
+                                <HoldRing color={W.hue} checkColor="#fff"
+                                  trackColor="rgba(60,40,10,0.22)" size={W.ring}
+                                  reps={reps} target={target} icon={iconFor(t, cat)}
+                                  signs={signsForRank(t.importance, S.handSigns)} taskId={t.id}
+                                  onComplete={fire(t)}
+                                  onShortTap={()=>toast$("HOLD TO COMPLETE")}/>
+                              ) : (
+                                <div style={{width:W.ring,textAlign:"center",fontSize:8.5,
+                                  color:"rgba(60,40,10,0.55)",fontWeight:900,lineHeight:1.5,
+                                  flexShrink:0}}>REST<br/>DAY</div>
+                              )}
+                              <div style={{flex:1,minWidth:0}}>
+                                <div style={{fontSize:W.title,fontWeight:900,color:"#2c1d08",
+                                  textDecoration:done?"line-through":"none",
+                                  whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>
+                                  {t.name}
+                                </div>
+                                <div style={{fontSize:9.5,color:"rgba(50,34,10,0.72)",fontWeight:800,marginTop:3}}>
+                                  {S.showXP
+                                    ? `+${xpInt(taskGainOn(t, today))} / \u2212${xpInt(taskDecayOn(t, today))} XP`
+                                    : diffLabel(t.importance??5)}
+                                  {must && <span style={{color:"#9a4a00"}}> · ⚑ MUST</span>}
+                                  {target>1 && ` \u00b7 ${reps}/${target}`}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                          {/* the wax seal — the rank, as the biggest thing on it */}
+                          <div style={{position:"absolute",top:-5,right:9,width:40,height:40,
+                            borderRadius:"50%",display:"flex",alignItems:"center",
+                            justifyContent:"center",pointerEvents:"none",
+                            background:`radial-gradient(circle at 34% 30%, ${W.hue}, ${shade(W.hue,-52)} 78%)`,
+                            border:`2px solid ${shade(W.hue,-68)}`,
+                            boxShadow: done ? "none" : `0 2px 9px rgba(0,0,0,0.55), 0 0 ${Math.round(10+W.glow*18)}px ${W.hue}66`}}>
+                            <span style={{fontSize: W.t>0.75 ? 13 : 12, fontWeight:900,
+                              color:"#fff", letterSpacing:-0.3,
+                              textShadow:"0 1px 2px rgba(0,0,0,0.6)"}}>
+                              {diffShort(t.importance)}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+
+                // ── PATH ────────────────────────────────────────────────────
+                // The missions ARE the trail, and the character stands on it at
+                // the point you have actually reached. Clearing one moves him
+                // down a stop; clearing the lot gets him to the gate. This is
+                // the layout that puts the thing you like on the same screen as
+                // the thing you were bored of doing.
+                if (S.questLayout === "path") {
+                  // A path keeps cleared stops BEHIND you. Every other layout
+                  // sinks finished missions to the bottom, which here would put
+                  // the ground you have covered ahead of you and mark the wrong
+                  // stop as the one you are standing on. So the path reads pure
+                  // order — the one layout where the sequence is the point.
+                  const stops = homeList.byOrder;
+                  const doneCount = stops.filter(isDone).length;
+                  const hereIdx = stops.findIndex(x=>!isDone(x));
+                  const atGate = hereIdx === -1;
+                  return (
+                    <div style={{position:"relative",padding:"6px 0 4px"}}>
+                      {/* the trail itself, behind the stops */}
+                      <div style={{position:"absolute",left:33,top:16,bottom:34,width:3,
+                        borderRadius:2,background:`linear-gradient(180deg,${T.accent}cc 0%,${T.accent}66 ${
+                          Math.round((atGate ? 1 : hereIdx / Math.max(1, stops.length)) * 100)}%,rgba(255,255,255,0.10) ${
+                          Math.round((atGate ? 1 : hereIdx / Math.max(1, stops.length)) * 100)}%,rgba(255,255,255,0.10) 100%)`}}/>
+                      {stops.map((t,i)=>{
+                        const cat = data.categories.find(c=>c.id===t.catId);
+                        const Wt = rankWeight(t, isEssentialOn(t, today));
+                        const done = isDone(t);
+                        const here = i === hereIdx;   // the first stop not yet cleared
+                        const reps = getReps(t, today), target = t.targetReps||1;
+                        return (
+                          <div key={t.id} data-qrow="1" style={{position:"relative",
+                            display:"flex",alignItems:"center",gap:12,marginBottom:12,
+                            paddingLeft:2}}>
+                            {/* the stop */}
+                            <div style={{position:"relative",flexShrink:0,zIndex:2}}>
+                              {isScheduledOn(t, today) || done ? (
+                                <HoldRing color={here ? ORDER_FIRST : Wt.hue} checkColor="#fff"
+                                  trackColor="rgba(255,255,255,0.18)"
+                                  size={here ? 62 : 50}
+                                  reps={reps} target={target} icon={iconFor(t, cat)}
+                                  signs={signsForRank(t.importance, S.handSigns)} taskId={t.id}
+                                  onComplete={fire(t)}
+                                  onShortTap={()=>toast$("HOLD TO COMPLETE")}/>
+                              ) : (
+                                <div style={{width:50,height:50,borderRadius:"50%",
+                                  border:`2px dashed rgba(255,255,255,0.18)`,display:"flex",
+                                  alignItems:"center",justifyContent:"center",fontSize:8,
+                                  color:FAINT,fontWeight:900,textAlign:"center",lineHeight:1.2}}>
+                                  REST<br/>DAY</div>
+                              )}
+                            </div>
+                            <div onClick={()=>{ setDetailTaskId(t.id); setCalCursor({y:dayNow().getFullYear(), m:dayNow().getMonth()}); }}
+                              style={{flex:1,minWidth:0,cursor:"pointer",
+                                background: here ? `${ORDER_FIRST}12` : "rgba(255,255,255,0.03)",
+                                border:`1px solid ${here ? `${ORDER_FIRST}66` : done ? LINE : `${Wt.hue}44`}`,
+                                borderRadius:BLOCK?0:13, padding:"9px 12px",
+                                opacity: done ? 0.5 : 1, transition:"all .25s"}}>
+                              <div style={{display:"flex",alignItems:"center",gap:6}}>
+                                <span style={{flex:1,minWidth:0,fontSize: here ? 15 : 13.5,
+                                  fontWeight: here ? 900 : 800, color:"#fff",
+                                  textDecoration: done ? "line-through" : "none",
+                                  whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>
+                                  {t.name}
+                                </span>
+                                <span style={{flexShrink:0,fontSize:9,fontWeight:900,
+                                  color:Wt.hue}}>{diffShort(t.importance)}</span>
+                              </div>
+                              <div style={{display:"flex",alignItems:"center",gap:5,marginTop:2}}>
+                                {/* He stands IN the row he has reached. An
+                                    absolutely-positioned sprite floated up into
+                                    the row above and looked like it marked the
+                                    wrong mission. */}
+                                {here && (
+                                  <span style={{flexShrink:0,display:"block",lineHeight:0,
+                                    filter:"drop-shadow(0 2px 5px rgba(0,0,0,0.6))"}}>
+                                    <PixelCharacter level={wornLvl} character={cz} scale={1.5}
+                                      idle cosmetics={cosmetics} pet={null}/>
+                                  </span>
+                                )}
+                                <span style={{fontSize:9,color:here?ORDER_FIRST:DIM,fontWeight:800}}>
+                                  {done ? "cleared"
+                                    : here ? "YOU ARE HERE"
+                                    : `stop ${i+1} of ${stops.length}`}
+                                  {target>1 && !done && ` \u00b7 ${reps}/${target}`}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                      {/* the gate at the end of the trail */}
+                      <div style={{display:"flex",alignItems:"center",gap:12,paddingLeft:2,marginTop:-2}}>
+                        <div style={{width:50,textAlign:"center",fontSize:26,flexShrink:0,
+                          filter: atGate ? `drop-shadow(0 0 10px ${GOOD})` : "grayscale(1)",
+                          opacity: atGate ? 1 : 0.35,zIndex:2}}>{"\u26E9"}</div>
+                        <div style={{flex:1,fontSize:10,fontWeight:900,letterSpacing:0.6,
+                          color: atGate ? GOOD : FAINT}}>
+                          {atGate ? "YOU REACHED THE GATE"
+                                  : `${stops.length - doneCount} STOP${stops.length-doneCount===1?"":"S"} TO THE GATE`}
+                        </div>
+                      </div>
+                      {atGate && (
+                        <div style={{position:"absolute",left:17,bottom:2,pointerEvents:"none",
+                          filter:"drop-shadow(0 3px 7px rgba(0,0,0,0.6))"}}>
+                          <PixelCharacter level={wornLvl} character={cz} scale={1.5}
+                            idle cosmetics={cosmetics} pet={null}/>
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                // ── FOCUS ───────────────────────────────────────────────────
+                // One mission, full size, and nothing else. The queue is the
+                // dots underneath. Swipe or tap the arrows to move along it.
+                const queue = open.length ? open : shown;
+                const idx = Math.max(0, Math.min(queue.length-1, focusIdx));
+                const t = queue[idx];
+                if (!t) return null;
+                const cat = data.categories.find(c=>c.id===t.catId);
+                const Wf = rankWeight(t, isEssentialOn(t, today));
+                const done = isDone(t);
+                const reps = getReps(t, today), target = t.targetReps||1;
+                const step = (d)=>{ if (queue.length<2) return;
+                  setFocusIdx(((idx + d) % queue.length + queue.length) % queue.length);
+                  try { navigator.vibrate && navigator.vibrate(10); } catch {} };
+                return (
+                  <div data-qrow="1"
+                    onPointerDown={e=>{ focusSwipe.current = { x:e.clientX, y:e.clientY }; }}
+                    onPointerUp={e=>{
+                      const st = focusSwipe.current; focusSwipe.current = null;
+                      if (!st) return;
+                      const dx = e.clientX - st.x, dy = e.clientY - st.y;
+                      // Horizontal and decisive, or it was a scroll, not a swipe.
+                      if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.6) step(dx < 0 ? 1 : -1);
+                    }}
+                    style={{marginBottom:12,padding:"20px 16px 16px",touchAction:"pan-y",
+                      borderRadius:BLOCK?0:22,
+                      background:`linear-gradient(160deg,${Wf.hue}1f 0%,${GLASS} 62%)`,
+                      border:`1.5px solid ${Wf.hue}66`,
+                      boxShadow:`0 8px 30px rgba(0,0,0,0.45), 0 0 ${Math.round(14+Wf.glow*24)}px ${Wf.hue}33`}}>
+                    <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:14}}>
+                      <button onClick={()=>step(-1)} disabled={queue.length<2}
+                        style={{background:"rgba(255,255,255,0.06)",border:"none",borderRadius:11,
+                          color: queue.length<2 ? "rgba(255,255,255,0.2)" : "#fff",
+                          fontSize:15,fontWeight:900,padding:"5px 11px",cursor:"pointer",lineHeight:1}}>{"\u2039"}</button>
+                      <div style={{flex:1,textAlign:"center",fontSize:8.5,fontWeight:900,
+                        letterSpacing:1.2,color:FAINT}}>
+                        {done ? "CLEARED" : `${idx+1} OF ${queue.length}`} · SWIPE
+                      </div>
+                      <button onClick={()=>step(1)} disabled={queue.length<2}
+                        style={{background:"rgba(255,255,255,0.06)",border:"none",borderRadius:11,
+                          color: queue.length<2 ? "rgba(255,255,255,0.2)" : "#fff",
+                          fontSize:15,fontWeight:900,padding:"5px 11px",cursor:"pointer",lineHeight:1}}>{"\u203A"}</button>
+                    </div>
+                    <div style={{display:"flex",justifyContent:"center",marginBottom:15}}>
+                      {isScheduledOn(t, today) || done ? (
+                        <HoldRing color={Wf.hue} checkColor="#fff"
+                          trackColor="rgba(255,255,255,0.2)" size={128}
+                          reps={reps} target={target} icon={iconFor(t, cat)}
+                          signs={signsForRank(t.importance, S.handSigns)} taskId={t.id}
+                          onComplete={fire(t)}
+                          onShortTap={()=>toast$("HOLD TO COMPLETE")}/>
+                      ) : (
+                        <div style={{width:128,height:128,borderRadius:"50%",display:"flex",
+                          alignItems:"center",justifyContent:"center",fontSize:12,color:FAINT,
+                          fontWeight:900,border:"2px dashed rgba(255,255,255,0.16)"}}>REST DAY</div>
+                      )}
+                    </div>
+                    <div onClick={()=>{ setDetailTaskId(t.id); setCalCursor({y:dayNow().getFullYear(), m:dayNow().getMonth()}); }}
+                      style={{textAlign:"center",cursor:"pointer"}}>
+                      <div style={{fontSize:21,fontWeight:900,color:"#fff",lineHeight:1.2,
+                        textDecoration:done?"line-through":"none"}}>{t.name}</div>
+                      <div style={{fontSize:11,color:DIM,fontWeight:800,marginTop:6}}>
+                        <span style={{color:Wf.hue}}>{diffShort(t.importance)} RANK</span>
+                        {prio.has(t.id) && <span style={{color:PRI}}> · ⚑ MUST</span>}
+                        {S.showXP && ` \u00b7 +${xpInt(taskGainOn(t, today))} / \u2212${xpInt(taskDecayOn(t, today))} XP`}
+                        {target>1 && ` \u00b7 ${reps}/${target}`}
+                      </div>
+                      <div style={{marginTop:10,display:"flex",justifyContent:"center"}}>
+                        <MissionBadges task={t} streak={getStreak(t)} align="center"/>
+                      </div>
+                    </div>
+                    {/* the queue, as dots */}
+                    <div style={{display:"flex",justifyContent:"center",gap:6,marginTop:16}}>
+                      {queue.map((q,i)=>(
+                        <div key={q.id} onClick={()=>setFocusIdx(i)}
+                          style={{width:i===idx?18:7,height:7,borderRadius:4,cursor:"pointer",
+                            background: i===idx ? Wf.hue : "rgba(255,255,255,0.22)",
+                            transition:"width .2s, background .2s"}}/>
+                      ))}
+                    </div>
+                    {open.length === 0 && (
+                      <div style={{textAlign:"center",fontSize:10.5,color:GOOD,fontWeight:900,
+                        marginTop:13,letterSpacing:0.6}}>✦ EVERY MISSION CLEARED</div>
+                    )}
+                  </div>
+                );
+              })() : S.questLayout==="circles" ? (()=>{
+                // Essentials only: the ordering bar is for the work that counts.
+                const byOrder = [...todayEssential].sort((x,y)=>(x.order??0)-(y.order??0));
+                const n = byOrder.length;
+                if (!n) return null;
+                const prioN = Math.max(0, Math.min(n, priBarPos));
+                const prio  = new Set(byOrder.slice(0,prioN).map(t=>t.id));
+                // Must-dos lead, then whatever's still open, then the finished ones.
+                const shown = [...byOrder].sort((x,y)=>{
+                  const px = prio.has(x.id)?0:1, py = prio.has(y.id)?0:1;
+                  if (px!==py) return px-py;
+                  const xd = isCompletedOn(x,today)?1:0, yd = isCompletedOn(y,today)?1:0;
+                  if (xd!==yd) return xd-yd;
+                  return (x.order??0)-(y.order??0);
+                });
+                // Circles stay as large as the count allows — no paging, nothing hidden.
+                const cols = n<=6 ? 2 : n<=12 ? 3 : n<=20 ? 4 : 5;
+                const gap  = cols<=2 ? 20 : cols===3 ? 15 : 11;
+                const cell = Math.floor((Math.min(vw,430) - 32 - gap*(cols-1)) / cols);
+                const ring = Math.max(46, Math.min(118, cell - (cols<=2 ? 20 : 8)));
+                const fs   = cols<=2 ? 12.5 : cols===3 ? 10.5 : 9.2;
+                return (
+                  <div style={{display:"grid",gridTemplateColumns:`repeat(${cols},1fr)`,
+                    gap:`${gap+16}px ${gap}px`,justifyItems:"center",padding:"4px 0 14px"}}>
+                    {shown.map(t=>{
+                      const cat    = data.categories.find(c=>c.id===t.catId);
+                      const color  = t.color || cat?.color || "#8b8b96";
+                      const reps   = getReps(t,today);
+                      const target = t.targetReps||1;
+                      const must   = prio.has(t.id);
+                      const done   = reps >= target;
+                      return (
+                        <div key={t.id} style={{display:"flex",flexDirection:"column",alignItems:"center",
+                          gap:8,width:"100%"}}>
+                          <div style={{position:"relative"}}>
+                            <HoldRing color={color} checkColor="#fff" trackColor="rgba(255,255,255,0.22)"
+                              reps={reps} target={target} size={ring} icon={iconFor(t,cat)}
+                              signs={signsForRank(t.importance, S.handSigns)} taskId={t.id}
+                              onComplete={(bx,by)=>{ addRep(t.id, today);
+                                celebrate(bx, by, color, S.showXP?`+${xpInt(taskGainOn(t, today)/target)}`:"✦ NICE", t.id); }}
+                              onShortTap={()=>{ setDetailTaskId(t.id);
+                                setCalCursor({y:dayNow().getFullYear(), m:dayNow().getMonth()}); }}/>
+                            {/* The must-do flag stays on the ring — it marks
+                                today's order, not a reward. */}
+                            {must && (
+                              <div style={{position:"absolute",top:-3,left:-3,background:PRI,color:"#2a1a00",
+                                fontSize:10,fontWeight:900,padding:"1px 5px",borderRadius:8,
+                                boxShadow:`0 0 8px ${PRI}99`,pointerEvents:"none"}}>⚑</div>
+                            )}
+                          </div>
+                          <div style={{marginTop:-3,pointerEvents:"none"}}>
+                            <MissionBadges task={t} align="center"/>
+                          </div>
+                          <div style={{fontSize:fs,fontWeight:800,color:"#fff",textAlign:"center",
+                            lineHeight:1.2,width:"100%",wordBreak:"break-word",opacity:done?0.5:1,
+                            marginTop:-3,textDecoration:done?"line-through":"none"}}>{t.name}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })() : (()=>{
+                // True running order — independent of what's checked off, so the bar can't drift.
+                // Essentials only: the ordering bar is for the work that counts.
+                const byOrder = [...todayEssential].sort((x,y)=>(x.order??0)-(y.order??0));
+                const ids = byOrder.map(t=>t.id);
+                const n = Math.max(0, Math.min(byOrder.length, barPreview!=null ? barPreview : priBarPos));
+                const prio = new Set(byOrder.slice(0,n).map(t=>t.id));
+                const settle = (arr)=>[...arr].sort((x,y)=>{
+                  const xd=isCompletedOn(x,today)?1:0, yd=isCompletedOn(y,today)?1:0;
+                  if (xd!==yd) return xd-yd;
+                  return (x.order??0)-(y.order??0);
+                });
+                // While dragging, hold pure order so nothing shuffles under your thumb.
+                const above = barDrag ? byOrder.slice(0,n) : settle(byOrder.slice(0,n));
+                const below = barDrag ? byOrder.slice(n)   : settle(byOrder.slice(n));
+                const row = (t)=>(
+                  <div key={t.id} data-qrow="1">
+                    <QuestCard task={t} showReorder siblingIds={ids} priority={prio.has(t.id)}/>
+                  </div>
+                );
+                return (<>
+                  {above.map(row)}
+                  {byOrder.length>0 && (
+                    <div key="pribar" style={{position:"relative",height:38,marginBottom:11,marginTop:1}}>
+                      <div style={{position:"absolute",left:0,right:0,top:18,height:3,borderRadius:2,
+                        background:`linear-gradient(90deg,${PRI}00 0%,${PRI} 9%,${PRI} 91%,${PRI}00 100%)`,
+                        boxShadow:`0 0 14px ${PRI}88`}}/>
+                      <div style={{position:"absolute",left:8,top:6,background:"#180f04",
+                        border:`1.5px solid ${PRI}66`,borderRadius:11,padding:"4px 10px",
+                        fontSize:8.5,fontWeight:900,color:PRI,letterSpacing:1,whiteSpace:"nowrap",pointerEvents:"none"}}>
+                        {n>0 ? `⚑ ${n} MUST-DO BY TONIGHT` : "⚑ DRAG THE KNOB DOWN"}
+                      </div>
+                      <div
+                        onPointerDown={e=>{
+                          e.stopPropagation(); e.preventDefault();
+                          try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
+                          barDragRef.current = true; setBarDrag(true);
+                          barPreviewRef.current = priBarPos; setBarPreview(priBarPos);
+                          try { navigator.vibrate && navigator.vibrate(14); } catch {}
+                        }}
+                        onPointerMove={e=>{
+                          if (!barDragRef.current) return;
+                          e.preventDefault(); e.stopPropagation();
+                          const rows = Array.from(document.querySelectorAll('[data-qrow="1"]'));
+                          let idx = 0;
+                          for (const r of rows) { const b2 = r.getBoundingClientRect(); if (b2.top + b2.height/2 < e.clientY) idx++; }
+                          idx = Math.max(0, Math.min(rows.length, idx));
+                          if (idx !== barPreviewRef.current) {
+                            barPreviewRef.current = idx; setBarPreview(idx);
+                            try { navigator.vibrate && navigator.vibrate(7); } catch {}
+                          }
+                        }}
+                        onPointerUp={e=>{
+                          if (!barDragRef.current) return;
+                          e.preventDefault(); e.stopPropagation();
+                          try { e.currentTarget.releasePointerCapture(e.pointerId); } catch {}
+                          const finalIdx = barPreviewRef.current ?? priBarPos;
+                          barDragRef.current = false; setBarDrag(false);
+                          barPreviewRef.current = null; setBarPreview(null);
+                          setPriBar(finalIdx, true);
+                          try { navigator.vibrate && navigator.vibrate([10,25,10]); } catch {}
+                        }}
+                        onPointerCancel={()=>{
+                          const finalIdx = barPreviewRef.current ?? priBarPos;
+                          barDragRef.current = false; setBarDrag(false);
+                          barPreviewRef.current = null; setBarPreview(null);
+                          setPriBar(finalIdx, true);
+                        }}
+                        style={{position:"absolute",right:-17,top:-4,width:46,height:46,
+                          display:"flex",alignItems:"center",justifyContent:"center",
+                          cursor:"grab",touchAction:"none",userSelect:"none",WebkitUserSelect:"none",
+                          WebkitTapHighlightColor:"transparent",zIndex:6}}>
+                        <div style={{width:32,height:32,borderRadius:16,
+                          background:`linear-gradient(160deg,#ffd27a 0%,${PRI} 45%,#c96a06 100%)`,
+                          border:"2px solid #1a1004",pointerEvents:"none",
+                          boxShadow:barDrag?`0 0 24px ${PRI}, 0 4px 12px rgba(0,0,0,0.6)`:`0 0 12px ${PRI}66, 0 3px 9px rgba(0,0,0,0.5)`,
+                          display:"flex",alignItems:"center",justifyContent:"center",
+                          transform:barDrag?"scale(1.2)":"scale(1)",transition:"transform .12s, box-shadow .12s"}}>
+                          <div style={{fontSize:14,fontWeight:900,color:"#1a1004",lineHeight:1}}>⇕</div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  {below.map(row)}
+                </>);
+              })()}
+
+              {/* ALSO TRACKING — the small stuff, kept deliberately quiet. It is
+                  still logged, still streaked, and still pays a third; it just
+                  cannot cost you anything and does not count toward the day.
+                  Folded away by default, because the whole point is that it is
+                  not what the page is about. */}
+              {todayCasual.length>0 && (()=>{
+                const open = !!((S.collapsed||{}).casualOpen);
+                const done = todayCasual.filter(t=>isWonOn(t, today)).length;
+                return (
+                  <div style={{marginTop:16,opacity:0.82}}>
+                    <div onClick={()=>{ const n2={...(S.collapsed||{})};
+                        if (open) delete n2.casualOpen; else n2.casualOpen = true;
+                        setSetting("collapsed", n2); }}
+                      style={{display:"flex",alignItems:"center",gap:8,cursor:"pointer",
+                        padding:"9px 11px",borderRadius:BLOCK?0:11,
+                        background:"rgba(255,255,255,0.03)",border:`1px solid ${LINE}`}}>
+                      <span style={{fontSize:9,fontWeight:900,letterSpacing:1,color:FAINT,
+                        flex:1,minWidth:0}}>
+                        ALSO TRACKING
+                      </span>
+                      <span style={{fontSize:10,fontWeight:900,color:DIM,flexShrink:0}}>
+                        {done}/{todayCasual.length}
+                      </span>
+                      <span style={{fontSize:12,color:FAINT,fontWeight:900}}>{open?"▴":"▾"}</span>
+                    </div>
+                    {open && (()=>{
+                      // Numbered missions rise to the top in their numbered
+                      // order; the rest keep the order they had below them.
+                      const shown = [...todayCasual].sort(byDayOrder(dayRanks));
+                      const ids = shown.map(x=>x.id);
+                      return (
+                      <div style={{marginTop:9}}>
+                        {shown.map(t=>(
+                          <div key={t.id}><QuestCard task={t} siblingIds={ids}/></div>
+                        ))}
+                        <div style={{fontSize:9,color:FAINT,fontWeight:700,lineHeight:1.5,
+                          margin:"2px 2px 0"}}>
+                          These pay a third and never cost you. Hold one and tap
+                          MAKE ESSENTIAL to promote it, for today or for good.
+                        </div>
+                      </div>
+                      );
+                    })()}
+                  </div>
+                );
+              })()}
+
               {/* THE RUNNING ORDER — the point of the numbers is seeing them in
                   sequence, which a numbered badge scattered down a list does not
                   give you. Clearing one drops it off here and everything below
@@ -8308,200 +8981,6 @@ export default function App() {
                 );
               })()}
 
-              {S.questLayout==="circles" ? (()=>{
-                // Essentials only: the ordering bar is for the work that counts.
-                const byOrder = [...todayEssential].sort((x,y)=>(x.order??0)-(y.order??0));
-                const n = byOrder.length;
-                if (!n) return null;
-                const prioN = Math.max(0, Math.min(n, priBarPos));
-                const prio  = new Set(byOrder.slice(0,prioN).map(t=>t.id));
-                // Must-dos lead, then whatever's still open, then the finished ones.
-                const shown = [...byOrder].sort((x,y)=>{
-                  const px = prio.has(x.id)?0:1, py = prio.has(y.id)?0:1;
-                  if (px!==py) return px-py;
-                  const xd = isCompletedOn(x,today)?1:0, yd = isCompletedOn(y,today)?1:0;
-                  if (xd!==yd) return xd-yd;
-                  return (x.order??0)-(y.order??0);
-                });
-                // Circles stay as large as the count allows — no paging, nothing hidden.
-                const cols = n<=6 ? 2 : n<=12 ? 3 : n<=20 ? 4 : 5;
-                const gap  = cols<=2 ? 20 : cols===3 ? 15 : 11;
-                const cell = Math.floor((Math.min(vw,430) - 32 - gap*(cols-1)) / cols);
-                const ring = Math.max(46, Math.min(118, cell - (cols<=2 ? 20 : 8)));
-                const fs   = cols<=2 ? 12.5 : cols===3 ? 10.5 : 9.2;
-                return (
-                  <div style={{display:"grid",gridTemplateColumns:`repeat(${cols},1fr)`,
-                    gap:`${gap+16}px ${gap}px`,justifyItems:"center",padding:"4px 0 14px"}}>
-                    {shown.map(t=>{
-                      const cat    = data.categories.find(c=>c.id===t.catId);
-                      const color  = t.color || cat?.color || "#8b8b96";
-                      const reps   = getReps(t,today);
-                      const target = t.targetReps||1;
-                      const must   = prio.has(t.id);
-                      const done   = reps >= target;
-                      return (
-                        <div key={t.id} style={{display:"flex",flexDirection:"column",alignItems:"center",
-                          gap:8,width:"100%"}}>
-                          <div style={{position:"relative"}}>
-                            <HoldRing color={color} checkColor="#fff" trackColor="rgba(255,255,255,0.22)"
-                              reps={reps} target={target} size={ring} icon={iconFor(t,cat)}
-                              onComplete={(bx,by)=>{ addRep(t.id, today);
-                                celebrate(bx, by, color, S.showXP?`+${xpInt(taskGainOn(t, today)/target)}`:"✦ NICE", t.id); }}
-                              onShortTap={()=>{ setDetailTaskId(t.id);
-                                setCalCursor({y:dayNow().getFullYear(), m:dayNow().getMonth()}); }}/>
-                            {/* The must-do flag stays on the ring — it marks
-                                today's order, not a reward. */}
-                            {must && (
-                              <div style={{position:"absolute",top:-3,left:-3,background:PRI,color:"#2a1a00",
-                                fontSize:10,fontWeight:900,padding:"1px 5px",borderRadius:8,
-                                boxShadow:`0 0 8px ${PRI}99`,pointerEvents:"none"}}>⚑</div>
-                            )}
-                          </div>
-                          <div style={{marginTop:-3,pointerEvents:"none"}}>
-                            <MissionBadges task={t} align="center"/>
-                          </div>
-                          <div style={{fontSize:fs,fontWeight:800,color:"#fff",textAlign:"center",
-                            lineHeight:1.2,width:"100%",wordBreak:"break-word",opacity:done?0.5:1,
-                            marginTop:-3,textDecoration:done?"line-through":"none"}}>{t.name}</div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })() : (()=>{
-                // True running order — independent of what's checked off, so the bar can't drift.
-                // Essentials only: the ordering bar is for the work that counts.
-                const byOrder = [...todayEssential].sort((x,y)=>(x.order??0)-(y.order??0));
-                const ids = byOrder.map(t=>t.id);
-                const n = Math.max(0, Math.min(byOrder.length, barPreview!=null ? barPreview : priBarPos));
-                const prio = new Set(byOrder.slice(0,n).map(t=>t.id));
-                const settle = (arr)=>[...arr].sort((x,y)=>{
-                  const xd=isCompletedOn(x,today)?1:0, yd=isCompletedOn(y,today)?1:0;
-                  if (xd!==yd) return xd-yd;
-                  return (x.order??0)-(y.order??0);
-                });
-                // While dragging, hold pure order so nothing shuffles under your thumb.
-                const above = barDrag ? byOrder.slice(0,n) : settle(byOrder.slice(0,n));
-                const below = barDrag ? byOrder.slice(n)   : settle(byOrder.slice(n));
-                const row = (t)=>(
-                  <div key={t.id} data-qrow="1">
-                    <QuestCard task={t} showReorder siblingIds={ids} priority={prio.has(t.id)}/>
-                  </div>
-                );
-                return (<>
-                  {above.map(row)}
-                  {byOrder.length>0 && (
-                    <div key="pribar" style={{position:"relative",height:38,marginBottom:11,marginTop:1}}>
-                      <div style={{position:"absolute",left:0,right:0,top:18,height:3,borderRadius:2,
-                        background:`linear-gradient(90deg,${PRI}00 0%,${PRI} 9%,${PRI} 91%,${PRI}00 100%)`,
-                        boxShadow:`0 0 14px ${PRI}88`}}/>
-                      <div style={{position:"absolute",left:8,top:6,background:"#180f04",
-                        border:`1.5px solid ${PRI}66`,borderRadius:11,padding:"4px 10px",
-                        fontSize:8.5,fontWeight:900,color:PRI,letterSpacing:1,whiteSpace:"nowrap",pointerEvents:"none"}}>
-                        {n>0 ? `⚑ ${n} MUST-DO BY TONIGHT` : "⚑ DRAG THE KNOB DOWN"}
-                      </div>
-                      <div
-                        onPointerDown={e=>{
-                          e.stopPropagation(); e.preventDefault();
-                          try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
-                          barDragRef.current = true; setBarDrag(true);
-                          barPreviewRef.current = priBarPos; setBarPreview(priBarPos);
-                          try { navigator.vibrate && navigator.vibrate(14); } catch {}
-                        }}
-                        onPointerMove={e=>{
-                          if (!barDragRef.current) return;
-                          e.preventDefault(); e.stopPropagation();
-                          const rows = Array.from(document.querySelectorAll('[data-qrow="1"]'));
-                          let idx = 0;
-                          for (const r of rows) { const b2 = r.getBoundingClientRect(); if (b2.top + b2.height/2 < e.clientY) idx++; }
-                          idx = Math.max(0, Math.min(rows.length, idx));
-                          if (idx !== barPreviewRef.current) {
-                            barPreviewRef.current = idx; setBarPreview(idx);
-                            try { navigator.vibrate && navigator.vibrate(7); } catch {}
-                          }
-                        }}
-                        onPointerUp={e=>{
-                          if (!barDragRef.current) return;
-                          e.preventDefault(); e.stopPropagation();
-                          try { e.currentTarget.releasePointerCapture(e.pointerId); } catch {}
-                          const finalIdx = barPreviewRef.current ?? priBarPos;
-                          barDragRef.current = false; setBarDrag(false);
-                          barPreviewRef.current = null; setBarPreview(null);
-                          setPriBar(finalIdx, true);
-                          try { navigator.vibrate && navigator.vibrate([10,25,10]); } catch {}
-                        }}
-                        onPointerCancel={()=>{
-                          const finalIdx = barPreviewRef.current ?? priBarPos;
-                          barDragRef.current = false; setBarDrag(false);
-                          barPreviewRef.current = null; setBarPreview(null);
-                          setPriBar(finalIdx, true);
-                        }}
-                        style={{position:"absolute",right:-17,top:-4,width:46,height:46,
-                          display:"flex",alignItems:"center",justifyContent:"center",
-                          cursor:"grab",touchAction:"none",userSelect:"none",WebkitUserSelect:"none",
-                          WebkitTapHighlightColor:"transparent",zIndex:6}}>
-                        <div style={{width:32,height:32,borderRadius:16,
-                          background:`linear-gradient(160deg,#ffd27a 0%,${PRI} 45%,#c96a06 100%)`,
-                          border:"2px solid #1a1004",pointerEvents:"none",
-                          boxShadow:barDrag?`0 0 24px ${PRI}, 0 4px 12px rgba(0,0,0,0.6)`:`0 0 12px ${PRI}66, 0 3px 9px rgba(0,0,0,0.5)`,
-                          display:"flex",alignItems:"center",justifyContent:"center",
-                          transform:barDrag?"scale(1.2)":"scale(1)",transition:"transform .12s, box-shadow .12s"}}>
-                          <div style={{fontSize:14,fontWeight:900,color:"#1a1004",lineHeight:1}}>⇕</div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                  {below.map(row)}
-                </>);
-              })()}
-
-              {/* ALSO TRACKING — the small stuff, kept deliberately quiet. It is
-                  still logged, still streaked, and still pays a third; it just
-                  cannot cost you anything and does not count toward the day.
-                  Folded away by default, because the whole point is that it is
-                  not what the page is about. */}
-              {todayCasual.length>0 && (()=>{
-                const open = !!((S.collapsed||{}).casualOpen);
-                const done = todayCasual.filter(t=>isWonOn(t, today)).length;
-                return (
-                  <div style={{marginTop:16,opacity:0.82}}>
-                    <div onClick={()=>{ const n2={...(S.collapsed||{})};
-                        if (open) delete n2.casualOpen; else n2.casualOpen = true;
-                        setSetting("collapsed", n2); }}
-                      style={{display:"flex",alignItems:"center",gap:8,cursor:"pointer",
-                        padding:"9px 11px",borderRadius:BLOCK?0:11,
-                        background:"rgba(255,255,255,0.03)",border:`1px solid ${LINE}`}}>
-                      <span style={{fontSize:9,fontWeight:900,letterSpacing:1,color:FAINT,
-                        flex:1,minWidth:0}}>
-                        ALSO TRACKING
-                      </span>
-                      <span style={{fontSize:10,fontWeight:900,color:DIM,flexShrink:0}}>
-                        {done}/{todayCasual.length}
-                      </span>
-                      <span style={{fontSize:12,color:FAINT,fontWeight:900}}>{open?"▴":"▾"}</span>
-                    </div>
-                    {open && (()=>{
-                      // Numbered missions rise to the top in their numbered
-                      // order; the rest keep the order they had below them.
-                      const shown = [...todayCasual].sort(byDayOrder(dayRanks));
-                      const ids = shown.map(x=>x.id);
-                      return (
-                      <div style={{marginTop:9}}>
-                        {shown.map(t=>(
-                          <div key={t.id}><QuestCard task={t} siblingIds={ids}/></div>
-                        ))}
-                        <div style={{fontSize:9,color:FAINT,fontWeight:700,lineHeight:1.5,
-                          margin:"2px 2px 0"}}>
-                          These pay a third and never cost you. Hold one and tap
-                          MAKE ESSENTIAL to promote it, for today or for good.
-                        </div>
-                      </div>
-                      );
-                    })()}
-                  </div>
-                );
-              })()}
-
               {/* THIS WEEK — frequency-based habits (do X times, any days) */}
               {weeklyHabits.length>0 && S.weeklyOnHome!==false && (
                 <>
@@ -8517,6 +8996,49 @@ export default function App() {
                   </div>
                 </>
               )}
+              {/* STAT DISPLAY */}
+              {/* The chart needs three categories to BE a chart. Below that it
+                  was a screen-height of "Add 3+ categories" sitting between the
+                  character and the missions, which is a lot of page to spend on
+                  an instruction. */}
+              {S.statStyle === "radar" && data.categories.length >= 3 && (
+                <div style={C.glass}>
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                    <div style={{...C.label,marginBottom:0}}>STAT CHART</div>
+                    <div style={{display:"flex",alignItems:"center",gap:10}}>
+                      <div style={{display:"flex",alignItems:"center",gap:4}}><div style={{width:16,height:2,background:"#fff",borderRadius:1}}/><div style={{fontSize:8.5,color:DIM,fontWeight:800}}>NOW</div></div>
+                      <div style={{display:"flex",alignItems:"center",gap:4}}><div style={{width:16,height:0,borderTop:`2px dashed ${GOOD}`}}/><div style={{fontSize:8.5,color:GOOD,fontWeight:800}}>POTENTIAL</div></div>
+                    </div>
+                  </div>
+                  <div style={{display:"flex",justifyContent:"center"}}>
+                    <RadarChart categories={data.categories} ghostCategories={ghostCategories} accent={T.accent}/>
+                  </div>
+                </div>
+              )}
+              {S.statStyle === "bars" && (
+                <div style={C.glass}>
+                  <div style={C.label}>ATTRIBUTES</div>
+                  {data.categories.map(c=>{
+                    const pct = (c.value/c.maxValue)*100;
+                    const ghost = ghostCategories.find(g=>g.id===c.id);
+                    const gpct = ghost ? (ghost.value/c.maxValue)*100 : pct;
+                    return (
+                      <div key={c.id} style={{marginBottom:12}}>
+                        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:5}}>
+                          <span style={{fontSize:13,fontWeight:800,color:"#fff"}}>{c.icon} {c.name}</span>
+                          <span style={{fontSize:12,fontWeight:900,color:"#fff"}}>{S.showXP ? xpInt(c.value) : `${Math.round(pct)}%`}</span>
+                        </div>
+                        <div style={{height:11,background:"rgba(0,0,0,0.3)",borderRadius:6,overflow:"hidden",position:"relative"}}>
+                          {gpct > pct && <div style={{position:"absolute",inset:0,width:`${gpct}%`,background:`${c.color}44`,borderRadius:6}}/>}
+                          <div style={{position:"absolute",inset:0,width:`${pct}%`,background:c.color,borderRadius:6,boxShadow:`0 0 10px ${c.color}88`,transition:"width .6s ease"}}/>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <div style={{fontSize:8.5,color:FAINT,textAlign:"center",fontWeight:800,marginTop:4}}>LIGHTER ZONE = TODAY'S POTENTIAL</div>
+                </div>
+              )}
+
             </div>
           </div>
         )}
@@ -10258,8 +10780,11 @@ export default function App() {
             <div style={C.glass}>
               <div style={C.label}>SKY</div>
               <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:9}}>
-                {THEME_KEYS.map(key=>{
-                  const th = THEMES[key];
+                {[LIVE_THEME, ...THEME_KEYS].map(key=>{
+                  // The live tile previews the sky you would get RIGHT NOW, so
+                  // it is honest about what picking it does at this hour.
+                  const live = key === LIVE_THEME;
+                  const th = live ? resolveTheme(LIVE_THEME, new Date().getHours(), atRisk) : THEMES[key];
                   const on = S.theme===key;
                   return (
                     <button key={key} onClick={()=>setSetting("theme",key)}
@@ -10274,7 +10799,12 @@ export default function App() {
                         <polygon fill={th.m2} points="0,74 0,52 26,34 50,52 74,32 100,50 100,74"/>
                         <polygon fill={th.m3} points="0,74 0,64 34,46 66,64 100,52 100,74"/>
                       </svg>
-                      <div style={{position:"absolute",bottom:5,left:0,right:0,fontSize:9,fontWeight:900,color:"#fff",textShadow:"0 1px 4px rgba(0,0,0,0.6)"}}>{th.name.toUpperCase()}</div>
+                      {live && (
+                        <div style={{position:"absolute",top:5,left:0,right:0,fontSize:7.5,
+                          fontWeight:900,letterSpacing:0.6,color:"rgba(255,255,255,0.85)",
+                          textShadow:"0 1px 4px rgba(0,0,0,0.7)"}}>NOW: {th.name.toUpperCase()}</div>
+                      )}
+                      <div style={{position:"absolute",bottom:5,left:0,right:0,fontSize:9,fontWeight:900,color:"#fff",textShadow:"0 1px 4px rgba(0,0,0,0.6)"}}>{live ? "FOLLOW THE DAY" : th.name.toUpperCase()}</div>
                     </button>
                   );
                 })}
@@ -10290,12 +10820,33 @@ export default function App() {
                 ))}
               </div>
               <div style={C.label}>HOME MISSION LAYOUT</div>
-              <div style={{display:"flex",gap:8,marginBottom:8}}>
-                {[["list","LIST"],["circles","CIRCLES"]].map(([v,l])=>(
-                  <button key={v} style={C.chip(S.questLayout===v)} onClick={()=>setSetting("questLayout",v)}>{l}</button>
+              <div style={{display:"flex",gap:8,marginBottom:8,flexWrap:"wrap"}}>
+                {QUEST_LAYOUTS.map(({id,label})=>(
+                  <button key={id} style={C.chip(S.questLayout===id)}
+                    onClick={()=>{ setSetting("questLayout",id); setFocusIdx(0); }}>{label}</button>
                 ))}
               </div>
-              <div style={{fontSize:10,color:FAINT,fontWeight:700,marginBottom:16}}>Circles = big tappable rings with icons, spaced out. They shrink as you add missions so everything stays on one page.</div>
+              {/* The blurb belongs to the layout, so it cannot fall out of step
+                  with what is actually selected. */}
+              <div style={{fontSize:10,color:FAINT,fontWeight:700,marginBottom:16,lineHeight:1.5}}>
+                {(QUEST_LAYOUTS.find(l=>l.id===S.questLayout)||QUEST_LAYOUTS[0]).blurb}
+              </div>
+
+              {/* HAND SIGNS */}
+              <div style={C.label}>HAND SIGNS</div>
+              <div style={{display:"flex",gap:8,marginBottom:8}}>
+                {[[false,"OFF"],[true,"ON"]].map(([v,l])=>(
+                  <button key={l} style={C.chip(!!S.handSigns===v)}
+                    onClick={()=>setSetting("handSigns",v)}>{l}</button>
+                ))}
+              </div>
+              <div style={{fontSize:10,color:FAINT,fontWeight:700,marginBottom:16,lineHeight:1.5}}>
+                Makes the hardest missions cost more than a flick of the thumb. An
+                S-rank asks for three seals, an A-rank two, and the ring runs them
+                one at a time as you hold — same gesture, longer, with the seal
+                named as it locks in. Everything B-rank and under is the ordinary
+                hold. Each mission always asks for the same seals.
+              </div>
               <div style={C.label}>MISSION CARD STYLE</div>
               <div style={{display:"flex",gap:8,marginBottom:16}}>
                 {[["vivid","VIVID"],["tinted","TINTED"]].map(([v,l])=>(
@@ -11231,6 +11782,7 @@ export default function App() {
                     {canLog ? (
                       <HoldRing color={S.cardStyle==="tinted"?color:"#ffffff"} checkColor={S.cardStyle==="tinted"?"#fff":color}
                         trackColor="rgba(255,255,255,0.3)" reps={reps} target={target} icon={iconFor(task, cat)}
+                        signs={signsForRank(task.importance, S.handSigns)} taskId={task.id}
                         onComplete={()=>addRep(task.id, sel)} onShortTap={()=>toast$("HOLD TO COMPLETE")} size={46}/>
                     ) : (
                       <div style={{width:46,height:46,borderRadius:"50%",flexShrink:0,border:"2px dashed rgba(255,255,255,0.4)",
