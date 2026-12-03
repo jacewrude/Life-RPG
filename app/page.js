@@ -75,45 +75,35 @@ function rankNameAt(data, cats) {
 // mission is and a curse mark says how badly you must not skip it, but neither
 // of them says whether it MATTERS — so a tidy-the-desk mission sat in the same
 // list as the one thing that had to happen, and got done first because it was
-// easier. Only essential missions move your rank; the rest are a habit log.
+// easier.
 //
-// Nothing here replaces the curse mark: essential decides whether a mission
-// counts at all, the mark still multiplies the penalty on top.
-const ESSENTIAL_MULT = 1.5;      // what an essential mission is worth, up and down
-// Non-essentials pay a third and are NEVER charged. Enough that doing one is
-// not nothing; not enough to be worth doing ahead of the real work.
-const CASUAL_GAIN = 1/3;
-// How far back a day override is kept. Long enough to edit the recent past
-// from a mission calendar, short enough that the map stays small.
-const ESSENTIAL_DAY_MEMORY = 120;
+// There used to be two classes of mission — essential ones that moved your rank
+// and casual ones that paid a third and never cost anything. It was one dial too
+// many: deciding which bucket a habit belonged in was its own chore, and the
+// answer changed week to week. Now, if a mission is on the list, it counts. What
+// separates a big one from a small one is its RANK, which already sets what it
+// is worth, and that is enough.
+//
+// The curse mark still multiplies the penalty on top of all this.
+const MISSION_MULT = 1.5;        // what any mission is worth, up and down
 
-// Is this mission essential on this day? A mission can be essential for good,
-// and any single day can override that either way — promoting something for
-// today, or letting a standing essential off on a day it does not apply.
-// Everything that asks the question reads this one function, because the last
-// time a rule like this lived in four places they drifted and a 100% day still
-// cost XP at midnight.
-function isEssentialOn(task, dk) {
-  if (!task) return false;
-  const o = task.essentialDays;
-  if (o && dk && Object.prototype.hasOwnProperty.call(o, dk)) return !!o[dk];
-  return !!task.essential;
-}
-// What a mission's reward is multiplied by on a given day.
-function essentialGainMult(task, dk) {
-  return isEssentialOn(task, dk) ? ESSENTIAL_MULT : CASUAL_GAIN;
-}
+// How far back a per-day record is worth keeping. Only the slip snapshots use
+// it now, but they NEED it: without a floor a save accumulates one entry per
+// slip for ever. (This declaration went missing when the essential flag was
+// removed — its other user went with it and took the const along. Every load
+// of a save with a slip snapshot in it then threw.)
+const DAY_MEMORY = 120;
+
 // THE TWO FUNCTIONS EVERY XP MOVE GOES THROUGH. task.points and task.decayRate
 // are the BASE figures from the difficulty curve; these are what the mission is
-// actually worth on a given day. Nothing should read the raw fields to move XP
-// — the whole point is that one day's override changes both of these at once.
+// actually worth. Nothing should read the raw fields to move XP — keeping it to
+// two functions is what stopped the rules drifting apart last time, and the day
+// argument stays on both so a future per-day rule has somewhere to live.
 function taskGainOn(task, dk) {
-  return (task.points || 0) * essentialGainMult(task, dk);
+  return (task.points || 0) * MISSION_MULT;
 }
-// Missing a non-essential costs nothing. That is the heart of the change: the
-// small stuff can be tracked without it dragging your rank around.
 function taskDecayOn(task, dk) {
-  return isEssentialOn(task, dk) ? (task.decayRate || 0) * ESSENTIAL_MULT : 0;
+  return (task.decayRate || 0) * MISSION_MULT;
 }
 const isCursed = (t) => !!(t && t.curse);
 // THE DAY ROLLOVER. A day does not end at midnight, it ends at 3am, so a late
@@ -331,7 +321,7 @@ const QUEST_LAYOUTS = [
   { id:"scrolls", label:"SCROLLS", blurb:"Each mission as a sealed scroll. The rank is a wax seal, so the hardest ones look it." },
   { id:"path",    label:"PATH",    blurb:"A trail your character walks. Each mission is a stop; clearing one moves him on toward the gate." },
   { id:"focus",   label:"FOCUS",   blurb:"One mission at a time, full size. Swipe for the next. Nothing else on screen." },
-  { id:"village", label:"VILLAGE", blurb:"Your missions as a village you can walk around. Every one is a building; streaks raise it, neglect lets it go. Drag to look around, tap a building to log it." },
+  { id:"village", label:"VILLAGE", blurb:"Your missions as a village you can walk around. Build what you like, put missions in it, and the XP they pay raises the building — neglect takes it back down. Drag to look around, tap a building to log it." },
 ];
 const QUEST_LAYOUT_IDS = QUEST_LAYOUTS.map(l=>l.id);
 
@@ -1031,9 +1021,7 @@ function projectRating(categories, tasks, dateStr, scenario) {
 // Due today AND one of the few that actually count. The day's percentage, the
 // perfect-day bonus and the badge all read this rather than isDailyDueOn, so a
 // pile of cleared trivia can never read as a finished day.
-function isEssentialDueOn(task, dk, cats) {
-  return isDailyDueOn(task, dk, cats) && isEssentialOn(task, dk);
-}
+
 function isDailyDueOn(task, dk, cats) {
   if (!task || !task.catId) return false;
   if (cats && !cats.find(c => c.id === task.catId)) return false;
@@ -1052,6 +1040,9 @@ function applyDecay(data) {
   // A receipt. A rank dropping overnight with nothing to show for it is the
   // thing that has gone wrong twice, and the app knew the answer both times.
   const bill = {};
+  // What each building owes for the nights being settled. Collected while
+  // walking the days and applied once at the end.
+  const villageBill = [];
   const note = (task, dk, amount, kind) => {
     const k = task.id;
     if (!bill[k]) bill[k] = { name: task.name, kind, days: [], total: 0 };
@@ -1072,6 +1063,11 @@ function applyDecay(data) {
           if (!isDailyDueOn(task, dk, data.categories)) return;
           const ci = cats.findIndex(c=>c.id===task.catId);
           if (ci === -1) return;
+          // Whatever this night moves for the mission, it moves for its
+          // building too — recorded at each branch below, not here. Pushing it
+          // at this point billed every mission that was DUE, which charged a
+          // building for work that had in fact been done.
+          const owe = (amount) => villageBill.push({ id: task.buildingId, amount });
           // A forbidden mission pays for a day you left it alone and charges
           // for a day you did not. This is where it settles, because holding
           // out all day is only known once the day is over.
@@ -1085,10 +1081,12 @@ function applyDecay(data) {
               cats[ci].value = Math.max(0, before - taskDecayOn(task, dk));
               lost += before - cats[ci].value;
               note(task, dk, before - cats[ci].value, "slip");
+              owe(-taskDecayOn(task, dk));
             } else {
               cats[ci].value = Math.min(cats[ci].maxValue ?? XP_MAX, before + taskGainOn(task, dk));
               gained += cats[ci].value - before;
               note(task, dk, cats[ci].value - before, "held");
+              owe(+taskGainOn(task, dk));
             }
             return;
           }
@@ -1099,6 +1097,7 @@ function applyDecay(data) {
             cats[ci].value = Math.max(0, cats[ci].value - taskDecayOn(task, dk));
             lost += before - cats[ci].value;
             note(task, dk, before - cats[ci].value, "missed");
+            owe(-taskDecayOn(task, dk));
           }
         } catch {}
       });
@@ -1117,7 +1116,13 @@ function applyDecay(data) {
     rows.forEach(r=>r.days.forEach(dk=>{ seen[dk] = true; }));
     Object.keys(seen).forEach(dk=>{ earned += dayLedger(data, dk).banked; });
   } catch {}
-  return { data: { ...data, categories: cats, lastDecayDate: today,
+  // A building moves by exactly what its missions moved. Same figures, applied
+  // once, so one night can never be charged twice.
+  let village = data.village;
+  try {
+    for (const { id, amount } of villageBill) village = addBuildingXp(village, id, amount);
+  } catch {}
+  return { data: { ...data, categories: cats, village, lastDecayDate: today,
     flags: { ...(data.flags||{}),
       lastNight: rows.length ? { on: today, lost:+lost.toFixed(4),
                                  gained:+gained.toFixed(4),
@@ -1302,20 +1307,12 @@ function migrate(d) {
   }) };
   // Missions store their own points; refresh them so the difficulty curve applies.
   d = { ...d, tasks: (d.tasks||[]).map(t=>({
-    ...t, curse: !!t.curse, vice: !!t.vice, essential: !!t.essential,
-    // Day overrides are kept only as real date -> boolean pairs, and only for
-    // days still worth remembering, so the map cannot grow forever.
-    essentialDays: (()=>{
-      const src = t.essentialDays;
-      if (!src || typeof src !== "object") return {};
-      const floor = addDays(dateKey(), -ESSENTIAL_DAY_MEMORY);
-      const out = {};
-      Object.keys(src).forEach(k=>{
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || k < floor) return;
-        out[k] = !!src[k];
-      });
-      return out;
-    })(),
+    // `essential` and `essentialDays` are deliberately NOT carried forward. The
+    // two-class system is gone — if a mission is on the list it counts — and
+    // leaving the fields on the task would invite something to start reading
+    // them again. Old saves simply lose them on the next write.
+    ...t, essential: undefined, essentialDays: undefined,
+    curse: !!t.curse, vice: !!t.vice,
     // The standing a slip took, so UNDO can put it back exactly. Only real
     // date -> list-of-numbers pairs survive a load: a junk entry here would
     // otherwise be read as "already settled" and quietly cancel a night's
@@ -1327,7 +1324,7 @@ function migrate(d) {
     slipDemoted: (()=>{
       const src = t.slipDemoted;
       if (!src || typeof src !== "object" || Array.isArray(src)) return {};
-      const floor = addDays(dateKey(), -ESSENTIAL_DAY_MEMORY);
+      const floor = addDays(dateKey(), -DAY_MEMORY);
       const out = {};
       Object.keys(src).forEach(k=>{
         if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || k < floor) return;
@@ -1556,7 +1553,12 @@ function migrate(d) {
         const t = villageType(b.type);
         if (c < 0 || r < 0 || c + t.w > VILLAGE_COLS || r + t.d > VILLAGE_ROWS) continue;
         seen.add(b.id);
-        out.push({ id: b.id, type: b.type, c, r });
+        // The XP banked into this building is what its level is read from, so
+        // it has to survive a load. Anything that is not a finite number is a
+        // fresh building, not a broken one.
+        const xp = Number(b.xp);
+        out.push({ id: b.id, type: b.type, c, r,
+          xp: Number.isFinite(xp) ? Math.max(0, +xp.toFixed(4)) : 0 });
       }
       return out.slice(0, 80);
     })(),
@@ -3384,14 +3386,13 @@ function Switch({ on, onToggle, color=GOOD }) {
 // corner — so the screen said nothing about what mattered. Everything visual
 // that separates them is worked out here, once, so a new layout inherits the
 // scale instead of inventing its own and drifting away from it.
-function rankWeight(task, essential) {
+function rankWeight(task) {
   // Clamping alone is not enough: Math.min(10, NaN) is NaN and Math.max(1, NaN)
   // is NaN too, so a single bad importance would turn every size and colour on
   // the card into NaN and the mission would render as a blank sliver.
   const raw = task && task.importance != null ? Number(task.importance) : 5;
   const imp = Number.isFinite(raw) ? Math.max(1, Math.min(10, raw)) : 5;
   const t = (imp - 1) / 9;                 // 0 at the bottom of the ladder, 1 at the top
-  const e = !!essential;
   return {
     imp, t,
     // The rank's own colour, so the EDGE of a mission says what rank it is.
@@ -3401,8 +3402,10 @@ function rankWeight(task, essential) {
     pad:    Math.round(10 + t * 7),        // 10 .. 17
     radius: Math.round(15 + t * 9),        // 15 .. 24
     title:  +(13.2 + t * 4.3).toFixed(2),  // 13.2 .. 17.5
-    border: +((e ? 1.2 : 0.8) + t * 1.7).toFixed(2),
-    glow:   +((e ? 0.30 : 0) + t * (e ? 0.60 : 0.42)).toFixed(3),
+    // Weight comes from rank alone now. It used to also depend on whether a
+    // mission was "essential", which no longer exists.
+    border: +(1.0 + t * 1.6).toFixed(2),
+    glow:   +(0.14 + t * 0.56).toFixed(3),
     ring:   Math.round(46 + t * 14),       // 46 .. 60
   };
 }
@@ -4342,13 +4345,49 @@ function guessVillageType(task) {
 // whether you have kept it up lately. The two are deliberately different — a
 // long streak you have just broken should look like a fine building gone to
 // seed, not like a shack.
-const VILLAGE_LEVELS = [0, 3, 7, 14, 30];     // streak days for levels 1-5
-function villageLevel(streak) {
-  const s = Math.max(0, Number(streak) || 0);
+// ── WHAT LEVELS A BUILDING ─────────────────────────────────────────────────
+// XP, not days. A day-streak treated every mission the same: thirty days of a
+// D-rank built the same building as thirty days of an S-rank, which made the
+// rank badge decorative. On XP an S-rank moves a building roughly fifty times
+// as fast as a D-rank, because that is already what the two are worth — no
+// separate rule needed. And a hub with three missions in it climbs on all
+// three, so putting more work in one place genuinely builds it faster.
+//
+// Internal units; xpInt() turns them into the numbers on screen, so these read
+// as 15 / 40 / 100 / 200 XP.
+const VILLAGE_XP = [0, 1.5, 4, 10, 20];
+function villageLevelFromXp(xp) {
+  const v = Math.max(0, Number(xp) || 0);
   let lv = 1;
-  for (let i = 0; i < VILLAGE_LEVELS.length; i++) if (s >= VILLAGE_LEVELS[i]) lv = i + 1;
+  for (let i = 0; i < VILLAGE_XP.length; i++) if (v >= VILLAGE_XP[i]) lv = i + 1;
   return Math.min(5, lv);
 }
+// The band a building is working through, for the progress bar.
+function villageBand(xp) {
+  const lv = villageLevelFromXp(xp);
+  const from = VILLAGE_XP[lv - 1] || 0;
+  const to = lv >= 5 ? null : VILLAGE_XP[lv];
+  const v = Math.max(0, Number(xp) || 0);
+  return { lv, from, to,
+    pct: to == null ? 100 : Math.max(0, Math.min(100, ((v - from) / (to - from)) * 100)),
+    need: to == null ? 0 : Math.max(0, to - v) };
+}
+
+// Moving a building's XP. One function, so the completion path and the nightly
+// charge cannot disagree about clamping or about what a missing building means.
+function addBuildingXp(village, buildingId, amount) {
+  if (!buildingId || !Array.isArray(village) || !Number.isFinite(amount) || amount === 0) {
+    return village;
+  }
+  let touched = false;
+  const out = village.map(b => {
+    if (b.id !== buildingId) return b;
+    touched = true;
+    return { ...b, xp: +Math.max(0, (Number(b.xp) || 0) + amount).toFixed(4) };
+  });
+  return touched ? out : village;
+}
+
 // 1.0 the day you log, falling away over a week of silence. Weekly missions are
 // judged on their own clock, or every one of them would look derelict by Friday.
 function villageCondition(daysSince, graceDays) {
@@ -4398,7 +4437,7 @@ function firstFreeSpot(village, typeId) {
 }
 function placeBuilding(village, typeId, c, r) {
   const id = "vb" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  return [...(village || []), { id, type: typeId, c, r }];
+  return [...(village || []), { id, type: typeId, c, r, xp: 0 }];
 }
 function moveBuilding(village, id, c, r) {
   return (village || []).map(b => b.id === id ? { ...b, c, r } : b);
@@ -5263,7 +5302,7 @@ const monthKey = (dt) => `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart
 function dayPctOf(d, dk) {
   let total = 0, done = 0;
   (d.tasks||[]).forEach(t=>{
-    if (!isEssentialDueOn(t, dk, d.categories)) return;
+    if (!isDailyDueOn(t, dk, d.categories)) return;
     total++;
     if (isWonOn(t, dk)) done++;
   });
@@ -6299,7 +6338,13 @@ export default function App() {
               : {...c, value: Math.max(0, Math.min(c.maxValue ?? XP_MAX, snap[i]))})
           : data.categories;
         if (Array.isArray(snap)) restoringRankRef.current = true;
-        update({...data, tasks, categories: cats});
+        // Give the building back exactly what the slip took it. The charge was
+        // made here, at tap time, only when the slip cost a rank — so the
+        // refund is conditioned on the same snapshot.
+        const village = Array.isArray(snap)
+          ? addBuildingXp(data.village, task.buildingId, +taskDecayOn(task, d))
+          : data.village;
+        update({...data, tasks, categories: cats, village});
         toast$(Array.isArray(snap)
           ? `${task.name.toUpperCase()} \u00b7 RANK RESTORED \u00b7 ${rankNameAt(data, cats).toUpperCase()}`
           : `${task.name.toUpperCase()} \u00b7 SLIP TAKEN BACK`, GOOD);
@@ -6318,7 +6363,14 @@ export default function App() {
         if (drop > 0) sd[d] = data.categories.map(c=>c.value);
         return {...t, completions: comps, slipDemoted: sd};
       });
-      update({...data, tasks, categories: cats});
+      // A building is charged for a slip in exactly one place: here when the
+      // slip cost a rank, and at night when it did not. The night's matching
+      // skip is the slipDemoted guard in applyDecay — the snapshot is what
+      // tells both sides which of them owns this day.
+      const village = drop > 0
+        ? addBuildingXp(data.village, task.buildingId, -taskDecayOn(task, d))
+        : data.village;
+      update({...data, tasks, categories: cats, village});
       toast$(drop > 0
         ? `\u2715 ${task.name.toUpperCase()} \u00b7 RANK LOST \u00b7 NOW ${rankNameAt(data, cats).toUpperCase()}`
         : `\u2715 ${task.name.toUpperCase()} \u00b7 NO RANK LEFT TO LOSE`,
@@ -6341,7 +6393,12 @@ export default function App() {
       const comps = {...(t.completions||{})}; comps[d] = newReps;
       return {...t, completions: comps};
     });
-    update({...data, categories:cats, tasks});
+    // The same XP also builds the BUILDING this mission lives in. It is the
+    // identical figure, not a second currency — a building is just a second
+    // place the same work accumulates, which is why an S-rank mission raises
+    // one so much faster than a D-rank without any separate rule.
+    const village = addBuildingXp(data.village, task.buildingId, delta + refund);
+    update({...data, categories:cats, tasks, village});
     const cat = data.categories.find(c=>c.id===task.catId);
     const justDone = prevReps < target && newReps >= target;
     // Mint coins when the mission crosses into completion — but only ONCE per task
@@ -7365,9 +7422,9 @@ export default function App() {
   // habit log that happens to live on the same screen. Forbidden missions are
   // scored with the essentials when they are essential, because a slip costs
   // the perfect day exactly like a missed mission.
-  const todayEssential = todayTasks.filter(t=>isEssentialOn(t, today));
-  const todayCasual    = todayTasks.filter(t=>!isEssentialOn(t, today));
-  const todayScored = [...todayEssential, ...todayVices.filter(t=>isEssentialOn(t, today))];
+  // One list. The essential/casual split is gone: everything on the day counts.
+  const todayEssential = todayTasks;
+  const todayScored = [...todayTasks, ...todayVices];
 
   // ── THE SKY ─────────────────────────────────────────────────────────────────
   // A fixed theme resolves straight through; "live" reads the clock and the
@@ -7404,23 +7461,6 @@ export default function App() {
   // Promote or demote a mission for ONE day, without touching what it is the
   // rest of the time. Setting the override back to its standing value deletes
   // the entry rather than storing a redundant one, so the map stays clean.
-  const setEssentialForDay = (tid, dk, want) => {
-    const task = data.tasks.find(t=>t.id===tid); if (!task) return;
-    setData(cur=>{
-      const tasks = cur.tasks.map(t=>{
-        if (t.id !== tid) return t;
-        const o = { ...(t.essentialDays||{}) };
-        if (!!want === !!t.essential) delete o[dk]; else o[dk] = !!want;
-        return { ...t, essentialDays: o };
-      });
-      const n = { ...cur, tasks }; persistRaw(n); return n;
-    });
-    const when = dk === dateKey() ? "TODAY" : prettyDay(dk).toUpperCase();
-    toast$(want ? `\u25c6 ESSENTIAL ${when}` : `NOT ESSENTIAL ${when}`,
-           want ? GOOD : "#ffc46b");
-    try { navigator.vibrate && navigator.vibrate(12); } catch {}
-  };
-
   const setOrderSlot = (tid, rank, dk) => {
     const day = dk || dateKey();
     setData(cur => {
@@ -7474,7 +7514,7 @@ export default function App() {
   const dayPct = (dk) => {
     let total = 0, done = 0;
     data.tasks.forEach(t=>{
-      if (!isEssentialDueOn(t, dk, data.categories)) return;
+      if (!isDailyDueOn(t, dk, data.categories)) return;
       total++;
       if (isWonOn(t, dk)) done++;
     });
@@ -7493,7 +7533,11 @@ export default function App() {
   // their own answer is exactly how rules in this app have drifted apart
   // before — one predicate copied is one predicate that will diverge.
   const homeList = (()=>{
-    const byOrder = [...todayEssential].sort((x,y)=>(x.order??0)-(y.order??0));
+    // TODAY'S ORDER moves a mission, it does not merely badge it. This used to
+    // be wired only into the Also Tracking list, which the village replaced —
+    // so numbering a mission silently stopped reordering anything. Every
+    // layout reads homeList, so doing it here is doing it once.
+    const byOrder = [...todayEssential].sort(byDayOrder(dayRanks));
     const mustN = Math.max(0, Math.min(byOrder.length,
       barPreview != null ? barPreview : priBarPos));
     const prio = new Set(byOrder.slice(0, mustN).map(t=>t.id));
@@ -7536,7 +7580,7 @@ export default function App() {
 
   // ── THE VILLAGE, BUILT FROM THE MISSIONS ────────────────────────────────────
   // One pass over the day's missions, turning each into a building. Nothing is
-  // invented here: the level is the streak the app already keeps, the condition
+  // invented here: the level is the XP banked into the building, the condition
   // is how long since it was last logged, and whether it is "due" is the same
   // question the list asks. The village is a VIEW of the day, not a second
   // copy of it that can drift.
@@ -7562,7 +7606,12 @@ export default function App() {
       const streak = streaks.length ? Math.max(...streaks) : 0;
       const weekly = housed.length > 0 && housed.every(isWeekly);
       const worst = housed.length ? Math.max(...housed.map(lastDone)) : 0;
-      const lv = villageLevel(streak);
+      // The level is the XP banked INTO this building — the same XP the mission
+      // paid you, kept a second time here. Nothing about the streak feeds it
+      // any more; the streak is now only the badge on the sheet.
+      const xp = Math.max(0, Number(b.xp) || 0);
+      const band = villageBand(xp);
+      const lv = band.lv;
       const due = scheduled.some(t => t.vice
         ? getReps(t, today) > 0 : !isCompletedOn(t, today));
       return {
@@ -7570,7 +7619,7 @@ export default function App() {
         accent: ty.accent, lv, h: ty.h(lv),
         // An empty building is not neglected, it is just empty.
         cond: housed.length ? villageCondition(worst, weekly ? 8 : 1) : 1,
-        due, streak, weekly, housed,
+        due, streak, weekly, housed, xp, band,
         task: housed[0] || null,
         empty: housed.length === 0,
       };
@@ -7580,6 +7629,11 @@ export default function App() {
       id: "__tower", type: "tower", accent: "#ff8a5c", lv: towerLv,
       cond: 1, c: VILLAGE_CENTRE.c, r: VILLAGE_CENTRE.r, w: 2, d: 2, due: false,
       h: villageType("tower").h(towerLv), housed: [], empty: false, task: null,
+      // The tower is the one building that is not fed by missions — it is your
+      // own rank, standing in the middle. It still carries a band so the sheet
+      // has the same shape for every building it can open.
+      streak: 0, weekly: false, xp: 0,
+      band: { lv: towerLv, from: 0, to: null, pct: 100, need: 0 },
     };
     const live = buildings.filter(b => !b.empty);
     const kept = live.filter(b => b.cond > 0.66).length;
@@ -7946,7 +8000,7 @@ export default function App() {
     const qpct = questLevelPct(task);
     const schedToday = isScheduledOn(task, today);
     const burstLabel = S.showXP ? `+${xpInt(taskGainOn(task, today)/target)}` : "✦ NICE";
-    const W = rankWeight(task, isEssentialOn(task, today));
+    const W = rankWeight(task);
     const sibs = siblingIds || [];
     const sIdx = sibs.indexOf(task.id);
     const isFirst = sIdx === 0, isLast = sIdx === sibs.length-1;
@@ -8113,15 +8167,6 @@ export default function App() {
             </span>
           </span>
         )}
-        {/* Filled for a standing essential, hollow when it is only essential
-            today. Sits in the same chip row as the curse mark, which is what
-            makes it show up on the missions page too. */}
-        {isEssentialOn(task, today) && (
-          <span style={{...chip(GOOD+"aa"), color: GOOD, fontSize:10,
-            fontWeight:900, lineHeight:1}}>
-            {task.essential ? "◆" : "◇"}
-          </span>
-        )}
         {isCursed(task) && (
           <span style={chip(CURSE_COLOR+"aa")}>
             <svg width="12" height="12" viewBox="0 0 13 13" style={{display:"block"}}>
@@ -8158,31 +8203,6 @@ export default function App() {
     </div>
   );
 
-  const EssentialBlock = ({ on, onChange }) => (
-    <div onClick={()=>onChange(!on)}
-      style={{marginTop:14,padding:"13px 14px",borderRadius:16,cursor:"pointer",
-        background: on ? `${GOOD}1f` : "rgba(0,0,0,0.25)",
-        border:`1px solid ${on ? GOOD+"88" : LINE}`,
-        display:"flex",alignItems:"center",gap:12}}>
-      <div style={{width:34,height:34,flexShrink:0,display:"flex",alignItems:"center",
-        justifyContent:"center",fontSize:20,opacity: on ? 1 : 0.4}}>◆</div>
-      <div style={{flex:1,minWidth:0}}>
-        <div style={{fontSize:12.5,fontWeight:900,color: on ? GOOD : "#fff",letterSpacing:0.6}}>
-          ESSENTIAL
-        </div>
-        <div style={{fontSize:9.5,color:DIM,fontWeight:700,marginTop:2,lineHeight:1.45}}>
-          {on
-            ? <>Counts toward your rank at {ESSENTIAL_MULT}&times;, and costs you if missed.</>
-            : <>Tracked only. Pays a third, never costs you, and stays out of the day&rsquo;s count.</>}
-        </div>
-      </div>
-      <div style={{width:46,height:26,borderRadius:13,flexShrink:0,position:"relative",
-        background: on ? GOOD : "rgba(255,255,255,0.16)",transition:"background .2s"}}>
-        <div style={{position:"absolute",top:3,left: on ? 23 : 3,width:20,height:20,borderRadius:"50%",
-          background:"#fff",transition:"left .2s",boxShadow:"0 2px 6px rgba(0,0,0,0.4)"}}/>
-      </div>
-    </div>
-  );
 
   const CurseBlock = ({ on, onChange }) => (
     <div onClick={()=>onChange(!on)}
@@ -8985,11 +9005,6 @@ export default function App() {
               <div style={{flex:1}}>
                 <div style={{display:"flex",alignItems:"center",gap:7}}>
                   <div style={{fontSize:19,color:"#fff",fontWeight:900,minWidth:0}}>{detailTask.name}</div>
-                  {isEssentialOn(detailTask, today) && (
-                    <span style={{flexShrink:0,fontSize:15,color:GOOD,lineHeight:1}}>
-                      {detailTask.essential ? "◆" : "◇"}
-                    </span>
-                  )}
                   {isCursed(detailTask) && (
                     <svg width="17" height="17" viewBox="0 0 17 17" style={{flexShrink:0}}>
                       {curseMarkEls(8.5,8.5,8,1)}</svg>
@@ -9147,39 +9162,8 @@ export default function App() {
               // Green when this IS the one to do next, gold when it is in the
               // queue behind it — the same two colours as the order list.
               const oc = oRank === 1 ? ORDER_FIRST : PRI;
-              const essToday = isEssentialOn(detailTask, today);
-              const overridden = Object.prototype.hasOwnProperty.call(
-                detailTask.essentialDays || {}, today);
               return (
                 <>
-                {/* ESSENTIAL FOR TODAY — the one-day switch. The standing setting
-                    lives in the editor; this promotes or demotes a mission just
-                    for the day in front of you, and says which of the two you
-                    are currently looking at. */}
-                <div onClick={()=>setEssentialForDay(detailTask.id, today, !essToday)}
-                  style={{marginBottom:10,cursor:"pointer",borderRadius:15,padding:"12px 14px",
-                    background: essToday ? `${GOOD}1a` : "rgba(0,0,0,0.25)",
-                    border:`1.5px solid ${essToday ? GOOD+"77" : LINE}`,
-                    display:"flex",alignItems:"center",gap:11}}>
-                  <span style={{fontSize:18,flexShrink:0,
-                    color: essToday ? GOOD : FAINT}}>{essToday ? "◆" : "◇"}</span>
-                  <span style={{flex:1,minWidth:0}}>
-                    <span style={{display:"block",fontSize:12.5,fontWeight:900,
-                      color: essToday ? GOOD : "#fff"}}>
-                      {essToday ? "ESSENTIAL TODAY" : "NOT ESSENTIAL TODAY"}
-                    </span>
-                    <span style={{display:"block",fontSize:9.5,color:DIM,fontWeight:700,
-                      marginTop:1,lineHeight:1.4}}>
-                      {overridden
-                        ? <>Just for today — normally {detailTask.essential ? "essential" : "not"}. Tap to put it back.</>
-                        : essToday
-                          ? <>Counts at {ESSENTIAL_MULT}&times; and costs you if missed. Tap to drop it for today only.</>
-                          : <>Pays a third, never costs you. Tap to make it count today.</>}
-                    </span>
-                  </span>
-                  <span style={{fontSize:8.5,fontWeight:900,letterSpacing:0.8,flexShrink:0,
-                    color: essToday ? GOOD : FAINT}}>{essToday ? "DROP" : "PROMOTE"}</span>
-                </div>
                 <div style={{marginBottom:10,
                   background: oRank>0 ? `${oc}1f` : "rgba(0,0,0,0.25)",
                   border:`1.5px solid ${oRank>0 ? oc+"88" : LINE}`,borderRadius:15,padding:"12px 14px"}}>
@@ -9569,7 +9553,7 @@ export default function App() {
                   <div style={{padding:"2px 0 10px"}}>
                     {shown.map(t=>{
                       const cat = data.categories.find(c=>c.id===t.catId);
-                      const W = rankWeight(t, isEssentialOn(t, today));
+                      const W = rankWeight(t);
                       const done = isDone(t);
                       const must = prio.has(t.id);
                       const reps = getReps(t, today), target = t.targetReps||1;
@@ -9659,7 +9643,7 @@ export default function App() {
                           Math.round((atGate ? 1 : hereIdx / Math.max(1, stops.length)) * 100)}%,rgba(255,255,255,0.10) 100%)`}}/>
                       {stops.map((t,i)=>{
                         const cat = data.categories.find(c=>c.id===t.catId);
-                        const Wt = rankWeight(t, isEssentialOn(t, today));
+                        const Wt = rankWeight(t);
                         const done = isDone(t);
                         const here = i === hereIdx;   // the first stop not yet cleared
                         const reps = getReps(t, today), target = t.targetReps||1;
@@ -9754,7 +9738,7 @@ export default function App() {
                 const t = queue[idx];
                 if (!t) return null;
                 const cat = data.categories.find(c=>c.id===t.catId);
-                const Wf = rankWeight(t, isEssentialOn(t, today));
+                const Wf = rankWeight(t);
                 const done = isDone(t);
                 const reps = getReps(t, today), target = t.targetReps||1;
                 const step = (d)=>{ if (queue.length<2) return;
@@ -9973,53 +9957,6 @@ export default function App() {
                   )}
                   {below.map(row)}
                 </>);
-              })()}
-
-              {/* ALSO TRACKING — the small stuff, kept deliberately quiet. It is
-                  still logged, still streaked, and still pays a third; it just
-                  cannot cost you anything and does not count toward the day.
-                  Folded away by default, because the whole point is that it is
-                  not what the page is about. */}
-              {todayCasual.length>0 && (()=>{
-                const open = !!((S.collapsed||{}).casualOpen);
-                const done = todayCasual.filter(t=>isWonOn(t, today)).length;
-                return (
-                  <div style={{marginTop:16,opacity:0.82}}>
-                    <div onClick={()=>{ const n2={...(S.collapsed||{})};
-                        if (open) delete n2.casualOpen; else n2.casualOpen = true;
-                        setSetting("collapsed", n2); }}
-                      style={{display:"flex",alignItems:"center",gap:8,cursor:"pointer",
-                        padding:"9px 11px",borderRadius:BLOCK?0:11,
-                        background:"rgba(255,255,255,0.03)",border:`1px solid ${LINE}`}}>
-                      <span style={{fontSize:9,fontWeight:900,letterSpacing:1,color:FAINT,
-                        flex:1,minWidth:0}}>
-                        ALSO TRACKING
-                      </span>
-                      <span style={{fontSize:10,fontWeight:900,color:DIM,flexShrink:0}}>
-                        {done}/{todayCasual.length}
-                      </span>
-                      <span style={{fontSize:12,color:FAINT,fontWeight:900}}>{open?"▴":"▾"}</span>
-                    </div>
-                    {open && (()=>{
-                      // Numbered missions rise to the top in their numbered
-                      // order; the rest keep the order they had below them.
-                      const shown = [...todayCasual].sort(byDayOrder(dayRanks));
-                      const ids = shown.map(x=>x.id);
-                      return (
-                      <div style={{marginTop:9}}>
-                        {shown.map(t=>(
-                          <div key={t.id}><QuestCard task={t} siblingIds={ids}/></div>
-                        ))}
-                        <div style={{fontSize:9,color:FAINT,fontWeight:700,lineHeight:1.5,
-                          margin:"2px 2px 0"}}>
-                          These pay a third and never cost you. Hold one and tap
-                          MAKE ESSENTIAL to promote it, for today or for good.
-                        </div>
-                      </div>
-                      );
-                    })()}
-                  </div>
-                );
               })()}
 
               {/* THE RUNNING ORDER — the point of the numbers is seeing them in
@@ -10383,23 +10320,36 @@ export default function App() {
           if (!b.task) return null;
           const ty = villageType(b.type);
           const t = b.task;
-          const cat = data.categories.find(c=>c.id===t.catId);
-          const reps = getReps(t, today), target = t.targetReps||1;
+          // Everything about the climb comes out of the XP band, so the bar,
+          // the number of XP to go and the level on the badge can never
+          // disagree about where this building stands.
           const maxed = b.lv >= 5;
-          const nextAt = maxed ? null : VILLAGE_LEVELS[b.lv];
-          const toGo = maxed ? 0 : Math.max(0, nextAt - b.streak);
-          const prevAt = VILLAGE_LEVELS[b.lv-1] || 0;
-          const bandPct = maxed ? 100
-            : Math.max(0, Math.min(100, ((b.streak - prevAt) / Math.max(1, nextAt - prevAt)) * 100));
+          const band = b.band;
+          const bandPct = band.pct;
+          // xpInt rounds to a whole number, which is right for a rank in the
+          // thirties and wrong here: a D-rank mission is worth half an XP and
+          // rounded to "0" it reads as worthless beside a 15 XP threshold.
+          // Under ten, one decimal; at ten and above, the usual whole number.
+          const xpShow = (v) => { const n = (Number(v) || 0) * 10;
+            return n >= 10 || n === 0 ? String(Math.round(n))
+                                      : (Math.round(n * 10) / 10).toFixed(1); };
+          const toGo = xpShow(band.need);
+          const haveXp = xpShow(b.xp);
+          const nextXp = band.to == null ? null : xpInt(band.to);
+          // What a day of this building's work is worth, so "how long" has an
+          // answer rather than just a number of XP. A building with nothing
+          // scheduled today earns nothing, which is honest rather than a zero.
+          const perDay = b.housed
+            .filter(x=>isScheduledOn(x, today))
+            .reduce((s,x)=> s + taskGainOn(x, today), 0);
+          const daysLeft = perDay > 0 && band.need > 0
+            ? Math.ceil(band.need / perDay) : null;
           // Everything this building and its next level are worth, so the
           // two can be shown side by side rather than described.
-          const now = buildingPortrait(ty.id, b.lv, b.cond);
-          const next = maxed ? null : buildingPortrait(ty.id, b.lv + 1, 1);
           const unit = b.weekly ? "week" : "day";
-          // Hubs can hold more than one mission; show what is actually in there.
-          const housed = ty.hub
-            ? villagePlan.placed.filter(x=>x.type===ty.id)
-            : [b];
+          // What is actually assigned to THIS building — not every building of
+          // the same type, which is what the old line counted.
+          const housed = b.housed;
 
           const Row = ({label, value, hint}) => (
             <div style={{display:"flex",alignItems:"baseline",gap:10,
@@ -10436,35 +10386,43 @@ export default function App() {
                       lineHeight:1,padding:0}}>{"\u2715"}</button>
                 </div>
 
-                {/* ── NOW vs NEXT, so a level means something you can see ── */}
-                <div style={{display:"flex",gap:9,marginBottom:14}}>
-                  {[["NOW", now, b.lv, true], ["NEXT", next, b.lv + 1, false]]
-                    .filter(([,art])=>!!art).map(([cap, art, lv, isNow])=>(
-                    <div key={cap} style={{flex:1,minWidth:0,
-                      background:"rgba(0,0,0,0.26)",borderRadius:14,
-                      border:`1px solid ${isNow ? `${ty.accent}66` : LINE}`,
-                      overflow:"hidden"}}>
-                      <svg viewBox={art.box} width="100%" height="96"
-                        preserveAspectRatio="xMidYMid meet"
-                        style={{display:"block"}}
-                        dangerouslySetInnerHTML={{ __html: art.svg }}/>
-                      <div style={{textAlign:"center",padding:"5px 0 7px",
-                        fontSize:8.5,fontWeight:900,letterSpacing:1,
-                        color: isNow ? ty.accent : FAINT,
-                        borderTop:`1px solid ${LINE}`}}>
-                        {cap} · LV {lv}
+                {/* ── ALL FIVE LEVELS, DRAWN ─────────────────────────────
+                    Showing only the next one meant you could never see where
+                    this was going. The whole climb is here as pictures, with
+                    the one you are standing on marked and the rest shown for
+                    what they are: things you have not got yet. */}
+                <div style={{display:"flex",gap:5,marginBottom:6}}>
+                  {[1,2,3,4,5].map(L=>{
+                    const here = L === b.lv;
+                    // The one you are standing on is drawn in the state it is
+                    // actually in, so a derelict building looks derelict here
+                    // too rather than only out on the field.
+                    const art = buildingPortrait(ty.id, L, here ? b.cond : 1);
+                    const got = L <= b.lv;
+                    return (
+                      <div key={L} style={{flex:1,minWidth:0,
+                        background: here ? `${ty.accent}1a` : "rgba(0,0,0,0.26)",
+                        borderRadius:10,overflow:"hidden",
+                        border:`1px solid ${here ? ty.accent : LINE}`,
+                        opacity: got ? 1 : 0.42}}>
+                        <svg viewBox={art.box} width="100%" height="52"
+                          preserveAspectRatio="xMidYMid meet"
+                          style={{display:"block",
+                            filter: got ? "none" : "grayscale(0.75)"}}
+                          dangerouslySetInnerHTML={{ __html: art.svg }}/>
+                        <div style={{textAlign:"center",padding:"3px 0 4px",
+                          fontSize:8,fontWeight:900,letterSpacing:0.4,
+                          color: here ? ty.accent : got ? DIM : FAINT,
+                          borderTop:`1px solid ${LINE}`}}>
+                          {here ? "NOW" : L}
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                  {maxed && (
-                    <div style={{flex:1,display:"flex",alignItems:"center",
-                      justifyContent:"center",background:"rgba(0,0,0,0.26)",
-                      borderRadius:14,border:`1px solid ${LINE}`,padding:"10px",
-                      fontSize:10,fontWeight:800,color:FAINT,textAlign:"center",
-                      lineHeight:1.5}}>
-                      Nothing above this.<br/>It is finished.
-                    </div>
-                  )}
+                    );
+                  })}
+                </div>
+                <div style={{fontSize:9.5,color:FAINT,fontWeight:700,marginBottom:14,
+                  textAlign:"center"}}>
+                  {haveXp} XP banked here · tap any mission below to work on it
                 </div>
 
                 {/* ── WHAT IT TAKES — the question that was unanswered ── */}
@@ -10477,16 +10435,15 @@ export default function App() {
                   </div>
                   {maxed ? (
                     <div style={{fontSize:11.5,color:DIM,fontWeight:700,lineHeight:1.5}}>
-                      {b.streak} {unit}s unbroken. There is no level above this one —
-                      keeping it up now just keeps it standing.
+                      {haveXp} XP banked. There is no level above this one. The XP
+                      still goes in, and a long enough run of missed days can
+                      still take it back below the line.
                     </div>
                   ) : (
                     <>
                       <div style={{fontSize:14.5,fontWeight:900,color:"#fff",
                         lineHeight:1.3}}>
-                        {toGo === 0
-                          ? `Ready \u2014 it levels up tonight`
-                          : `${toGo} more ${unit}${toGo===1?"":"s"} in a row`}
+                        {toGo} more XP
                       </div>
                       <div style={{height:7,background:"rgba(0,0,0,0.4)",
                         borderRadius:4,overflow:"hidden",margin:"9px 0 6px"}}>
@@ -10495,8 +10452,10 @@ export default function App() {
                           borderRadius:4,transition:"width .45s"}}/>
                       </div>
                       <div style={{fontSize:10,color:DIM,fontWeight:700}}>
-                        {b.streak} of {nextAt} {unit}s · one miss and this
-                        bar starts again
+                        {haveXp} of {nextXp} XP
+                        {daysLeft != null
+                          ? ` · about ${daysLeft} ${unit}${daysLeft===1?"":"s"} at this rate`
+                          : ""}
                       </div>
                     </>
                   )}
@@ -10509,7 +10468,7 @@ export default function App() {
                 <div style={{...C.label}}>THE LADDER · MAX LEVEL 5</div>
                 <div style={{marginBottom:7}}>
                   {[1,2,3,4,5].map(L=>{
-                    const need = VILLAGE_LEVELS[L-1] || 0;
+                    const need = xpInt(VILLAGE_XP[L-1] || 0);
                     const here = L === b.lv;
                     const got = L <= b.lv;
                     return (
@@ -10526,7 +10485,7 @@ export default function App() {
                           color: got ? "#fff" : DIM}}>
                           {need === 0
                             ? "From the day you build it"
-                            : `${need} ${unit}s unbroken`}
+                            : `${need} XP banked here`}
                         </span>
                         <span style={{flexShrink:0,fontSize:9,fontWeight:900,
                           letterSpacing:0.5,
@@ -10539,60 +10498,82 @@ export default function App() {
                 </div>
                 <div style={{fontSize:9.5,color:FAINT,fontWeight:700,marginBottom:16,
                   lineHeight:1.55}}>
-                  Max level is {VILLAGE_LEVELS[4]} {unit}s without a single miss.
-                  The run belongs to the mission, not the building — moving it
-                  somewhere else keeps everything you have built up.
+                  Max level is {xpInt(VILLAGE_XP[4])} XP. A building banks the same
+                  XP its missions pay you, so an S-rank raises one far faster than
+                  a D-rank, and several missions in one place all build it. Miss
+                  them and it loses XP the same way your rank does.
                 </div>
 
-                {/* ── LOG IT FROM HERE ────────────────────────────── */}
-                <div style={{display:"flex",alignItems:"center",gap:13,
-                  background:"rgba(255,255,255,0.03)",border:`1px solid ${LINE}`,
-                  borderRadius:14,padding:"12px 13px",marginBottom:14}}>
-                  {isScheduledOn(t, today) ? (
-                    <HoldRing color={ty.accent} checkColor="#fff"
-                      trackColor="rgba(255,255,255,0.2)" size={62}
-                      reps={reps} target={target} icon={iconFor(t, cat)}
-                      signs={signsForRank(t.importance, S.handSigns)} taskId={t.id}
-                      onComplete={(x,y)=>{ addRep(t.id, today);
-                        celebrate(x, y, ty.accent, S.showXP
-                          ? `+${xpInt(taskGainOn(t, today)/target)}` : "\u2726 NICE", t.id); }}
-                      onShortTap={()=>toast$("HOLD TO COMPLETE")}/>
-                  ) : (
-                    <div style={{width:62,textAlign:"center",fontSize:9,color:FAINT,
-                      fontWeight:900,lineHeight:1.4}}>REST<br/>DAY</div>
-                  )}
-                  <div style={{flex:1,minWidth:0}}>
-                    <div style={{fontSize:14,fontWeight:900,color:"#fff",
-                      lineHeight:1.25}}>{t.name}</div>
-                    <div style={{fontSize:10,color: b.due ? "#ff6b4a" : GOOD,
-                      fontWeight:800,marginTop:3}}>
-                      {b.due
-                        ? (isScheduledOn(t, today) ? "Not done today \u2014 hold the ring"
-                                                   : "Not due today")
-                        : "Done today"}
-                    </div>
-                    {target > 1 && (
-                      <div style={{fontSize:9.5,color:FAINT,fontWeight:700,marginTop:2}}>
-                        {reps} of {target} today
+                {/* ── LOG IT FROM HERE ──────────────────────────────
+                    Every mission in the building, not just the first one. With
+                    three assigned to a hub the sheet showed one ring and
+                    silently hid the other two. */}
+                {housed.length > 1 && (
+                  <div style={{...C.label}}>{housed.length} MISSIONS HERE</div>
+                )}
+                {housed.map(ht=>{
+                  const hcat = data.categories.find(c=>c.id===ht.catId);
+                  const hreps = getReps(ht, today), htarget = ht.targetReps||1;
+                  const hsched = isScheduledOn(ht, today);
+                  const hdone = ht.vice ? getReps(ht, today) === 0
+                                        : isCompletedOn(ht, today);
+                  return (
+                    <div key={ht.id} style={{display:"flex",alignItems:"center",gap:13,
+                      background:"rgba(255,255,255,0.03)",border:`1px solid ${LINE}`,
+                      borderRadius:14,padding:"12px 13px",marginBottom:8}}>
+                      {hsched ? (
+                        <HoldRing color={ty.accent} checkColor="#fff"
+                          trackColor="rgba(255,255,255,0.2)" size={62}
+                          reps={hreps} target={htarget} icon={iconFor(ht, hcat)}
+                          signs={signsForRank(ht.importance, S.handSigns)} taskId={ht.id}
+                          onComplete={(x,y)=>{ addRep(ht.id, today);
+                            celebrate(x, y, ty.accent, S.showXP
+                              ? `+${xpInt(taskGainOn(ht, today)/htarget)}` : "✦ NICE", ht.id); }}
+                          onShortTap={()=>toast$("HOLD TO COMPLETE")}/>
+                      ) : (
+                        <div style={{width:62,textAlign:"center",fontSize:9,color:FAINT,
+                          fontWeight:900,lineHeight:1.4}}>REST<br/>DAY</div>
+                      )}
+                      <div style={{flex:1,minWidth:0}}>
+                        <div style={{fontSize:14,fontWeight:900,color:"#fff",
+                          lineHeight:1.25}}>{ht.name}</div>
+                        <div style={{fontSize:10,color: hdone ? GOOD : "#ff6b4a",
+                          fontWeight:800,marginTop:3}}>
+                          {!hsched ? "Not due today"
+                            : hdone ? (ht.vice ? "Held today" : "Done today")
+                            : (ht.vice ? "Slipped today" : "Not done today")}
+                        </div>
+                        <div style={{fontSize:9.5,color:FAINT,fontWeight:700,marginTop:2}}>
+                          {diffShort(ht.importance)}{" · +"}{xpShow(taskGainOn(ht, today))}
+                          {" XP into this building"}
+                          {htarget > 1 ? ` · ${hreps} of ${htarget} today` : ""}
+                        </div>
                       </div>
-                    )}
-                  </div>
-                </div>
+                    </div>
+                  );
+                })}
+                <div style={{height:6}}/>
 
                 {/* ── THE FACTS, as a table ───────────────────────── */}
                 <div style={{marginBottom:14}}>
                   <Row label="What it is"
-                    value={ty.hub ? "Hub" : "Single mission"}
+                    value={housed.length > 1 ? `Hub · ${housed.length} missions`
+                                             : ty.label}
                     hint={ty.blurb}/>
                   <Row label="Missions assigned"
                     value={housed.length}
-                    hint={housed.map(x=>x.task ? x.task.name : "").filter(Boolean).join(", ")
-                          || "none"}/>
-                  <Row label="Run so far"
-                    value={`${b.streak} ${unit}${b.streak===1?"":"s"}`}
-                    hint={ty.hub && housed.length > 1
-                      ? "A hub levels on this mission's own run"
+                    hint={housed.map(x=>x.name).filter(Boolean).join(", ") || "none"}/>
+                  <Row label="XP banked here"
+                    value={`${haveXp} XP`}
+                    hint={maxed ? "Maxed" : `${toGo} more to level ${b.lv + 1}`}/>
+                  <Row label="Earns a day"
+                    value={perDay > 0 ? `+${xpShow(perDay)} XP` : "nothing due today"}
+                    hint={housed.length > 1
+                      ? "Every mission in here builds the same building"
                       : null}/>
+                  <Row label="Best run"
+                    value={`${b.streak} ${unit}${b.streak===1?"":"s"}`}
+                    hint="The run no longer sets the level — it is the XP that does"/>
                   <Row label="Repair"
                     value={b.cond >= 0.95 ? "Good"
                       : b.cond > 0.66 ? "Worn"
@@ -10600,16 +10581,11 @@ export default function App() {
                     hint={b.cond > 0.66
                       ? "Log it and it stays in good order"
                       : "Weeds and loose boards. One log clears all of it."}/>
-                  {S.showXP && (
-                    <Row label="Earns a day"
-                      value={`+${xpInt(taskGainOn(t, today))} XP`}
-                      hint={`Risks \u2212${xpInt(taskDecayOn(t, today))} XP if missed`}/>
-                  )}
-                  <Row label="Rank"
-                    value={diffShort(t.importance)}
-                    hint={isEssentialOn(t, today)
-                      ? "Essential — this one moves your level"
-                      : "Not essential — a small gain, and it never decays"}/>
+                  <Row label={housed.length > 1 ? "Ranks in here" : "Rank"}
+                    value={housed.map(x=>diffShort(x.importance)).join(" · ")}
+                    hint={housed.length > 1
+                      ? "A higher rank is worth more XP, so it builds this faster"
+                      : `Risks −${xpInt(taskDecayOn(t, today))} XP on a day it is missed`}/>
                 </div>
 
                 <div style={{display:"flex",gap:8,marginBottom:8}}>
@@ -10777,7 +10753,7 @@ export default function App() {
           // the mobile browser's collapsing address bar does not leave a strip
           // of page showing under the village.
           const home = centre(VILLAGE_CENTRE.c, VILLAGE_CENTRE.r, 2, 2);
-          const pan = villagePan || { x: home[0], y: home[1] };
+          const rawPan = villagePan || { x: home[0], y: home[1] };
           // The window on the world, in SVG units. Wider than it is tall reads
           // as a landscape; the exact numbers only set how much you can see.
           // With preserveAspectRatio "slice" the TALLER of the two ratios wins,
@@ -10785,6 +10761,18 @@ export default function App() {
           // 460 that was fourteen rows of tiles and a village of seven
           // buildings sat in a field of grass. 350 is about ten rows.
           const VWIDE = 320, VHIGH = 400;
+          // The map has edges. Scrolling past them forever meant the village
+          // could be lost entirely and only the recentre button could find it
+          // again. This stops the WINDOW at the ground's bounds, with a tile of
+          // slack so the far corners are still reachable.
+          const SLACK = TW;
+          const gx0 = sx(0, VILLAGE_ROWS - 1), gx1 = sx(VILLAGE_COLS - 1, 0) + TW;
+          const gy0 = 0, gy1 = sy(VILLAGE_COLS - 1, VILLAGE_ROWS - 1) + TH;
+          const clamp = (v, lo, hi) => lo > hi ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, v));
+          const pan = {
+            x: clamp(rawPan.x, gx0 - SLACK + VWIDE/2, gx1 + SLACK - VWIDE/2),
+            y: clamp(rawPan.y, gy0 - SLACK + VHIGH*0.58, gy1 + SLACK - VHIGH*0.42),
+          };
           const vb = `${pan.x - VWIDE/2} ${pan.y - VHIGH*0.58} ${VWIDE} ${VHIGH}`;
           const kept = placed.filter(b=>b.cond > 0.66).length;
           const due = placed.filter(b=>b.due).length;
@@ -10841,11 +10829,9 @@ export default function App() {
             try { navigator.vibrate && navigator.vibrate([18,30,18]); } catch {}
           };
 
-          // Where the character stands: on the tower's step, in the field
-          // rather than in a separate scene above it.
-          const standAt = centre(VILLAGE_CENTRE.c, VILLAGE_CENTRE.r + 2, 2, 1);
-          const charX = ((standAt[0]) - (pan.x - VWIDE/2)) / VWIDE * 100;
-          const charY = ((standAt[1]) - (pan.y - VHIGH*0.58)) / VHIGH * 100;
+          // The character is PINNED to the screen, not to the ground. Placing him
+          // on a tile meant he slid away as soon as you looked around and spent
+          // most of the time off-screen — he is you, not scenery.
 
           return (
             <div ref={villageBoxRef} data-village="1"
@@ -10855,15 +10841,18 @@ export default function App() {
                 height:"calc(100dvh - env(safe-area-inset-bottom, 0px) - 86px)",
                 minHeight:360, overflow:"hidden", cursor:"grab",
                 touchAction:"none", userSelect:"none", WebkitUserSelect:"none",
-                background:`linear-gradient(180deg, ${T.sky[0]} 0%, ${T.sky[1]} 46%, ${T.sky[2]} 100%)`}}>
+                // Whatever shows past the edge of the ground is MORE GROUND, in the
+                // same green as the mat. A sky gradient behind an isometric
+                // field reads as the map floating in space.
+                background: GROUND[Math.max(0, Math.min(GROUND.length-1, tier))].base}}>
 
               <svg viewBox={vb} width="100%" height="100%" preserveAspectRatio="xMidYMid slice"
                 style={{display:"block", position:"absolute", inset:0}}
                 dangerouslySetInnerHTML={{ __html: svg }}/>
 
-              {/* the character, standing in the field */}
-              <div style={{position:"absolute", left:`${charX}%`, top:`${charY}%`,
-                transform:"translate(-50%,-100%)", pointerEvents:"none",
+              {/* the character, fixed on screen while the village moves behind him */}
+              <div style={{position:"absolute", left:"50%", bottom:"20%",
+                transform:"translateX(-50%)", pointerEvents:"none", zIndex:3,
                 filter:"drop-shadow(0 4px 9px rgba(0,0,0,0.55))",
                 animation: charReact ? "charHit .45s ease-out" : undefined}}>
                 <PixelCharacter level={wornLvl} character={cz} scale={2.6}
@@ -11456,7 +11445,6 @@ export default function App() {
                 <div style={{fontSize:9.5,color:FAINT,marginTop:6,fontWeight:700}}>AUTO uses the category's color</div>
                 <div style={{marginTop:16}}>
                   <ImportanceBlock value={t.importance??5} onChange={v=>set({importance:v})} cursed={!!t.curse}/>
-                  <EssentialBlock on={!!t.essential} onChange={v=>set({essential:v})}/>
                   <CurseBlock on={!!t.curse} onChange={v=>set({curse:v})}/>
                   <ViceBlock on={!!t.vice} onChange={v=>set({vice:v})}/>
                 </div>
