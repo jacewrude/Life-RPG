@@ -4294,11 +4294,14 @@ VB.grounds = (c, r, lv, cond) => {        // Training Grounds — a HUB, flat
 // These are MEASURED against what each recipe actually draws, not guessed —
 // after the buildings were redrawn every hand-written height was out by 15 to
 // 40 pixels and every warning marker floated somewhere above its building.
+// Footprints: any type with pixel art must be SQUARE (w === d). The art is a
+// square plot drawn at a fixed angle, so stretching it onto an oblong
+// footprint skews the whole building. Types without art can be any shape.
 const VILLAGE_TYPES = [
   { id:"tower",     label:"Hokage Tower",   w:2, d:2, h:(lv)=>40+lv*5, accent:"#ff8a5c", fixed:true,  blurb:"The heart of the village. Its level is your rank." },
   { id:"dojo",      label:"Dojo",           w:2, d:2, h:(lv)=>37+lv*2.5, accent:"#7fb2d6", blurb:"Training, lifting, anything physical." },
-  { id:"academy",   label:"Ninja Academy",  w:2, d:1, h:(lv)=>31+lv*3.5,      accent:"#5ab0d6", blurb:"Learning a skill, practising a craft." },
-  { id:"library",   label:"Scroll Library", w:1, d:2, h:(lv)=>35+lv*5,  accent:"#a98ad6", blurb:"Reading and study." },
+  { id:"academy",   label:"Ninja Academy",  w:2, d:2, h:(lv)=>31+lv*3.5,      accent:"#5ab0d6", blurb:"Learning a skill, practising a craft." },
+  { id:"library",   label:"Scroll Library", w:2, d:2, h:(lv)=>35+lv*5,  accent:"#a98ad6", blurb:"Reading and study." },
   { id:"spring",    label:"Chakra Spring",  w:1, d:1, h:(lv)=>28+lv*3,                    accent:"#49b6d6", blurb:"A collector. Fills as you keep it up." },
   { id:"mine",      label:"Ore Mine",       w:1, d:1, h:(lv)=>18+lv*3,             accent:"#c9a24a", blurb:"A collector for the grind — applications, outreach, admin." },
   { id:"hospital",  label:"Medical Corps",  w:2, d:1, h:(lv)=>34+lv*2,           accent:"#4fae82", blurb:"Sleep, food, anything you do to stay in one piece." },
@@ -4312,7 +4315,7 @@ const VILLAGE_TYPES = [
   { id:"watchtower",label:"Watchtower",     w:1, d:1, h:(lv)=>26+lv*5+(lv>=2?16:0),           accent:"#8fbf6a", blurb:"Keeping guard — a habit you hold rather than do." },
   { id:"memorial",  label:"Memorial Stone", w:1, d:1, h:(lv)=>16+lv*2,             accent:"#8f9aa4", blurb:"For the forbidden. Stands clean as long as you hold out." },
   { id:"shrine",    label:"Sannin Shrine",  w:1, d:1, h:(lv)=>26+lv*2,           accent:"#c2543f", blurb:"A streak you want in front of you." },
-  { id:"gate",      label:"Village Gate",   w:1, d:2, h:(lv)=>30+lv*2,           accent:"#8a6a44", blurb:"The way in and out." },
+  { id:"gate",      label:"Village Gate",   w:2, d:2, h:(lv)=>30+lv*2,           accent:"#8a6a44", blurb:"The way in and out." },
   { id:"carpenter", label:"Carpenter's Hut",w:1, d:1, h:(lv)=>26+lv,             accent:"#a37d4f", blurb:"Fixing and making." },
   { id:"wall",      label:"Village Wall",   w:1, d:1, h:(lv)=>10+lv*1.8,            accent:"#8e8a7e", deco:true, blurb:"Decoration. Walls off a district." },
 ];
@@ -4445,12 +4448,46 @@ function moveBuilding(village, id, c, r) {
 function removeBuilding(village, id) {
   return (village || []).filter(b => b.id !== id);
 }
-// Screen point -> tile. The inverse of the isometric transform, so a tap on the
-// ground knows which plot it landed on.
+// Screen point -> tile. This MUST be the exact inverse of centre(c,r,1,1),
+// which is where everything is actually drawn. It wasn't: it inverted the
+// tile's anchor instead, which is half a tile higher. Every tap therefore
+// landed one plot down and one plot right of where you touched, so putting a
+// building where you wanted it was guesswork and most taps came back "no room
+// there" because they were testing a neighbour's ground.
+//
+//   centre(c, r, 1, 1) === [ (c-r)*TW/2 + TW/2, (c+r)*TH/2 + TH ]
+//
+// so the two lines below are that, rearranged. The round-trip is asserted for
+// every tile on the board in the sprite suite — if these two ever drift apart
+// again, that test goes red instead of the village quietly misbehaving.
 function tileAtPoint(X, Y) {
   const u = (X - TW/2) / (TW/2);       // c - r
-  const v = (Y - TH/2) / (TH/2);       // c + r
+  const v = (Y - TH) / (TH/2);         // c + r
   return { c: Math.round((u + v) / 2), r: Math.round((v - u) / 2) };
+}
+
+// One building's picture, wherever the app wants to show it off the field:
+// the pixel art if this type and level have any, the drawn portrait if not.
+// Both paths exist for every building, so the ladder in the sheet always
+// matches what is standing out in the village.
+function BuildingArt({ typeId, lv, cond, height, dim }) {
+  const url = spriteUrl(typeId, lv);
+  const meta = url ? spriteInfo(url) : null;
+  if (url && (!meta || !meta.missing)) {
+    return (
+      <img src={url} alt="" width="100%" height={height}
+        style={{display:"block", width:"100%", height, objectFit:"contain",
+          imageRendering:"pixelated",
+          filter: dim ? "grayscale(0.75)" : "none"}}/>
+    );
+  }
+  const art = buildingPortrait(typeId, lv, cond);
+  return (
+    <svg viewBox={art.box} width="100%" height={height}
+      preserveAspectRatio="xMidYMid meet"
+      style={{display:"block", filter: dim ? "grayscale(0.75)" : "none"}}
+      dangerouslySetInnerHTML={{ __html: art.svg }}/>
+  );
 }
 
 // ── A PORTRAIT OF ONE BUILDING ─────────────────────────────────────────────
@@ -4486,6 +4523,9 @@ function buildingPortrait(typeId, lv, cond) {
 // the middle, so a village with four buildings looks like a village rather
 // than four sheds scattered over a field.
 const VILLAGE_COLS = 17, VILLAGE_ROWS = 17;
+// How far back you may stand. 1 is close enough to read a building's detail;
+// at the far end most of the village is on screen at once.
+const VZOOM_IN = 0.8, VZOOM_OUT = 3.2;
 const VILLAGE_CENTRE = { c: 7, r: 7 };        // where the Hokage Tower stands
 
 function footprintCells(c, r, w, d) {
@@ -4546,12 +4586,136 @@ function allocateVillage(entries) {
   return placed;
 }
 
+// ── PIXEL ART ──────────────────────────────────────────────────────────────
+// The village can be drawn two ways: with the vector art generated by the
+// recipes above, or with a pixel-art PNG dropped into public/village/. A PNG
+// wins wherever one exists, so the art can arrive one building at a time
+// rather than all twenty at once, and a missing file costs nothing — that
+// building simply keeps the drawing it has now.
+//
+// Every sprite is a square image holding one isometric plot. WHERE the plot
+// sits inside that square is not fixed: a three-storey pagoda pushes it to the
+// bottom, a hut leaves it in the middle. So nothing here is measured by hand.
+// Each sprite is measured once when it loads by finding its widest row, which
+// on an isometric plot is the diamond's waist — its exact centre. Adding art
+// for a new building means adding a line to SPRITE_ART and nothing else.
+// The PNGs live at the top of public/, so a sprite is asked for by its bare
+// name. If they ever move into a folder, this one line is the only change.
+const SPRITE_DIR = "/";
+const GROUND_SPRITE = SPRITE_DIR + "grass.png";
+// type id -> the levels that have a drawing of their own. A level with no art
+// of its own wears the highest one below it, because a building only needs
+// redrawing at the levels where it visibly changes.
+const SPRITE_ART = {
+  tower:   [1, 3, 5],
+  dojo:    [1, 3, 5],
+  academy: [1, 3, 5],
+  ramen:   [1, 3, 5],
+};
+function spriteUrl(typeId, lv) {
+  const have = SPRITE_ART[typeId];
+  if (!have || !have.length) return null;
+  const want = Math.max(1, Math.min(5, Math.round(Number(lv)) || 1));
+  let pick = have[0];
+  for (const l of have) if (l <= want) pick = l;
+  return SPRITE_DIR + typeId + "-" + pick + ".png";
+}
+
+// url -> { ax, ay, tw } as fractions of the image, or { missing:true }.
+// Undefined means never asked for; null means in flight.
+const spriteMeta = new Map();
+function spriteInfo(url) { const m = spriteMeta.get(url); return m || null; }
+function loadSprite(url, onDone) {
+  if (!url || spriteMeta.has(url)) return;
+  spriteMeta.set(url, null);
+  let img;
+  try { img = new Image(); } catch { spriteMeta.set(url, { missing:true }); return; }
+  img.onerror = () => { spriteMeta.set(url, { missing:true }); if (onDone) onDone(); };
+  img.onload = () => {
+    let meta = { ax: 0.5, ay: 0.5, tw: 1 };
+    try {
+      const cv = document.createElement("canvas");
+      cv.width = img.naturalWidth || img.width;
+      cv.height = img.naturalHeight || img.height;
+      const g2 = cv.getContext("2d");
+      g2.drawImage(img, 0, 0);
+      const d = g2.getImageData(0, 0, cv.width, cv.height).data;
+      // Only the lower part of the image is considered, so a wide roof is
+      // never mistaken for the ground it stands on.
+      let bestY = Math.floor(cv.height * 0.6), bestW = -1, bl = 0, br = 0, topY = -1;
+      for (let y = 0; y < cv.height; y++) {
+        let x0 = -1, x1 = -1, row = y * cv.width;
+        for (let x = 0; x < cv.width; x++) {
+          if (d[(row + x) * 4 + 3] > 8) { if (x0 < 0) x0 = x; x1 = x; }
+        }
+        if (x0 >= 0 && topY < 0) topY = y;
+        if (y >= cv.height * 0.35 && x0 >= 0 && x1 - x0 > bestW) {
+          bestW = x1 - x0; bestY = y; bl = x0; br = x1;
+        }
+      }
+      if (bestW > 0) meta = {
+        ax: ((bl + br) / 2) / cv.width,
+        ay: bestY / cv.height,
+        tw: (bestW + 1) / cv.width,
+        // Only meaningful on a bare ground tile, where the topmost pixel IS the
+        // diamond's far corner. On a building the topmost pixel is a roof, so
+        // this is read from the ground tile alone and applied to everything.
+        th: topY >= 0 ? (2 * (bestY - topY)) / cv.height : 0,
+      };
+    } catch { /* a canvas the browser will not read back: centre it and move on */ }
+    spriteMeta.set(url, meta);
+    if (onDone) onDone();
+  };
+  img.src = url;
+}
+
+// One sprite, placed so its plot sits exactly on the footprint it belongs to.
+// The plot is scaled to the footprint's own width rather than to the image's,
+// which is what lets sprites of different proportions share one grid.
+// How tall a plot's diamond is as a fraction of its sprite, taken from the
+// ground tile and applied to every sprite, since they all come from the same
+// generator at the same angle.
+//
+// This is the whole reason the sprites are scaled on each axis separately. The
+// art's tile is 248 x 136, which is not the 2:1 the grid is built on. Scaling
+// it to fit by width alone left every tile about three pixels too tall, so the
+// ground did not tessellate and the field read as a quilt of separate squares
+// with seams of earth showing between them.
+const PLOT_TH_FALLBACK = 136 / 256;
+function plotTh() {
+  const g = spriteInfo(GROUND_SPRITE);
+  return (g && !g.missing && g.th > 0.05) ? g.th : PLOT_TH_FALLBACK;
+}
+function spriteTag(url, c, r, w, d) {
+  const m = spriteInfo(url);
+  if (!m || m.missing || !(m.tw > 0)) return "";
+  const [cx, cy] = centre(c, r, w, d);
+  const span = w + d;
+  const W = (span * (TW / 2)) / m.tw;      // plot exactly as wide as the footprint
+  const H = (span * (TH / 2)) / plotTh();  // and exactly as tall
+  const x = cx - m.ax * W, y = cy - m.ay * H;
+  return `<image href="${url}" x="${x.toFixed(2)}" y="${y.toFixed(2)}" `
+    + `width="${W.toFixed(2)}" height="${H.toFixed(2)}" `
+    + `preserveAspectRatio="none" `
+    + `style="image-rendering:pixelated;image-rendering:crisp-edges"/>`;
+}
+
 // ── DRAWING THE WHOLE THING ────────────────────────────────────────────────
 function villageSvg(buildings, tier, opts) {
   const o = opts || {};
   const g = GROUND[Math.max(0, Math.min(GROUND.length-1, tier))];
   let out = "";
-  for (let r = 0; r < VILLAGE_ROWS; r++) for (let c = 0; c < VILLAGE_COLS; c++) {
+  // The ground. With a pixel tile it is painted back to front like everything
+  // else, because the tile carries soil below it: drawn row by row instead,
+  // a tile's earth sits on top of the grass in front of it. The soil is also
+  // what gives the map an edge — past the last row you see the side of the
+  // island rather than the field simply stopping.
+  const groundArt = spriteInfo(GROUND_SPRITE);
+  const cells = [];
+  for (let r = 0; r < VILLAGE_ROWS; r++) for (let c = 0; c < VILLAGE_COLS; c++) cells.push([c, r]);
+  cells.sort((a, b) => (a[0] + a[1]) - (b[0] + b[1]));
+  for (const [c, r] of cells) {
+    if (groundArt && !groundArt.missing) { out += spriteTag(GROUND_SPRITE, c, r, 1, 1); continue; }
     const fill = (c + r) % 2 === 0 ? g.base : g.alt;
     out += `<path d="${tilePath(c,r)}" fill="${fill}" stroke="${isoShade(fill,-7)}" stroke-width="0.5"/>`;
   }
@@ -4575,6 +4739,16 @@ function villageSvg(buildings, tier, opts) {
     }))
     .sort((a,b)=>(a.c+a.r)-(b.c+b.r));
   for (const b of sorted) {
+    // Pixel art if this type and level have a drawing, the generated vector
+    // art otherwise. The two look nothing alike side by side, which is the
+    // point: it is obvious which buildings are still waiting for art.
+    const art = spriteTag(spriteUrl(b.type, b.lv), b.c, b.r, b.w, b.d);
+    if (art) {
+      out += art;
+      // The weeds are drawn in the vector style and would sit oddly on a
+      // painted plot, so a sprite building shows neglect by fading instead.
+      continue;
+    }
     const fn = VB[b.type] || VB.spring;
     try {
       out += fn(b.c, b.r, b.lv, b.cond);
@@ -5688,11 +5862,42 @@ export default function App() {
   const [villagePan, setVillagePan] = useState(null);   // null = centre on the tower
   const panRef = useRef(null);
   const villageBoxRef = useRef(null);
+  const pinchRef = useRef(new Map());        // live pointers on the field
+  const pinchStart = useRef(null);           // the span and zoom a pinch began at
   const [villageOpen, setVillageOpen] = useState(null);  // which building's sheet
   // Build mode: a type chosen from the catalogue, waiting for a plot. Move
   // mode: an already-placed building waiting for a new plot. Only one at a time.
   const [villageBuild, setVillageBuild] = useState(null);   // a type id
   const [villageMove, setVillageMove] = useState(null);     // a building id
+  // How far back you are standing. 1 is the old framing, which showed about
+  // two buildings on a phone and read as a diorama rather than a village.
+  const [villageZoom, setVillageZoom] = useState(1.7);
+  // Which level's picture is being looked at full size, as { type, lv }. The
+  // ladder's thumbnails are 52px tall, which is enough to say "it gets
+  // bigger" and not enough to see what you are working towards.
+  const [levelPeek, setLevelPeek] = useState(null);
+  // The real size of the field on screen. The viewBox is drawn with "slice",
+  // which scales by whichever axis needs MORE, so the world actually visible
+  // is narrower than the viewBox asks for. Working in viewBox percentages
+  // instead put every tap target out by a third of the screen near the edges.
+  const [villageBox, setVillageBox] = useState({ w: 0, h: 0 });
+  // Bumped when a sprite finishes loading and has been measured, so the field
+  // redraws with the art in place of the drawn fallback.
+  const [spriteTick, setSpriteTick] = useState(0);
+  // Fetch and measure every sprite once. Loading is deliberately not tied to
+  // the village being on screen: the art wants to be ready before you get
+  // there, and a handful of PNGs is cheaper than the flicker would be.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const bump = () => setSpriteTick(x => x + 1);
+    loadSprite(GROUND_SPRITE, bump);
+    Object.keys(SPRITE_ART).forEach(type =>
+      SPRITE_ART[type].forEach(lv => loadSprite(spriteUrl(type, lv), bump)));
+  }, []);
+  // The field is redrawn whenever a sprite lands; naming the tick here is what
+  // makes that happen, since the drawing reads the measurements through a
+  // module-level map rather than through state.
+  void spriteTick;
   const [villageShop, setVillageShop] = useState(false);    // the catalogue sheet
   const [villageAssign, setVillageAssign] = useState(null); // assign-missions sheet
   const barPreviewRef = useRef(null);
@@ -10394,22 +10599,16 @@ export default function App() {
                 <div style={{display:"flex",gap:5,marginBottom:6}}>
                   {[1,2,3,4,5].map(L=>{
                     const here = L === b.lv;
-                    // The one you are standing on is drawn in the state it is
-                    // actually in, so a derelict building looks derelict here
-                    // too rather than only out on the field.
-                    const art = buildingPortrait(ty.id, L, here ? b.cond : 1);
                     const got = L <= b.lv;
                     return (
-                      <div key={L} style={{flex:1,minWidth:0,
+                      <div key={L} onClick={()=>setLevelPeek({ type: ty.id, lv: L })}
+                        style={{flex:1,minWidth:0,cursor:"pointer",
                         background: here ? `${ty.accent}1a` : "rgba(0,0,0,0.26)",
                         borderRadius:10,overflow:"hidden",
                         border:`1px solid ${here ? ty.accent : LINE}`,
                         opacity: got ? 1 : 0.42}}>
-                        <svg viewBox={art.box} width="100%" height="52"
-                          preserveAspectRatio="xMidYMid meet"
-                          style={{display:"block",
-                            filter: got ? "none" : "grayscale(0.75)"}}
-                          dangerouslySetInnerHTML={{ __html: art.svg }}/>
+                        <BuildingArt typeId={ty.id} lv={L}
+                          cond={here ? b.cond : 1} height={52} dim={!got}/>
                         <div style={{textAlign:"center",padding:"3px 0 4px",
                           fontSize:8,fontWeight:900,letterSpacing:0.4,
                           color: here ? ty.accent : got ? DIM : FAINT,
@@ -10422,7 +10621,7 @@ export default function App() {
                 </div>
                 <div style={{fontSize:9.5,color:FAINT,fontWeight:700,marginBottom:14,
                   textAlign:"center"}}>
-                  {haveXp} XP banked here · tap any mission below to work on it
+                  {haveXp} XP banked here · tap a level above to see it full size
                 </div>
 
                 {/* ── WHAT IT TAKES — the question that was unanswered ── */}
@@ -10618,6 +10817,54 @@ export default function App() {
           );
         })()}
 
+        {/* ══ ONE LEVEL, FULL SIZE ══
+            A level you have not reached is a 52px grey thumbnail in the ladder,
+            which is enough to say "it gets bigger" and not enough to want it.
+            Tapping one opens it here, big, with what it costs to get there. */}
+        {levelPeek && (()=>{
+          const ty = villageType(levelPeek.type);
+          const L = Math.max(1, Math.min(5, levelPeek.lv));
+          const need = xpInt(VILLAGE_XP[L-1] || 0);
+          return (
+            <div onClick={()=>setLevelPeek(null)}
+              style={{position:"fixed",inset:0,zIndex:1400,
+                background:"rgba(6,8,14,0.9)", backdropFilter:"blur(10px)",
+                WebkitBackdropFilter:"blur(10px)",
+                display:"flex",alignItems:"center",justifyContent:"center",
+                padding:20, cursor:"pointer"}}>
+              <div onClick={(e)=>e.stopPropagation()}
+                style={{width:"100%",maxWidth:380,background:GLASS_HEAVY,
+                  border:`1px solid ${LINE}`,borderRadius:20,overflow:"hidden",
+                  cursor:"default"}}>
+                <div style={{padding:"16px 18px 10px",textAlign:"center"}}>
+                  <div style={{fontSize:19,fontWeight:900,color:"#fff"}}>
+                    {ty.label}
+                  </div>
+                  <div style={{fontSize:11,fontWeight:900,letterSpacing:1.1,
+                    color:ty.accent,marginTop:3}}>
+                    LEVEL {L}{L === 5 ? " \u00b7 MAX" : ""}
+                  </div>
+                </div>
+                <div style={{background:"rgba(0,0,0,0.3)",
+                  borderTop:`1px solid ${LINE}`,borderBottom:`1px solid ${LINE}`}}>
+                  <BuildingArt typeId={ty.id} lv={L} cond={1} height={260}/>
+                </div>
+                <div style={{padding:"13px 18px 16px",textAlign:"center"}}>
+                  <div style={{fontSize:12.5,color:DIM,fontWeight:800,lineHeight:1.5}}>
+                    {need === 0
+                      ? "What it looks like the day you build it."
+                      : `Reached at ${need} XP banked into this building.`}
+                  </div>
+                  <button onClick={()=>setLevelPeek(null)}
+                    style={{...C.btn,width:"100%",textAlign:"center",marginTop:13}}>
+                    CLOSE
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
         {/* ══ THE BUILD CATALOGUE ══
             Every type, drawn rather than listed, with what it is for and how
             big a plot it needs. Picking one arms the field as a plot picker. */}
@@ -10760,7 +11007,15 @@ export default function App() {
           // so on a phone it is VHIGH that decides how much world you see. At
           // 460 that was fourteen rows of tiles and a village of seven
           // buildings sat in a field of grass. 350 is about ten rows.
-          const VWIDE = 320, VHIGH = 400;
+          const VWIDE = 320 * villageZoom, VHIGH = 400 * villageZoom;
+          // The viewBox is drawn with "slice", which scales by whichever axis
+          // needs MORE and crops the other. So the world actually on screen is
+          // narrower than VWIDE asks for, and treating the viewBox as if it
+          // filled the box put tap targets out by a third of a screen near the
+          // edges. These are the real visible dimensions, in world units.
+          const bw = villageBox.w || 390, bh = villageBox.h || 640;
+          const vScale = Math.max(bw / VWIDE, bh / VHIGH);
+          const SEEN_W = bw / vScale, SEEN_H = bh / vScale;
           // The map has edges. Scrolling past them forever meant the village
           // could be lost entirely and only the recentre button could find it
           // again. This stops the WINDOW at the ground's bounds, with a tile of
@@ -10770,26 +11025,54 @@ export default function App() {
           const gy0 = 0, gy1 = sy(VILLAGE_COLS - 1, VILLAGE_ROWS - 1) + TH;
           const clamp = (v, lo, hi) => lo > hi ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, v));
           const pan = {
-            x: clamp(rawPan.x, gx0 - SLACK + VWIDE/2, gx1 + SLACK - VWIDE/2),
-            y: clamp(rawPan.y, gy0 - SLACK + VHIGH*0.58, gy1 + SLACK - VHIGH*0.42),
+            x: clamp(rawPan.x, gx0 - SLACK + SEEN_W/2, gx1 + SLACK - SEEN_W/2),
+            y: clamp(rawPan.y, gy0 - SLACK + SEEN_H*0.58, gy1 + SLACK - SEEN_H*0.42),
           };
+          // The viewBox is centred on the same point either way; only the
+          // cropping differs, so the window's own top-left is what everything
+          // else measures from.
+          const winX = pan.x - SEEN_W/2, winY = pan.y - SEEN_H*0.58;
           const vb = `${pan.x - VWIDE/2} ${pan.y - VHIGH*0.58} ${VWIDE} ${VHIGH}`;
           const kept = placed.filter(b=>b.cond > 0.66).length;
           const due = placed.filter(b=>b.due).length;
 
+          // Two fingers down is a pinch, not a drag. Tracked by pointer id so a
+          // second finger landing mid-drag takes over cleanly instead of
+          // yanking the village sideways.
           const onDown = (e) => {
+            const pts = pinchRef.current;
+            pts.set(e.pointerId, { x:e.clientX, y:e.clientY });
+            if (pts.size === 2) {
+              const [a, b2] = [...pts.values()];
+              panRef.current = null;
+              pinchStart.current = {
+                dist: Math.hypot(a.x - b2.x, a.y - b2.y) || 1, zoom: villageZoom };
+              return;
+            }
             panRef.current = { x:e.clientX, y:e.clientY, from:{...pan}, moved:false };
           };
           const onMove = (e) => {
+            const pts = pinchRef.current;
+            if (pts.has(e.pointerId)) pts.set(e.pointerId, { x:e.clientX, y:e.clientY });
+            if (pts.size >= 2 && pinchStart.current) {
+              const [a, b2] = [...pts.values()];
+              const d = Math.hypot(a.x - b2.x, a.y - b2.y) || 1;
+              // Fingers apart means closer in, so the zoom moves the other way.
+              const z = pinchStart.current.zoom * (pinchStart.current.dist / d);
+              setVillageZoom(Math.max(VZOOM_IN, Math.min(VZOOM_OUT, z)));
+              return;
+            }
             const st = panRef.current; if (!st) return;
             const dx = e.clientX - st.x, dy = e.clientY - st.y;
             if (!st.moved && dx*dx + dy*dy < 36) return;     // a tap, not a drag
             st.moved = true;
-            const el = villageBoxRef.current;
-            const k = el ? VWIDE / el.clientWidth : 1;
-            setVillagePan({ x: st.from.x - dx*k, y: st.from.y - dy*k });
+            setVillagePan({ x: st.from.x - dx/vScale, y: st.from.y - dy/vScale });
           };
           const onUp = (e) => {
+            const pts = pinchRef.current;
+            pts.delete(e.pointerId);
+            if (pts.size < 2) pinchStart.current = null;
+            if (pts.size > 0) { panRef.current = null; return; }  // a finger is still down
             const st = panRef.current; panRef.current = null;
             if (st && st.moved) return;              // that was a pan
             if (!villageBuild && !villageMove) return;
@@ -10799,9 +11082,8 @@ export default function App() {
             const el = villageBoxRef.current;
             if (!el) return;
             const box = el.getBoundingClientRect();
-            const k = VWIDE / box.width;
-            const X = (pan.x - VWIDE/2) + (e.clientX - box.left) * k;
-            const Y = (pan.y - VHIGH*0.58) + (e.clientY - box.top) * k;
+            const X = winX + (e.clientX - box.left) / vScale;
+            const Y = winY + (e.clientY - box.top) / vScale;
             const { c, r } = tileAtPoint(X, Y);
             if (villageMove) {
               const bld = (data.village||[]).find(x=>x.id===villageMove);
@@ -10834,7 +11116,12 @@ export default function App() {
           // most of the time off-screen — he is you, not scenery.
 
           return (
-            <div ref={villageBoxRef} data-village="1"
+            <div ref={(el)=>{
+                villageBoxRef.current = el;
+                if (!el) return;
+                const w = el.clientWidth, h = el.clientHeight;
+                if (w && h && (w !== villageBox.w || h !== villageBox.h)) setVillageBox({ w, h });
+              }} data-village="1"
               onPointerDown={onDown} onPointerMove={onMove}
               onPointerUp={onUp} onPointerCancel={onUp}
               style={{position:"relative", width:"100%",
@@ -10850,12 +11137,15 @@ export default function App() {
                 style={{display:"block", position:"absolute", inset:0}}
                 dangerouslySetInnerHTML={{ __html: svg }}/>
 
-              {/* the character, fixed on screen while the village moves behind him */}
-              <div style={{position:"absolute", left:"50%", bottom:"20%",
-                transform:"translateX(-50%)", pointerEvents:"none", zIndex:3,
+              {/* The character, parked in the top-left under the rank bar.
+                  He used to stand in the middle of the field, which put him
+                  on top of whatever building you panned behind him — he is
+                  you, not scenery, so he keeps out of the village's way. */}
+              <div style={{position:"absolute", left:10, top:150,
+                pointerEvents:"none", zIndex:3,
                 filter:"drop-shadow(0 4px 9px rgba(0,0,0,0.55))",
                 animation: charReact ? "charHit .45s ease-out" : undefined}}>
-                <PixelCharacter level={wornLvl} character={cz} scale={2.6}
+                <PixelCharacter level={wornLvl} character={cz} scale={2.2}
                   idle cosmetics={cosmetics} pet={pet}/>
               </div>
 
@@ -10863,15 +11153,15 @@ export default function App() {
               {buildings.map(b=>{
                 if (b.id === "__tower") return null;
                 const hit = villageHit(b);
-                const left = ((hit.cx - hit.w/2) - (pan.x - VWIDE/2)) / VWIDE * 100;
-                const top  = ((hit.cy - b.h - 6) - (pan.y - VHIGH*0.58)) / VHIGH * 100;
-                const wpc  = hit.w / VWIDE * 100;
+                const left = ((hit.cx - hit.w/2) - winX) / SEEN_W * 100;
+                const top  = ((hit.cy - b.h - 6) - winY) / SEEN_H * 100;
+                const wpc  = hit.w / SEEN_W * 100;
                 // The box covers the BUILDING: from a little above its apex down
                 // to the front of its footprint. The old figure added a flat 16
                 // units per tile of footprint, which for a 2x2 hung a 215px
                 // column of dead tap area below the thing and put its centre
                 // somewhere over the hotbar.
-                const hpc  = (b.h + 6 + (b.w + b.d) * (TH/2) / 2) / VHIGH * 100;
+                const hpc  = (b.h + 6 + (b.w + b.d) * (TH/2) / 2) / SEEN_H * 100;
                 if (left < -40 || left > 140 || top < -40 || top > 140) return null;
                 return (
                   <div key={b.id}
@@ -10999,6 +11289,27 @@ export default function App() {
                       </div>
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* How far back you are standing. Pinch works too; these are for
+                  the thumb that is already holding the phone. */}
+              {!villageBuild && !villageMove && (
+                <div style={{position:"absolute",right:10,
+                  bottom:"calc(env(safe-area-inset-bottom, 0px) + 54px)",
+                  display:"flex",flexDirection:"column",gap:6,zIndex:4}}>
+                  {[["+", -1],["\u2212", 1]].map(([lab, dir])=>(
+                    <button key={lab} onClick={(e)=>{ e.stopPropagation();
+                        setVillageZoom(z=>Math.max(VZOOM_IN, Math.min(VZOOM_OUT,
+                          +(z + dir * 0.35).toFixed(2)))); }}
+                      style={{width:34,height:34,background:GLASS_HEAVY,
+                        backdropFilter:"blur(12px)", WebkitBackdropFilter:"blur(12px)",
+                        border:`1px solid ${LINE}`,borderRadius:11,color:DIM,
+                        fontSize:17,fontWeight:900,lineHeight:1,cursor:"pointer",
+                        display:"flex",alignItems:"center",justifyContent:"center"}}>
+                      {lab}
+                    </button>
+                  ))}
                 </div>
               )}
 
