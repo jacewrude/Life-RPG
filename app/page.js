@@ -2093,7 +2093,15 @@ function BuildingSheet({ data, sim, id, dk, onClose, onTap, onEdit, onNew }) {
   return (
     <Sheet title={b.name} onClose={onClose} full>
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", marginTop: 4 }}>
-        <BuildingArt id={id} lv={shown} size={210} dim={shown > bd.lv}/>
+        <div style={{ position: "relative" }}>
+          <BuildingArt id={id} lv={shown} size={210}/>
+          {shown > bd.lv && (
+            <div style={{ position: "absolute", top: 8, right: 8, display: "flex", alignItems: "center", gap: 5, background: "rgba(15,14,12,0.8)",
+              borderRadius: 999, padding: "6px 10px", color: ACCENT, ...T.label }}>
+              <Icon name="lock" size={13}/> {(isHall ? HALL_XP : BUILD_XP)[shown]} XP
+            </div>
+          )}
+        </div>
         <div style={{ ...T.label, marginTop: 4, color: shown > bd.lv ? FAINT : ACCENT }}>
           Level {shown} · {LEVEL_NAMES[shown]}{shown > bd.lv ? " · locked" : ""}
         </div>
@@ -2832,6 +2840,8 @@ function SettingsSheet({ data, today, update, onClose }) {
         </>
       )}
 
+      <div style={{ ...T.label, margin: "26px 0 8px" }}>Screen check</div>
+      <div style={{ ...T.label, fontSize: 9, lineHeight: 1.7 }}>{(() => { const n = screenNumbers(); return `window ${n.inner} · visible ${n.visual} · screen ${n.screen} · home-screen app ${n.standalone ? "yes" : "no"}`; })()}</div>
       <div style={{ ...T.label, margin: "26px 0 8px" }}>Your data</div>
       <div style={T.body}>Saved online after every change, plus a copy on this phone each day.</div>
       <button onClick={backup} style={{ ...BTN.ghost, width: "100%", marginTop: 10 }}>Download a backup file</button>
@@ -3635,25 +3645,32 @@ const TABS = [
 // tabs (and the large-viewport unit can overshoot it and hide them). The
 // phone's screen size is the one number that is always right there, so use
 // that when running from the home screen.
+function screenNumbers() {
+  try {
+    const vv = window.visualViewport;
+    return { inner: window.innerHeight, visual: vv ? Math.round(vv.height) : null, screen: screen.height,
+      standalone: !!(window.navigator.standalone || window.matchMedia("(display-mode: standalone)").matches) };
+  } catch { return {}; }
+}
 function useScreenHeight() {
+  // The visible area, measured directly. Falls back to the window's height.
   const get = () => {
     try {
-      const standalone = window.navigator.standalone || window.matchMedia("(display-mode: standalone)").matches;
-      if (standalone) {
-        const portrait = window.innerHeight >= window.innerWidth;
-        const sh = portrait ? Math.max(screen.height, screen.width) : Math.min(screen.height, screen.width);
-        return sh + "px";
-      }
-      return window.innerHeight + "px";
+      const vv = window.visualViewport;
+      const h = vv && vv.height ? vv.height : window.innerHeight;
+      return Math.round(h) + "px";
     } catch { return "100%"; }
   };
   const [h, setH] = useState("100%");
   useEffect(() => {
     const on = () => setH(get());
     on();
+    const t = setTimeout(on, 400);
     window.addEventListener("resize", on);
     window.addEventListener("orientationchange", on);
-    return () => { window.removeEventListener("resize", on); window.removeEventListener("orientationchange", on); };
+    if (window.visualViewport) window.visualViewport.addEventListener("resize", on);
+    return () => { clearTimeout(t); window.removeEventListener("resize", on); window.removeEventListener("orientationchange", on);
+      if (window.visualViewport) window.visualViewport.removeEventListener("resize", on); };
   }, []);
   return h;
 }
@@ -3721,7 +3738,7 @@ export default function App() {
   if (!data || !sim) return <Center><div style={T.label}>Opening the gates…</div></Center>;
 
   return (
-    <div style={{ position: "fixed", top: 0, left: 0, right: 0, height: FULL_H, background: BG, color: SOLID, fontFamily: FONT,
+    <div style={{ position: "fixed", top: 0, left: 0, right: 0, height: FULL_H, maxHeight: "100lvh", background: BG, color: SOLID, fontFamily: FONT,
       display: "flex", flexDirection: "column", overflow: "hidden" }}>
       <div key={tab} style={{ flex: 1, minHeight: 0, overflowY: "auto", WebkitOverflowScrolling: "touch",
         paddingTop: "env(safe-area-inset-top, 0px)", overscrollBehavior: "contain" }}>
