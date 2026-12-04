@@ -68,7 +68,7 @@ const BUILDINGS = [
   { id:"library", name:"Library",    need:"learning",art:["library","academy"],color:"#8fa8e0",
     blurb:"Habits about learning: reading, studying, practising a skill." },
   { id:"bath",    name:"Bathhouse",  need:"fun",     art:["bathhouse"],       color:"#5ec2c9",
-    blurb:"Habits about fun: hobbies, friends, things that recharge you." },
+    blurb:"Habits that bring peace: hobbies, friends, fun, meditation, anything that recharges you." },
 ];
 const BUILDING_IDS = BUILDINGS.map(b => b.id);
 const buildingById = (id) => BUILDINGS.find(b => b.id === id) || BUILDINGS[0];
@@ -82,7 +82,8 @@ const NEEDS = [
   { id:"healthy",  name:"Health",    home:"clinic",  decay: 3, color:"#6cc49a", full:"in great shape",empty:"very unwell" },
   { id:"fit",      name:"Exercise",  home:"dojo",    decay: 5, color:"#d95a4a", full:"strong",        empty:"out of shape" },
   { id:"learning", name:"Education", home:"library", decay: 4, color:"#8fa8e0", full:"sharp",         empty:"bored stiff" },
-  { id:"fun",      name:"Fun",       home:"bath",    decay: 6, color:"#5ec2c9", full:"having a blast",empty:"miserable" },
+  { id:"fun",      name:"Peace",     home:"bath",    decay: 6, color:"#5ec2c9", full:"calm, happy and whole", empty:"stressed and empty",
+    about:"Their all-round wellbeing: fun, joy, calm, and time with the people they love." },
 ];
 
 // ── THE NUMBERS ────────────────────────────────────────────────────────────
@@ -2280,6 +2281,7 @@ function NeedInfo({ data, sim, id, value, who, onClose }) {
     <Confirm title={`${n.name} · ${value}/100`} danger={false} yes="Got it" onYes={onClose} onNo={onClose}
       body={<div style={{ textAlign: "left" }}>
         <div style={{ ...T.body, color: SOLID }}>{who ? `${who}'s` : "Your villagers'"} <NeedWord id={id}/> bar. 100 means {n.full}, 0 means {n.empty}.</div>
+        {n.about && <div style={{ ...T.body, marginTop: 8 }}>{n.about}</div>}
         <div style={{ ...T.body, marginTop: 10 }}>It drops about <b style={{ color: SOLID }}>{n.decay} points</b> every night.</div>
         <div style={{ ...T.body, marginTop: 10 }}>{built
           ? <>To raise it, do your <BWord id={b.id}/> habits. That night the {b.name} adds <b style={{ color: SOLID }}>+{RESTORE[lv]} points</b> to the {SERVES[lv] === 1 ? "villager" : `${SERVES[lv]} villagers`} who need it most. Level it up to help more people.</>
