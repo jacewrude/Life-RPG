@@ -823,20 +823,413 @@ function useSave() {
   return { data, update, err, status, retry: () => { setStatus("ok"); persist(latest.current); }, reload: load };
 }
 // ═══════════════════════════════════════════════════════════════════════════
+//  THE MAP  (Clash-style: one big field of grass you drag and pinch, trees
+//  round the edge, buildings on plots, villagers walking between them)
+//
+//  Everything is drawn on one canvas. The ground is drawn once and kept;
+//  buildings, trees and villagers are sorted front-to-back every frame so
+//  whatever is nearer the bottom of the screen is drawn on top.
+// ═══════════════════════════════════════════════════════════════════════════
+const GRID = 26;                    // tiles along each side
+const TW2 = 32, TH2 = 16;           // half a tile, in pixels
+const PLOT = 4;                     // every building sits on 4 x 4 tiles
+// Each building's plot (its top corner, in tiles). The door is on the
+// front-left face, so the path leaves from the tile just outside it.
+const MAP_PLOTS = {
+  hall:    { c: 4,  r: 4  },
+  inn:     { c: 12, r: 3  },
+  ramen:   { c: 3,  r: 12 },
+  dojo:    { c: 11, r: 11 },
+  library: { c: 19, r: 10 },
+  clinic:  { c: 10, r: 19 },
+  bath:    { c: 18, r: 18 },
+};
+const HUB = { c: 9, r: 9 };          // the little square every path meets at
+const doorOf = (p) => ({ c: p.c + 1, r: p.r + PLOT });
+
+// Grid corner (c, r) to world pixels.
+const ORIGIN_X = GRID * TW2 + 40, ORIGIN_Y = 150;
+const wx = (c, r) => ORIGIN_X + (c - r) * TW2;
+const wy = (c, r) => ORIGIN_Y + (c + r) * TH2;
+const WORLD_W = GRID * TW2 * 2 + 80, WORLD_H = GRID * TH2 * 2 + 300;
+
+// Small, repeatable randomness for placing trees, so the map is the same
+// every time you open it.
+function rnd(a, b, salt) { return roll(`${a},${b},${salt}`); }
+
+// Which tiles are taken by buildings.
+function footprintSet() {
+  const s = new Set();
+  for (const p of Object.values(MAP_PLOTS))
+    for (let c = p.c; c < p.c + PLOT; c++) for (let r = p.r; r < p.r + PLOT; r++) s.add(c + "," + r);
+  return s;
+}
+// Shortest walk on the grid from a to b, around the buildings.
+function walkPath(a, b, blocked) {
+  const key = (c, r) => c + "," + r;
+  const prev = new Map([[key(a.c, a.r), null]]);
+  const q = [a];
+  while (q.length) {
+    const t = q.shift();
+    if (t.c === b.c && t.r === b.r) break;
+    for (const [dc, dr] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+      const n = { c: t.c + dc, r: t.r + dr };
+      const k = key(n.c, n.r);
+      if (n.c < 2 || n.r < 2 || n.c >= GRID - 2 || n.r >= GRID - 2) continue;
+      if (blocked.has(k) || prev.has(k)) continue;
+      prev.set(k, t); q.push(n);
+    }
+  }
+  const out = [];
+  for (let t = b; t; t = prev.get(key(t.c, t.r))) out.unshift(t);
+  return out[0] && out[0].c === a.c && out[0].r === a.r ? out : [a, b];
+}
+
+// The fixed layout: paths, and where the trees and rocks go.
+const MAP_LAYOUT = (() => {
+  const blocked = footprintSet();
+  const routes = {};
+  const pathSet = new Set();
+  for (const [id, p] of Object.entries(MAP_PLOTS)) {
+    routes[id] = walkPath(doorOf(p), HUB, blocked);
+    routes[id].forEach(t => pathSet.add(t.c + "," + t.r));
+  }
+  for (let c = HUB.c - 1; c <= HUB.c + 1; c++) for (let r = HUB.r - 1; r <= HUB.r + 1; r++) pathSet.add(c + "," + r);
+  const props = [];
+  const near = (c, r) => { for (let dc = -1; dc <= 1; dc++) for (let dr = -1; dr <= 1; dr++) { const k = (c + dc) + "," + (r + dr); if (blocked.has(k) || pathSet.has(k)) return true; } return false; };
+  for (let c = 0; c < GRID; c++) for (let r = 0; r < GRID; r++) {
+    const edge = Math.min(c, r, GRID - 1 - c, GRID - 1 - r);
+    const k = rnd(c, r, "prop");
+    if (blocked.has(c + "," + r) || pathSet.has(c + "," + r)) continue;
+    if (edge <= 1 && k < 0.55) props.push({ c, r, kind: rnd(c, r, "t") < 0.7 ? "tree-1" : "tree-2" });
+    else if (edge === 2 && k < 0.22) props.push({ c, r, kind: rnd(c, r, "t") < 0.6 ? "tree-1" : "bush" });
+    else if (edge > 2 && !near(c, r) && k < 0.045) props.push({ c, r, kind: ["bush", "rock", "tree-2", "bush"][Math.floor(rnd(c, r, "k") * 4)] });
+  }
+  // lanterns at the corners of the square
+  props.push({ c: HUB.c - 2, r: HUB.r - 2, kind: "lantern" }, { c: HUB.c + 2, r: HUB.r + 2, kind: "lantern" });
+  return { routes, pathSet, props, blocked };
+})();
+
+// ── IMAGES ─────────────────────────────────────────────────────────────────
+// Loaded once and kept. For each one we also measure where the picture
+// actually is inside its square (its "box"), so a building can be stood with
+// its base exactly on its plot whatever empty space the file has round it.
+const IMG = new Map();
+function getImg(src, onLoad) {
+  let e = IMG.get(src);
+  if (!e) {
+    e = { img: new Image(), ok: false, bad: false, box: null, waits: [] };
+    IMG.set(src, e);
+    e.img.onload = () => {
+      e.ok = true;
+      try {
+        const cv = document.createElement("canvas");
+        cv.width = e.img.width; cv.height = e.img.height;
+        const x = cv.getContext("2d"); x.drawImage(e.img, 0, 0);
+        const d = x.getImageData(0, 0, cv.width, cv.height).data;
+        let l = cv.width, r = -1, t = cv.height, b = -1;
+        for (let y = 0; y < cv.height; y++) for (let xx = 0; xx < cv.width; xx++) {
+          if (d[(y * cv.width + xx) * 4 + 3] > 20) { if (xx < l) l = xx; if (xx > r) r = xx; if (y < t) t = y; if (y > b) b = y; }
+        }
+        e.box = r >= 0 ? { l, r, t, b } : { l: 0, r: cv.width, t: 0, b: cv.height };
+      } catch { e.box = { l: 0, r: e.img.width, t: 0, b: e.img.height }; }
+      e.waits.forEach(f => f()); e.waits = [];
+    };
+    e.img.onerror = () => { e.bad = true; e.waits.forEach(f => f()); e.waits = []; };
+    e.img.src = src;
+  }
+  if (onLoad && !e.ok && !e.bad) e.waits.push(onLoad);
+  return e;
+}
+// The best picture we have for a building at a level (falls back to lower
+// levels and older art, same order as everywhere else).
+function buildingImg(id, lv, onLoad) {
+  for (const src of artCandidates(id, lv)) {
+    const e = getImg(src, onLoad);
+    if (e.ok) return e;
+    if (!e.bad) return null;          // still loading: wait for it
+  }
+  return null;
+}
+
+const DIRS = { "1,0": "south-east", "-1,0": "north-west", "0,1": "south-west", "0,-1": "north-east" };
+
+// ── VILLAGERS WALKING ──────────────────────────────────────────────────────
+// Each one goes from a building to the square to another building, steps
+// inside for a bit, then comes out and goes somewhere else. They head for
+// whatever they need most, so a hungry village crowds the Ramen Shop.
+function makeWalker(v, i, built) {
+  return { id: v.id, look: (v.serial % 4) + 1, v, seed: i, route: null, t: 0, wait: 1 + i * 1.3, at: null };
+}
+function pickTarget(w, built, k) {
+  const v = w.v;
+  const opts = BUILDINGS.filter(b => b.id === "hall" || built.has(b.id));
+  if (!opts.length) return "hall";
+  // most-needed building wins half the time; otherwise anywhere
+  const needs = NEEDS.filter(n => built.has(n.home)).sort((a, b) => v.needs[a.id] - v.needs[b.id]);
+  if (needs.length && roll(w.id + k + "n") < 0.5) return needs[0].home;
+  return opts[Math.floor(roll(w.id + k + "o") * opts.length)].id;
+}
+function planRoute(from, to) {
+  const a = MAP_LAYOUT.routes[from] || [doorOf(MAP_PLOTS.hall)];
+  const b = MAP_LAYOUT.routes[to] || [doorOf(MAP_PLOTS.hall)];
+  return [...a, ...[...b].reverse().slice(1)];
+}
+
+function VillageCanvas({ data, sim, dk, onOpen, height }) {
+  const ref = useRef(null);
+  const view = useRef({ x: 0, y: 0, z: 0.6, ready: false });
+  const live = useRef({ sim, data, dk });
+  live.current = { sim, data, dk };
+  const walkers = useRef([]);
+  const groundCache = useRef(null);
+  const [, bump] = useState(0);
+  const hits = useRef([]);
+
+  // keep the walker list in step with who lives in the village
+  useEffect(() => {
+    const healthy = sim.villagers.filter(v => !v.sick).slice(0, 18);
+    const old = new Map(walkers.current.map(w => [w.id, w]));
+    walkers.current = healthy.map((v, i) => { const w = old.get(v.id) || makeWalker(v, i, sim.built); w.v = v; return w; });
+  }, [sim]);
+
+  useEffect(() => {
+    const cv = ref.current; if (!cv) return;
+    const ctx = cv.getContext("2d");
+    let raf = 0, last = performance.now(), alive = true;
+    const redraw = () => { groundCache.current = null; };
+    ["grass-1", "grass-2", "path", "tree-1", "tree-2", "rock", "bush", "lantern"].forEach(n => getImg(`/${n}.png`, redraw));
+    for (let i = 1; i <= 4; i++) for (const d of Object.values(DIRS)) getImg(`/villager-${i}-walk-${d}.png`);
+
+    const fit = () => {
+      const r = cv.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+      if (!view.current.ready) {
+        const z = Math.max(0.45, Math.min(1.1, r.width / (WORLD_W * 0.5)));
+        view.current = { z, x: r.width / 2 - wx(GRID / 2, GRID / 2) * z, y: r.height / 2 - wy(GRID / 2, GRID / 2) * z, ready: true };
+      }
+    };
+    fit();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
+    if (ro) ro.observe(cv);
+
+    const drawGround = () => {
+      const g = document.createElement("canvas");
+      g.width = WORLD_W; g.height = WORLD_H;
+      const x = g.getContext("2d");
+      x.imageSmoothingEnabled = false;
+      const t1 = IMG.get("/grass-1.png"), t2 = IMG.get("/grass-2.png"), tp = IMG.get("/path.png");
+      for (let s = 0; s < GRID * 2 - 1; s++) {
+        for (let c = 0; c < GRID; c++) {
+          const r = s - c; if (r < 0 || r >= GRID) continue;
+          const isPath = MAP_LAYOUT.pathSet.has(c + "," + r);
+          const e = isPath ? tp : (rnd(c, r, "g") < 0.35 ? t1 : t2);
+          const X = wx(c, r), Y = wy(c, r);
+          if (e && e.ok) x.drawImage(e.img, X - 32, Y - 22);
+          else {
+            x.fillStyle = isPath ? "#c9a777" : ((c + r) % 2 ? "#5d8f3e" : "#57873a");
+            x.beginPath(); x.moveTo(X, Y); x.lineTo(X + TW2, Y + TH2); x.lineTo(X, Y + TH2 * 2); x.lineTo(X - TW2, Y + TH2); x.closePath(); x.fill();
+          }
+        }
+      }
+      groundCache.current = g;
+    };
+
+    const frame = (now) => {
+      if (!alive) return;
+      const dt = Math.min(0.1, (now - last) / 1000); last = now;
+      const { sim: S, data: D, dk: DK } = live.current;
+      if (!groundCache.current) drawGround();
+      const W = cv.width, H = cv.height, dpr = W / cv.getBoundingClientRect().width || 1;
+      const v = view.current;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = "#1d3a1a"; ctx.fillRect(0, 0, W, H);
+      ctx.setTransform(v.z * dpr, 0, 0, v.z * dpr, v.x * dpr, v.y * dpr);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(groundCache.current, 0, 0);
+
+      // everything that stands up, sorted back to front
+      const items = [];
+      const labels = [];
+      const newHits = [];
+      for (const b of BUILDINGS) {
+        const p = MAP_PLOTS[b.id];
+        const lv = b.id === "hall" ? S.ledger.hallLv : S.ledger.levels[b.id];
+        const e = buildingImg(b.id, lv, () => {});
+        const baseX = wx(p.c + PLOT / 2, p.r + PLOT / 2), baseY = wy(p.c + PLOT, p.r + PLOT) - 6;
+        const empty = b.need && !S.built.has(b.id);
+        items.push({ depth: p.c + p.r + PLOT * 2 - 0.5, draw: () => {
+          if (e && e.box) {
+            const bx = (e.box.l + e.box.r) / 2, by = e.box.b;
+            const dx = baseX - bx, dy = baseY - by;
+            ctx.globalAlpha = empty ? 0.45 : 1;
+            ctx.drawImage(e.img, dx, dy);
+            ctx.globalAlpha = 1;
+            newHits.push({ id: b.id, x0: dx + e.box.l, x1: dx + e.box.r, y0: dy + e.box.t, y1: dy + e.box.b, d: p.c + p.r });
+          } else {
+            ctx.fillStyle = "rgba(0,0,0,0.25)";
+            ctx.beginPath(); ctx.moveTo(wx(p.c, p.r), wy(p.c, p.r)); ctx.lineTo(wx(p.c + PLOT, p.r), wy(p.c + PLOT, p.r));
+            ctx.lineTo(wx(p.c + PLOT, p.r + PLOT), wy(p.c + PLOT, p.r + PLOT)); ctx.lineTo(wx(p.c, p.r + PLOT), wy(p.c, p.r + PLOT)); ctx.fill();
+            newHits.push({ id: b.id, x0: baseX - 64, x1: baseX + 64, y0: baseY - 100, y1: baseY, d: p.c + p.r });
+          }
+          // name tag: drawn last, so trees and roofs never hide it
+          labels.push(() => {
+          const tn = tonightOf(D, b.id, DK, lv);
+          const label = empty ? `${b.name} · build` : `${b.name} · ${lv}`;
+          // the tag stays readable however far out you zoom
+          const k = Math.max(1, Math.min(2.2, 0.8 / view.current.z));
+          ctx.save(); ctx.translate(baseX, baseY + 4); ctx.scale(k, k);
+          ctx.font = "800 13px ui-sans-serif, -apple-system, system-ui, sans-serif";
+          const tw = ctx.measureText(label).width + 24;
+          ctx.fillStyle = "rgba(15,14,12,0.8)";
+          roundRect(ctx, -tw / 2, 0, tw, 22, 11); ctx.fill();
+          ctx.fillStyle = tn ? STATE_COLOR[tn.state] : ACCENT;
+          ctx.beginPath(); ctx.arc(-tw / 2 + 11, 11, 4, 0, 7); ctx.fill();
+          ctx.fillStyle = "#f4efe6"; ctx.textBaseline = "middle";
+          ctx.fillText(label, -tw / 2 + 19, 11.5);
+          ctx.restore();
+          });
+        } });
+      }
+      for (const pr of MAP_LAYOUT.props) {
+        const e = IMG.get(`/${pr.kind}.png`);
+        if (!e || !e.ok) continue;
+        const X = wx(pr.c + 0.5, pr.r + 0.5), Y = wy(pr.c + 0.5, pr.r + 0.5);
+        const s = pr.kind.startsWith("tree") ? 1.15 : 0.85;
+        const sway = pr.kind.startsWith("tree") ? Math.sin(now / 900 + pr.c * 1.7 + pr.r) * 0.6 : 0;
+        items.push({ depth: pr.c + pr.r + 1, draw: () => {
+          const bx = e.box ? (e.box.l + e.box.r) / 2 : e.img.width / 2, by = e.box ? e.box.b : e.img.height;
+          ctx.drawImage(e.img, X - bx * s + sway, Y + 4 - by * s, e.img.width * s, e.img.height * s);
+        } });
+      }
+      // villagers
+      for (const w of walkers.current) {
+        if (!w.route) {
+          w.wait -= dt;
+          if (w.wait > 0) continue;
+          const k = Math.floor(now / 1000);
+          const from = w.at || "hall";
+          let to = pickTarget(w, S.built, k);
+          if (to === from) to = from === "hall" ? (pickTarget(w, S.built, k + 1)) : "hall";
+          w.route = planRoute(from, to); w.to = to; w.t = 0;
+        }
+        w.t += dt * 1.6;                          // tiles per second
+        const i = Math.floor(w.t);
+        if (i >= w.route.length - 1) { w.at = w.to; w.route = null; w.wait = 2 + roll(w.id + now) * 5; continue; }
+        const a = w.route[i], b = w.route[i + 1], f = w.t - i;
+        const c = a.c + (b.c - a.c) * f + 0.5, r = a.r + (b.r - a.r) * f + 0.5;
+        const dir = DIRS[(b.c - a.c) + "," + (b.r - a.r)] || "south";
+        const e = IMG.get(`/villager-${w.look}-walk-${dir}.png`);
+        const X = wx(c, r), Y = wy(c, r);
+        items.push({ depth: c + r, draw: () => {
+          ctx.fillStyle = "rgba(0,0,0,0.25)";
+          ctx.beginPath(); ctx.ellipse(X, Y + 1, 9, 4, 0, 0, 7); ctx.fill();
+          if (e && e.ok) {
+            const frames = Math.max(1, Math.round(e.img.width / e.img.height));
+            const fw = e.img.width / frames, fr = Math.floor(now / 110 + w.seed) % frames;
+            const s = 0.62;
+            ctx.drawImage(e.img, fr * fw, 0, fw, e.img.height, X - (fw * s) / 2, Y + 2 - e.img.height * s, fw * s, e.img.height * s);
+          } else {
+            ctx.fillStyle = "#e9d8b4"; ctx.beginPath(); ctx.arc(X, Y - 12, 6, 0, 7); ctx.fill();
+          }
+        } });
+      }
+      items.sort((a, b) => a.depth - b.depth);
+      items.forEach(it => it.draw());
+      labels.forEach(f => f());
+      hits.current = newHits;
+      cv.__map = { view: view.current, hits: newHits };   // lets the tests find buildings
+
+      // evening and night: the light drops and the lanterns matter
+      const hr = new Date().getHours() + new Date().getMinutes() / 60;
+      const dark = hr >= 20 || hr < 5 ? 0.38 : hr >= 18 ? (hr - 18) / 2 * 0.38 : hr < 7 ? (7 - hr) / 2 * 0.38 : 0;
+      if (dark > 0) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.fillStyle = `rgba(14,22,58,${dark})`; ctx.fillRect(0, 0, W, H);
+      }
+      raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    return () => { alive = false; cancelAnimationFrame(raf); ro && ro.disconnect(); };
+  }, []);
+
+  // ── drag, pinch, wheel, tap ──
+  const pts = useRef(new Map());
+  const gesture = useRef(null);
+  const clampView = () => {
+    const cv = ref.current; if (!cv) return;
+    const r = cv.getBoundingClientRect(), v = view.current;
+    v.z = Math.max(0.3, Math.min(2.2, v.z));
+    const minX = r.width - (WORLD_W - 20) * v.z, maxX = 20 * v.z;
+    const minY = r.height - (WORLD_H - 60) * v.z, maxY = 40;
+    v.x = minX > maxX ? (minX + maxX) / 2 : Math.max(minX, Math.min(maxX, v.x));
+    v.y = minY > maxY ? (minY + maxY) / 2 : Math.max(minY, Math.min(maxY, v.y));
+  };
+  const zoomAt = (px, py, factor) => {
+    const v = view.current;
+    const wxp = (px - v.x) / v.z, wyp = (py - v.y) / v.z;
+    v.z = Math.max(0.3, Math.min(2.2, v.z * factor));
+    v.x = px - wxp * v.z; v.y = py - wyp * v.z;
+    clampView();
+  };
+  const local = (e) => { const r = ref.current.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  const onDown = (e) => {
+    ref.current.setPointerCapture && ref.current.setPointerCapture(e.pointerId);
+    pts.current.set(e.pointerId, local(e));
+    const arr = [...pts.current.values()];
+    gesture.current = arr.length === 1
+      ? { kind: "pan", start: arr[0], vx: view.current.x, vy: view.current.y, moved: 0 }
+      : { kind: "pinch", d: Math.hypot(arr[0].x - arr[1].x, arr[0].y - arr[1].y), moved: 99 };
+  };
+  const onMove = (e) => {
+    if (!pts.current.has(e.pointerId)) return;
+    pts.current.set(e.pointerId, local(e));
+    const g = gesture.current; if (!g) return;
+    const arr = [...pts.current.values()];
+    if (g.kind === "pan" && arr.length === 1) {
+      const dx = arr[0].x - g.start.x, dy = arr[0].y - g.start.y;
+      g.moved = Math.max(g.moved, Math.hypot(dx, dy));
+      view.current.x = g.vx + dx; view.current.y = g.vy + dy; clampView();
+    } else if (arr.length >= 2) {
+      const d = Math.hypot(arr[0].x - arr[1].x, arr[0].y - arr[1].y);
+      if (g.kind !== "pinch") gesture.current = { kind: "pinch", d, moved: 99 };
+      else { zoomAt((arr[0].x + arr[1].x) / 2, (arr[0].y + arr[1].y) / 2, d / g.d); g.d = d; }
+    }
+  };
+  const onUp = (e) => {
+    const g = gesture.current;
+    const p = pts.current.get(e.pointerId);
+    pts.current.delete(e.pointerId);
+    if (pts.current.size === 1 && g && g.kind === "pinch") {
+      const only = [...pts.current.values()][0];
+      gesture.current = { kind: "pan", start: only, vx: view.current.x, vy: view.current.y, moved: 99 };
+      return;
+    }
+    if (pts.current.size === 0) gesture.current = null;
+    if (g && g.kind === "pan" && g.moved < 8 && p) {
+      const v = view.current;
+      const X = (p.x - v.x) / v.z, Y = (p.y - v.y) / v.z;
+      const hit = hits.current.filter(h => X >= h.x0 && X <= h.x1 && Y >= h.y0 && Y <= h.y1).sort((a, b) => b.d - a.d)[0];
+      if (hit) onOpen(hit.id);
+    }
+  };
+  const onWheel = (e) => { const p = local(e); zoomAt(p.x, p.y, e.deltaY < 0 ? 1.1 : 0.9); };
+
+  return (
+    <canvas ref={ref} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
+      onWheel={onWheel} aria-label="Village map"
+      style={{ width: "100%", height, display: "block", touchAction: "none", cursor: "grab", background: "#1d3a1a" }}/>
+  );
+}
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h); ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r); ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath();
+}
+// ═══════════════════════════════════════════════════════════════════════════
 //  THE VILLAGE
 // ═══════════════════════════════════════════════════════════════════════════
-// Where each building stands on the map, as % of the map's width and height.
-const PLOTS = {
-  hall:    { x: 50, y: 13 },
-  ramen:   { x: 19, y: 31 },
-  inn:     { x: 81, y: 31 },
-  dojo:    { x: 50, y: 47 },
-  clinic:  { x: 19, y: 64 },
-  library: { x: 81, y: 64 },
-  bath:    { x: 50, y: 82 },
-};
-const PATHS = [["hall","dojo"],["ramen","dojo"],["inn","dojo"],["clinic","dojo"],["library","dojo"],["bath","dojo"],["hall","ramen"],["hall","inn"],["clinic","bath"],["library","bath"]];
-
 function tonightOf(data, id, dk, lv) {
   const b = buildingById(id);
   if (!b.need) return null;
@@ -850,67 +1243,6 @@ function tonightOf(data, id, dk, lv) {
     text: `${o >= 1 ? "Open tonight" : "Partly open so far"}: serves ${seats}, +${RESTORE[lv - 1]} ${NEEDS.find(n => n.id === b.need).name} each` };
 }
 const STATE_COLOR = { open: GOOD, half: ACCENT, closed: BAD, rest: FAINT, empty: FAINT };
-
-function VillageMap({ data, sim, dk, onOpen }) {
-  const [ground, setGround] = useState(true);
-  return (
-    <div style={{ position: "relative", width: "100%", paddingBottom: "112%", borderRadius: 22, overflow: "hidden",
-      background: "radial-gradient(120% 90% at 50% 45%, #4f7a3a 0%, #3d6430 55%, #2c4a25 100%)",
-      border: `1px solid ${HAIR}` }}>
-      {ground && (
-        <img src="/village-ground.png" alt="" onError={() => setGround(false)}
-          style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", imageRendering: "pixelated" }}/>
-      )}
-      {!ground && (
-        <svg viewBox="0 0 100 112" preserveAspectRatio="none" style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}>
-          {PATHS.map(([a, b], i) => (
-            <line key={i} x1={PLOTS[a].x} y1={PLOTS[a].y * 1.12 + 8} x2={PLOTS[b].x} y2={PLOTS[b].y * 1.12 + 8}
-              stroke="#b59a6a" strokeOpacity="0.55" strokeWidth="2.6" strokeLinecap="round"/>
-          ))}
-        </svg>
-      )}
-      {BUILDINGS.map(b => {
-        const p = PLOTS[b.id];
-        const lv = b.id === "hall" ? sim.ledger.hallLv : sim.ledger.levels[b.id];
-        const tn = tonightOf(data, b.id, dk, lv);
-        const empty = tn && tn.state === "empty";
-        return (
-          <button key={b.id} onClick={() => onOpen(b.id)} aria-label={b.name}
-            style={{ position: "absolute", left: `${p.x}%`, top: `${p.y}%`, transform: "translate(-50%, -50%)",
-              width: "31%", background: "transparent", border: "none", padding: 0, cursor: "pointer" }}>
-            <div style={{ position: "relative" }}>
-              <div style={{ width: "100%", aspectRatio: "1 / 1" }}>
-                <BuildingArtFill id={b.id} lv={lv} dim={empty}/>
-              </div>
-              <div style={{ position: "absolute", left: "50%", bottom: -2, transform: "translateX(-50%)",
-                display: "flex", alignItems: "center", gap: 5, background: "rgba(15,14,12,0.82)",
-                borderRadius: 999, padding: "3px 8px 3px 6px", whiteSpace: "nowrap" }}>
-                <span style={{ width: 7, height: 7, borderRadius: 4, background: tn ? STATE_COLOR[tn.state] : ACCENT }}/>
-                <span style={{ fontFamily: FONT, fontSize: 10.5, fontWeight: 800, color: SOLID }}>
-                  {b.name}{empty ? "" : ` · ${lv}`}
-                </span>
-              </div>
-            </div>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-// Building art that fills whatever box it sits in.
-function BuildingArtFill({ id, lv, dim }) {
-  const ref = useRef(null);
-  const [w, setW] = useState(100);
-  useEffect(() => {
-    const el = ref.current; if (!el) return;
-    const set = () => setW(el.clientWidth || 100);
-    set();
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(set) : null;
-    if (ro) ro.observe(el);
-    return () => ro && ro.disconnect();
-  }, []);
-  return <div ref={ref} style={{ width: "100%", height: "100%" }}><BuildingArt id={id} lv={lv} size={w} dim={dim}/></div>;
-}
 
 function VillageScreen({ data, sim, dk, today, onOpen, onSettings, status }) {
   const pause = activePause(data, today);
@@ -942,8 +1274,10 @@ function VillageScreen({ data, sim, dk, today, onOpen, onSettings, status }) {
         <Stat label="Sick" value={sim.sick} color={sim.sick ? BAD : SOLID} sub={<span style={T.small}>{sim.sick ? "Clinic heals them" : "All well"}</span>}/>
       </div>
 
-      <VillageMap data={data} sim={sim} dk={today} onOpen={onOpen}/>
-      <div style={{ ...T.small, textAlign: "center", marginTop: 8 }}>Tap a building to see its habits</div>
+      <div style={{ margin: "0 -16px", borderTop: `1px solid ${HAIR}`, borderBottom: `1px solid ${HAIR}` }}>
+        <VillageCanvas data={data} sim={sim} dk={today} onOpen={onOpen} height="max(380px, calc(100dvh - 290px))"/>
+      </div>
+      <div style={{ ...T.small, textAlign: "center", marginTop: 8 }}>Drag to look around · pinch to zoom · tap a building</div>
 
       {isNew && (
         <div style={{ ...CARD, marginTop: 14 }}>
