@@ -296,7 +296,7 @@ const SHOP_ITEMS = [
 const shopItem = (id) => SHOP_ITEMS.find(x => x.id === id);
 const decorOf = (data) => Array.isArray(data.town.decor) ? data.town.decor : [];
 function coinsOf(data, led) {
-  const spent = decorOf(data).reduce((s, d) => s + ((shopItem(d.kind) || {}).price || 0), 0);
+  const spent = decorOf(data).filter(d => !d.free).reduce((s, d) => s + ((shopItem(d.kind) || {}).price || 0), 0);
   return Math.max(0, led.earned - spent);
 }
 
@@ -1128,17 +1128,18 @@ const MAP_PLOTS = {
   clinic:  { c: 24, r: 33 },
 };
 const HUB = { c: 21, r: 21 };        // the village square every path meets at
-const doorOf = (p) => ({ c: p.c + 2, r: p.r + PLOT });
+const doorOf = (p) => ({ c: p.c + 2, r: p.r + PLOT + 1 });
 
 // Beyond the village field the grass carries on into a treeline, so wherever
 // you drag there is never empty space.
-const EXT = 6;
-const WORLD_H = 3000;                 // tall, so you can zoom out on a phone
+const EXT = 3;
+const WORLD_H = 1900;                 // the field plus a thin band of trees
 const ORIGIN_X = (GRID + 2 * EXT) * TW2, ORIGIN_Y = WORLD_H / 2 - GRID * TH2;
 const wx = (c, r) => ORIGIN_X + (c - r) * TW2;
 const wy = (c, r) => ORIGIN_Y + (c + r) * TH2;
 const WORLD_W = (GRID + 2 * EXT) * TW2 * 2;
-const VIEW_BOX = { x0: 0, x1: WORLD_W, y0: 0, y1: WORLD_H };
+// How far you can drag: the field and only a little of the trees round it.
+const VIEW_BOX = { x0: wx(0, GRID) - 110, x1: wx(GRID, 0) + 110, y0: wy(0, 0) - 120, y1: wy(GRID, GRID) + 110 };
 const FOREST_FILL = "#5b9440";
 
 // Small, repeatable randomness, so the map is the same every time you open it.
@@ -1189,7 +1190,8 @@ function walkPath(a, b, blocked, hidden) {
 }
 
 // A natural mix of trees: mostly green, cherry blossom here and there.
-const TREE_MIX = (x) => x < 0.22 ? "tree-1" : x < 0.42 ? "tree-4" : x < 0.56 ? "tree-3" : x < 0.7 ? "tree-5" : x < 0.86 ? "tree-2" : "bush";
+// Light green trees, the odd cherry blossom, and bushes. Nothing else.
+const TREE_MIX = (x) => x < 0.72 ? "tree-4" : x < 0.82 ? "tree-2" : "bush";
 // The fixed layout: paths, and the few trees inside the village.
 const MAP_LAYOUT = (() => {
   const blocked = footprintSet(), hidden = hiddenSet();
@@ -1200,22 +1202,65 @@ const MAP_LAYOUT = (() => {
     routes[id] = walkPath(doorOf(p), HUB, blocked, hidden);
     routes[id].forEach(t => pathSet.add(t.c + "," + t.r));
   }
-  const props = [];
-  const near = (c, r, d = 1) => { for (let dc = -d; dc <= d; dc++) for (let dr = -d; dr <= d; dr++) { const k = (c + dc) + "," + (r + dr); if (blocked.has(k) || pathSet.has(k)) return true; } return false; };
-  for (let c = 0; c < GRID; c++) for (let r = 0; r < GRID; r++) {
-    const edge = Math.min(c, r, GRID - 1 - c, GRID - 1 - r);
-    const k = rnd(c, r, "prop");
-    if (near(c, r, edge <= 1 ? 0 : 1)) continue;
-    if (hidden.has(c + "," + r) && edge > 1) continue;
-    const pick = rnd(c, r, "t");
-    if (edge <= 1 && k < 0.06) props.push({ c, r, kind: TREE_MIX(pick) });
-    else if (edge > 1 && k < 0.012) props.push({ c, r, kind: pick < 0.35 ? TREE_MIX(rnd(c, r, "t2")) : pick < 0.6 ? "bush" : pick < 0.8 ? "flowers-" + (1 + Math.floor(rnd(c, r, "f") * 4)) : "grass-tuft" });
-  }
-  // lanterns round the square
-  props.push({ c: HUB.c - 2, r: HUB.r - 2, kind: "lantern" }, { c: HUB.c + 2, r: HUB.r + 2, kind: "lantern" },
-    { c: HUB.c + 2, r: HUB.r - 2, kind: "lantern" }, { c: HUB.c - 2, r: HUB.r + 2, kind: "lantern" });
+  const props = [];     // everything in the field is a decoration you can remove (see starterDecor)
   return { routes, pathSet, props, blocked, hidden };
 })();
+
+// ── STARTER DECORATIONS ────────────────────────────────────────────────────
+// What a lived-in village has before you buy anything: lamps along the
+// paths, a pond, a few benches, rocks, light green trees in small groups and
+// the odd cherry blossom. Every piece can be removed like anything you buy.
+function starterDecor() {
+  const taken = new Set([...MAP_LAYOUT.blocked, ...MAP_LAYOUT.pathSet]);
+  const out = [];
+  let n = 0;
+  const ok = (c, r) => c >= 1 && r >= 1 && c < GRID - 1 && r < GRID - 1 && !taken.has(c + "," + r);
+  const put = (kind, c, r) => { if (!ok(c, r)) return false; taken.add(c + "," + r); out.push({ id: "s" + (n++), kind, c, r, free: true }); return true; };
+  const roomy = (c, r, d) => { for (let i = -d; i <= d; i++) for (let j = -d; j <= d; j++) if (!ok(c + i, r + j)) return false; return true; };
+  // the square: four stone lanterns and two benches
+  put("lantern", HUB.c - 2, HUB.r - 2); put("lantern", HUB.c + 2, HUB.r - 2);
+  put("lantern", HUB.c - 2, HUB.r + 2); put("lantern", HUB.c + 2, HUB.r + 2);
+  put("bench", HUB.c + 2, HUB.r); put("bench", HUB.c, HUB.r + 2);
+  // street lamps along every path, on alternating sides
+  for (const route of Object.values(MAP_LAYOUT.routes)) {
+    for (let i = 3; i < route.length - 2; i += 6) {
+      const a = route[i], b = route[i + 1] || a;
+      const along = b.c !== a.c;          // walking along c: lamp goes beside it in r
+      const side = (i / 6) % 2 ? 1 : -1;
+      put("street-lamp", a.c + (along ? 0 : side), a.r + (along ? side : 0));
+    }
+  }
+  // a koi pond in the first roomy spot near the square, with rocks round it
+  const pondSpots = [[HUB.c + 6, HUB.r - 2], [HUB.c - 2, HUB.r + 7], [HUB.c + 5, HUB.r + 5], [HUB.c - 6, HUB.r - 5]];
+  for (const [c, r] of pondSpots) {
+    if (roomy(c, r, 1)) {
+      put("pond", c, r);
+      [[1, 1], [-1, 1], [1, -1]].forEach(([i, j]) => taken.add((c + i) + "," + (r + j)));
+      taken.add((c + 1) + "," + r); taken.add(c + "," + (r + 1)); taken.add((c - 1) + "," + r); taken.add(c + "," + (r - 1));
+      out.push({ id: "s" + (n++), kind: "rock", c: c + 2, r: r + 1, free: true });
+      out.push({ id: "s" + (n++), kind: "flowers-4", c: c - 1, r: r + 2, free: true });
+      break;
+    }
+  }
+  // bushes and a flower patch beside each building
+  for (const p of Object.values(MAP_PLOTS)) {
+    put("bush", p.c - 1, p.r + 1);
+    put("bush", p.c + PLOT, p.r + 1);
+    put("flowers-" + (1 + ((p.c + p.r) % 4)), p.c + PLOT, p.r + 3);
+  }
+  // small groups of trees around the edges and in open spots
+  for (let k = 0; k < 60 && out.filter(o => o.kind.startsWith("tree")).length < 34; k++) {
+    const c = 2 + Math.floor(rnd(k, 0, "gc") * (GRID - 4)), r = 2 + Math.floor(rnd(k, 1, "gr") * (GRID - 4));
+    if (Math.abs(c - HUB.c) + Math.abs(r - HUB.r) < 8) continue;
+    if (!roomy(c, r, 1)) continue;
+    const size = 2 + Math.floor(rnd(k, 2, "gs") * 2);
+    const spots = [[0, 0], [1, 0], [0, 1], [1, 1], [-1, 0]].slice(0, size);
+    spots.forEach(([i, j], q) => put(rnd(k, q, "pink") < 0.12 ? "tree-2" : "tree-4", c + i, r + j));
+    if (rnd(k, 3, "rk") < 0.35) put("rock", c - 1, r + 1);
+  }
+  return out;
+}
+const STARTER_VERSION = 2;
 
 // Little pixel flowers dotted on the grass, drawn straight onto the ground.
 const FLOWER_COLORS = ["#f7c6d9", "#ffffff", "#ffd75e", "#c9a2f2", "#ff8f8f", "#9fd3ff"];
@@ -1257,6 +1302,13 @@ function getImg(src, onLoad) {
           if (d[(y * cv.width + xx) * 4 + 3] > 20) { if (xx < l) l = xx; if (xx > r) r = xx; if (y < t) t = y; if (y > b) b = y; }
         }
         e.box = r >= 0 ? { l, r, t, b } : { l: 0, r: cv.width, t: 0, b: cv.height };
+        // lowest solid pixel in the middle fifth: the front corner of a base
+        const m0 = Math.round(l + (r - l) * 0.42), m1 = Math.round(l + (r - l) * 0.62);
+        let by = -1, bxx = (l + r) / 2;
+        for (let xx = m0; xx <= m1; xx++) for (let y = cv.height - 1; y > by; y--) {
+          if (d[(y * cv.width + xx) * 4 + 3] > 20) { if (y > by) { by = y; bxx = xx; } break; }
+        }
+        e.base = by > 0 ? { x: (l + r) / 2 + (bxx - (l + r) / 2) * 0.5, y: by } : null;
       } catch { e.box = { l: 0, r: e.img.width, t: 0, b: e.img.height }; }
       e.waits.forEach(f => f()); e.waits = [];
     };
@@ -1369,8 +1421,9 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
       if (!view.current.ready) {
-        const z = Math.min(1.1, r.width / (GRID * TW2 * 2 * 0.4));
-        view.current = { z, x: r.width / 2 - wx(GRID / 2, GRID / 2) * z, y: r.height / 2 - wy(GRID / 2, GRID / 2) * z, ready: true };
+        const zMin = Math.max(r.width / (VIEW_BOX.x1 - VIEW_BOX.x0), r.height / (VIEW_BOX.y1 - VIEW_BOX.y0));
+        const z = Math.max(zMin * 1.08, Math.min(1.1, r.width / (GRID * TW2 * 2 * 0.4)));
+        view.current = { z, x: r.width / 2 - wx(HUB.c - 2, HUB.r - 2) * z, y: r.height / 2 - wy(HUB.c - 2, HUB.r - 2) * z, ready: true };
       }
       clampView();
     };
@@ -1393,7 +1446,7 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
           const X = wx(c, r), Y = wy(c, r);
           if (X < -70 || X > WORLD_W + 70 || Y < -40 || Y > WORLD_H + 10) continue;
           const isPath = MAP_LAYOUT.pathSet.has(c + "," + r);
-          const plain = t3 && t3.ok && rnd(c, r, "g") < 0.45;
+          const plain = t3 && t3.ok && rnd(c, r, "g") < 0.82;
           const e = isPath ? tp : plain ? t3 : t1;
           if (e && e.ok) x.drawImage(e.img, X - 32, Y - 22);
           else {
@@ -1410,16 +1463,15 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
         const X = wx(c + 0.5, r + 0.5), Y = wy(c + 0.5, r + 0.5);
         if (X < 0 || X > WORLD_W || Y < 0 || Y > WORLD_H) continue;
         const q = rnd(c, r, "fl");
-        const e = q < 0.035 ? fl[Math.floor(rnd(c, r, "fk") * 4)] : q < 0.09 ? tuft : null;
+        const e = q < 0.035 ? tuft : null;
         if (e && e.ok && e.box) { const bx = (e.box.l + e.box.r) / 2; x.drawImage(e.img, X - bx * 0.8, Y + 6 - e.box.b * 0.8, e.img.width * 0.8, e.img.height * 0.8); }
-        else if (q > 0.97) drawFlowers(x, wx(c, r), wy(c, r), c, r);
       }
       // a soft edge round the village field
       x.save();
       x.beginPath();
       x.rect(0, 0, WORLD_W, WORLD_H);
       x.moveTo(wx(0, 0), wy(0, 0)); x.lineTo(wx(0, GRID), wy(0, GRID)); x.lineTo(wx(GRID, GRID), wy(GRID, GRID)); x.lineTo(wx(GRID, 0), wy(GRID, 0)); x.closePath();
-      x.fillStyle = "rgba(20,40,14,0.10)"; x.fill("evenodd");
+      x.fillStyle = "rgba(20,40,14,0.06)"; x.fill("evenodd");
       x.restore();
       // the treeline: sparse near the village, thicker far away
       const imgOf = (k) => IMG.get(`/${k}.png`);
@@ -1432,10 +1484,10 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
           const X = wx(c + 0.5, r + 0.5), Y = wy(c + 0.5, r + 0.5);
           if (X < -60 || X > WORLD_W + 60 || Y < -20 || Y > WORLD_H + 140) continue;
           const dist = Math.max(-c, -r, c - GRID + 1, r - GRID + 1, 0);
-          const density = Math.min(0.32, Math.max(0.02, (dist - 4) * 0.03));
+          const density = dist <= 1 ? 0.22 : 0.45;
           if (rnd(c, r, "forest") > density) continue;
           const pick = rnd(c, r, "kind");
-          const kind = pick < 0.9 ? TREE_MIX(rnd(c, r, "mix")) : "rock";
+          const kind = TREE_MIX(rnd(c, r, "mix"));
           const e = imgOf(kind);
           if (!e || !e.ok || !e.box) continue;
           const isTree = kind.startsWith("tree");
@@ -1469,7 +1521,7 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
         const lv = b.id === "hall" ? S.ledger.hallLv : S.ledger.levels[b.id];
         const empty = b.need && !S.built.has(b.id);
         const e = empty ? null : buildingImg(b.id, lv, () => {});
-        const baseX = wx(p.c + PLOT / 2, p.r + PLOT / 2), baseY = wy(p.c + PLOT, p.r + PLOT) - 8;
+        const baseX = wx(p.c + PLOT / 2, p.r + PLOT / 2), baseY = wy(p.c + PLOT - 0.6, p.r + PLOT - 0.6);
         items.push({ depth: p.c + p.r + PLOT * 2 - 0.5, draw: () => {
           if (empty) {
             // an empty plot, waiting to be built
@@ -1486,7 +1538,9 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
             ctx.fillText("+", sx, sy - 3.5); ctx.textAlign = "left";
             newHits.push({ id: b.id, x0: pts[3][0], x1: pts[1][0], y0: pts[0][1] - 40, y1: pts[2][1], d: p.c + p.r });
           } else if (e && e.box) {
-            const bx = (e.box.l + e.box.r) / 2, by = e.box.b;
+            // the front corner of the stone base (the lowest point near the
+            // middle), so stairs sticking out don't shove the building around
+            const bx = e.base ? e.base.x : (e.box.l + e.box.r) / 2, by = e.base ? e.base.y : e.box.b;
             const dx = baseX - bx, dy = baseY - by;
             const ruin = lv === 0 && !/-0\.png$/.test(e.img.src);
             ctx.drawImage(ruin ? ruinCopy(e) : e.img, dx, dy);
@@ -1611,7 +1665,7 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
       items.forEach(it => it.draw());
       labels.forEach(f => f());
       hits.current = newHits;
-      cv.__map = { view: view.current, hits: newHits, tile: (c, r) => ({ x: wx(c + 0.5, r + 0.5), y: wy(c + 0.5, r + 0.5) }) };   // lets the tests find buildings
+      cv.__map = { view: view.current, hits: newHits, tile: (c, r) => ({ x: wx(c + 0.5, r + 0.5), y: wy(c + 0.5, r + 0.5) }), can: (c, r) => canPlace(live.current.data, c, r) };   // lets the tests find buildings
 
       // evening and night: the light drops and the lanterns matter
       const hr = new Date().getHours() + new Date().getMinutes() / 60;
@@ -1829,7 +1883,7 @@ function VillageScreen({ data, sim, today, onOpen, onSettings, onHelp, onVillage
       {shop && <ShopSheet coins={coins} data={data} onClose={() => setShop(false)}
         onBuy={(item) => { setShop(false); setMode({ kind: "place", item }); }} onEdit={() => { setShop(false); setMode({ kind: "edit" }); }}/>}
       {sell && <Confirm title={`Remove the ${(shopItem(sell.kind) || { name: "item" }).name.toLowerCase()}?`} danger={false} yes="Remove"
-        body={`You get your ${(shopItem(sell.kind) || { price: 0 }).price} coins back, so you can put it somewhere else.`}
+        body={sell.free ? "It came with the village, so there are no coins to give back." : `You get your ${(shopItem(sell.kind) || { price: 0 }).price} coins back, so you can put it somewhere else.`}
         onYes={() => { update(d => ({ ...d, town: { ...d.town, decor: decorOf(d).filter(x => x.id !== sell.id) } })); setSell(null); }}
         onNo={() => setSell(null)}/>}
 
@@ -2259,6 +2313,16 @@ function HelpSheet({ data, onClose }) {
         ))}
       </Box>
       <P>Example: a level 2 <BWord id="ramen"/> feeds 4 villagers a night, and each of their <NeedWord id="fed"/> bars goes up 20 points.</P>
+      <div style={{ ...CARD, marginTop: 12, borderColor: "rgba(242,169,59,0.35)" }}>
+        <div style={{ ...T.label, color: ACCENT }}>XP and points are different</div>
+        <div style={{ ...T.body, color: SOLID, marginTop: 8 }}><b>XP</b> is for the building. It decides the building's level.</div>
+        <div style={{ ...T.body, color: SOLID, marginTop: 6 }}><b>Points</b> are for villagers. They fill each person's bars.</div>
+        <div style={{ ...T.body, marginTop: 10 }}>Say your <BWord id="library"/> is level 1 (helps 2 people, +15 each) and has 2 habits. Every night, every villager's <NeedWord id="learning"/> drops 4 points. Then:</div>
+        <div style={{ ...T.body, marginTop: 6 }}>· Do both habits: 2 villagers get +15 (so they end the night +11).</div>
+        <div style={{ ...T.body, marginTop: 4 }}>· Do 1 of the 2: 1 villager gets +15.</div>
+        <div style={{ ...T.body, marginTop: 4 }}>· Do neither: nobody gets anything, everyone is just −4.</div>
+        <div style={{ ...T.body, marginTop: 10 }}>The habits' XP goes to the Library either way you do them, and slowly levels it up so it can help more people.</div>
+      </div>
       <P>Level 0 is <b style={{ color: SOLID }}>run-down</b>: what a building becomes when you keep skipping its habits. It still works, just barely.</P>
       <P>The <BWord id="hall"/> is different. It counts the XP from every building and decides how many homes there are: {HOMES.map((h, i) => `level ${i}: ${h}`).join(", ")}.</P>
 
@@ -3503,6 +3567,13 @@ export default function App() {
     } catch {}
   }, []);
   useEffect(() => { try { localStorage.setItem("life-rpg-tab", tab); } catch {} }, [tab]);
+  // Give the village its starter decorations once (and refresh them when
+  // the layout changes). Things you bought are never touched.
+  useEffect(() => {
+    if (!data || data.town.starter === STARTER_VERSION) return;
+    update(d => ({ ...d, town: { ...d.town, starter: STARTER_VERSION,
+      decor: [...decorOf(d).filter(x => !x.free), ...starterDecor()] } }));
+  }, [data && data.town.starter]);
   useEffect(() => { const it = setInterval(() => setClock(Date.now()), 30000); return () => clearInterval(it); }, []);
 
   const today = data ? todayKey(dayStartOf(data), clock) : null;
@@ -3618,7 +3689,7 @@ function TabBar({ tab, order, onPick, onReorder }) {
     <nav ref={bar} onPointerMove={move} onPointerLeave={() => clearTimeout(timer.current)}
       style={{ flexShrink: 0, display: "flex", background: BG, borderTop: `1px solid ${HAIR}`,
         // the home-bar area on iPhones is tall; tuck the tabs into the top of it
-        paddingBottom: "max(4px, calc(env(safe-area-inset-bottom, 0px) - 18px))",
+        paddingBottom: "max(2px, calc(env(safe-area-inset-bottom, 0px) - 30px))",
         touchAction: drag ? "none" : "auto", position: "relative" }}>
       {drag && <div style={{ position: "absolute", top: -26, left: 0, right: 0, textAlign: "center", ...T.label, fontSize: 9, color: ACCENT, pointerEvents: "none" }}>Slide to move · let go to drop</div>}
       {tabs.map(t => {
