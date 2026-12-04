@@ -3630,14 +3630,37 @@ const TABS = [
   { id: "calendar",label: "Calendar",icon: "calendar" },
 ];
 
-// The whole screen. On an iPhone home-screen app, "the bottom of the screen"
-// measured the usual way stops short by about the height of the status bar,
-// leaving a gap under the tabs; the large-viewport unit reaches the real
-// bottom.
-const FULL_H = typeof CSS !== "undefined" && CSS.supports && CSS.supports("height", "100lvh") ? "100lvh" : "100vh";
+// The whole screen's height. On an iPhone home-screen app the browser's
+// own measurement can stop short of the bottom, leaving a gap under the
+// tabs (and the large-viewport unit can overshoot it and hide them). The
+// phone's screen size is the one number that is always right there, so use
+// that when running from the home screen.
+function useScreenHeight() {
+  const get = () => {
+    try {
+      const standalone = window.navigator.standalone || window.matchMedia("(display-mode: standalone)").matches;
+      if (standalone) {
+        const portrait = window.innerHeight >= window.innerWidth;
+        const sh = portrait ? Math.max(screen.height, screen.width) : Math.min(screen.height, screen.width);
+        return sh + "px";
+      }
+      return window.innerHeight + "px";
+    } catch { return "100%"; }
+  };
+  const [h, setH] = useState("100%");
+  useEffect(() => {
+    const on = () => setH(get());
+    on();
+    window.addEventListener("resize", on);
+    window.addEventListener("orientationchange", on);
+    return () => { window.removeEventListener("resize", on); window.removeEventListener("orientationchange", on); };
+  }, []);
+  return h;
+}
 
 export default function App() {
   const { data, update, err, status, retry, reload } = useSave();
+  const FULL_H = useScreenHeight();
   const [tab, setTab] = useState(() => { try { return (readTimer() && "train") || localStorage.getItem("life-rpg-tab") || "village"; } catch { return "village"; } });
   const [clock, setClock] = useState(Date.now());
   const [dk, setDk] = useState(null);           // the day the Habits tab shows
