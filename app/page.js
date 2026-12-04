@@ -4,56 +4,118 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from "react"
 // ═══════════════════════════════════════════════════════════════════════════
 //  A VILLAGE YOU KEEP
 //
-//  Rebuilt from the ground up. The old app grew ten tabs, five ways to draw
-//  the same list, two classes of mission and a currency measured in tenths.
-//  None of that was wrong exactly; it was just more than anyone could hold.
+//  The look owes everything to (Not Boring) Habits, and the lesson there is
+//  not the yellow — it is the restraint. One object per screen, enormous, and
+//  almost nothing else. The habit IS the mountain. You do not read a card
+//  about your habit; you look at the thing and you know.
 //
-//  This one has four places to be, one number that means something, and a
-//  village that is the whole point rather than one view among many.
+//  This app already had the better object and buried it under panels. So:
+//  near-black, one accent, stencil capitals, hairlines instead of cards, and
+//  the building the size of the screen when you open it.
 // ═══════════════════════════════════════════════════════════════════════════
 
 // ── THE LOOK ───────────────────────────────────────────────────────────────
-// Ink, paper, lacquer and gold. The old app was dark glass and neon, which
-// fought the pixel art the moment the art arrived; these are the colours that
-// are already in the buildings.
-const INK      = "#13161d";   // the deepest ground
-const INK_SOFT = "#1b1f28";   // a panel sitting on it
-const PAPER    = "#f3ece0";   // text, and anything meant to read as washi
-const PAPER_D  = "rgba(243,236,224,0.72)";
-const PAPER_F  = "rgba(243,236,224,0.42)";
-const LACQUER  = "#d4453a";   // the red on the roofs
-const GOLD     = "#e8b54d";   // rank, XP, anything earned
-const JADE     = "#5fbf84";   // done, kept, safe
-const EMBER    = "#ff7a4d";   // needs you today
-const LINE     = "rgba(243,236,224,0.14)";
-const GLASS    = "rgba(19,22,29,0.72)";
+const BG       = "#0d0d0f";   // near black, not blue-black
+const BG_UP    = "#141418";   // one step up, used sparingly
+const SOLID    = "#f5f3ef";   // the only light
+const DIM      = "rgba(245,243,239,0.56)";
+const FAINT    = "rgba(245,243,239,0.30)";
+const HAIR     = "rgba(245,243,239,0.12)";   // a hairline, never a border
+const ACCENT   = "#f5a524";   // industrial yellow
+const ACCENT_D = "#c67f12";
+const DANGER   = "#ff5c47";
+const GLASSY   = "rgba(13,13,15,0.82)";
 
-// Panels, buttons and labels, named once so a screen cannot invent its own.
-const S = {
-  panel: { background: INK_SOFT, border: `1px solid ${LINE}`, borderRadius: 16 },
-  glass: { background: GLASS, border: `1px solid ${LINE}`, borderRadius: 14,
-           backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)" },
-  label: { fontSize: 10, fontWeight: 900, letterSpacing: 1.3, color: PAPER_F,
-           textTransform: "uppercase" },
-  title: { fontSize: 20, fontWeight: 900, color: PAPER, letterSpacing: -0.2 },
-  body:  { fontSize: 13, fontWeight: 600, color: PAPER_D, lineHeight: 1.5 },
-  btn:   { background: LACQUER, color: "#fff", border: "none", borderRadius: 13,
-           padding: "13px 18px", fontSize: 13.5, fontWeight: 900, letterSpacing: 0.4,
-           cursor: "pointer" },
-  ghost: { background: "transparent", color: PAPER_D, border: `1px solid ${LINE}`,
-           borderRadius: 13, padding: "12px 18px", fontSize: 13, fontWeight: 800,
-           cursor: "pointer" },
+// Type. Capitals, spaced out, heavy — the whole personality lives here. The
+// mono stack is for anything technical: counts, XP, day letters.
+const FONT  = "ui-sans-serif, -apple-system, BlinkMacSystemFont, system-ui, sans-serif";
+const MONO  = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+
+const T = {
+  // A screen's name. Big, spaced, shouted.
+  display: (size = 30) => ({ fontFamily: FONT, fontSize: size, fontWeight: 900,
+    letterSpacing: size > 26 ? 1.5 : 1.1, textTransform: "uppercase",
+    color: SOLID, lineHeight: 1.04 }),
+  // The small technical line under it.
+  mono: (size = 10.5, color = FAINT) => ({ fontFamily: MONO, fontSize: size,
+    fontWeight: 600, letterSpacing: 1.4, textTransform: "uppercase", color }),
+  // A number meant to be read across the room.
+  figure: (size = 56, color = SOLID) => ({ fontFamily: FONT, fontSize: size,
+    fontWeight: 900, letterSpacing: -1.5, color, lineHeight: 1,
+    fontVariantNumeric: "tabular-nums" }),
+  body: { fontFamily: FONT, fontSize: 13.5, fontWeight: 500, color: DIM,
+    lineHeight: 1.6 },
 };
 
+// Buttons are outlined, not filled — the fill is saved for the moment you
+// finish something, where it takes the whole screen.
+const BTN = {
+  outline: { background: "transparent", border: `1.5px solid ${SOLID}`,
+    color: SOLID, borderRadius: 999, padding: "15px 26px",
+    fontFamily: FONT, fontSize: 12.5, fontWeight: 900, letterSpacing: 1.6,
+    textTransform: "uppercase", cursor: "pointer" },
+  quiet: { background: "transparent", border: `1px solid ${HAIR}`,
+    color: DIM, borderRadius: 999, padding: "13px 22px",
+    fontFamily: FONT, fontSize: 11.5, fontWeight: 800, letterSpacing: 1.4,
+    textTransform: "uppercase", cursor: "pointer" },
+  solid: { background: ACCENT, border: "none", color: "#15120a",
+    borderRadius: 999, padding: "16px 26px",
+    fontFamily: FONT, fontSize: 13, fontWeight: 900, letterSpacing: 1.6,
+    textTransform: "uppercase", cursor: "pointer" },
+};
+
+// A row separated by a hairline instead of boxed in a card. Nearly every list
+// in the app is this; the panel look is gone.
+const ROW = { borderBottom: `1px solid ${HAIR}`, padding: "16px 0",
+  display: "flex", alignItems: "center", gap: 14, cursor: "pointer" };
+
 // ── WHERE YOU CAN BE ───────────────────────────────────────────────────────
-// Four. The old app had ten, and eight of them were places to look at the same
-// missions a different way.
+// Five, because the calendar earned its place and the map lost its own. A
+// grid you pan around is the wrong shape for a phone; a page per area is the
+// right one, and those pages live behind the first tab.
 const TABS = [
-  { id: "village",  label: "Village",  glyph: "⛩" },
-  { id: "missions", label: "Missions", glyph: "⚔" },
-  { id: "training", label: "Training", glyph: "▲" },
-  { id: "you",      label: "You",      glyph: "✦" },
+  { id: "areas",    label: "Areas" },
+  { id: "missions", label: "Missions" },
+  { id: "calendar", label: "Calendar" },
+  { id: "training", label: "Training" },
+  { id: "you",      label: "You" },
 ];
+
+// ── THE WEEK, AS SEVEN CIRCLES ─────────────────────────────────────────────
+// Lifted wholesale: a row of day circles with today underlined is the single
+// clearest thing in Not Boring, and it tells you more than a streak count.
+function WeekDots({ task, dk, size = 30, accent = ACCENT }) {
+  const days = [];
+  for (let i = 6; i >= 0; i--) days.push(addDays(dk, -i));
+  const L = ["S","M","T","W","T","F","S"];
+  return (
+    <div style={{ display:"flex", gap:6, justifyContent:"space-between" }}>
+      {days.map(d => {
+        const sched = isScheduledOn(task, d);
+        const won = task.vice ? getReps(task, d) === 0 : isCompletedOn(task, d);
+        const today = d === dk;
+        const dow = new Date(d + "T00:00:00").getDay();
+        return (
+          <div key={d} style={{ textAlign:"center" }}>
+            <div style={{ width:size, height:size, borderRadius:size/2,
+              display:"flex", alignItems:"center", justifyContent:"center",
+              background: won ? accent : "transparent",
+              border: won ? "none"
+                : `1.5px solid ${sched ? HAIR : "rgba(245,243,239,0.06)"}`,
+              color:"#15120a", fontSize:size*0.45, fontWeight:900 }}>
+              {won ? "✓" : ""}
+            </div>
+            <div style={{ ...T.mono(8.5, today ? SOLID : FAINT), marginTop:6 }}>
+              {L[dow]}
+            </div>
+            <div style={{ height:2, marginTop:3, borderRadius:1,
+              background: today ? accent : "transparent" }}/>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 function dayNow() {
   const d = new Date();
   d.setHours(d.getHours() - DAY_ROLLOVER_HOUR);
@@ -702,19 +764,6 @@ function weekKeysFor(dateStr) {
 const SHOP = [
   ...PETS.map(p=>({ id:p.id, type:"pet", name:p.name, rarity:p.rarity, gems:p.gems, gate:p.gate, art:p.art, color:p.color })),
 ];
-// Which building a mission gets if you never choose one. Guessing from the name
-// is better than dropping everything into one shed, and you can always move it.
-const VILLAGE_GUESS = [
-  [/gym|lift|weight|workout|train|run|cardio|exercise|push|squat|ab\b/i, "dojo"],
-  [/read|book|page|study|learn|course|class|lecture|revis/i,             "library"],
-  [/apply|applicat|job|resume|cv|outreach|cold|email|invoice|admin/i,    "mine"],
-  [/sleep|bed|water|eat|meal|cook|vitamin|stretch|walk|hygiene|teeth/i,  "hospital"],
-  [/rest|relax|game|watch|scroll|youtube|instagram|clash|tv/i,           "onsen"],
-  [/code|build|project|write|draw|design|practice|guitar|music/i,        "academy"],
-  [/clean|tidy|laundry|dish|chore|fix|repair|house/i,                    "carpenter"],
-  [/family|call|mom|dad|wife|kid|son|daughter|friend/i,                  "compound"],
-  [/pray|meditat|journal|gratitude|reflect/i,                            "shrine"],
-];
 // ── THE ECONOMY ────────────────────────────────────────────────────────────
 // Rebuilt from zero, with one rule above all the others: every number a person
 // sees is a whole number they can hold in their head.
@@ -936,17 +985,19 @@ function carrySave(raw, buildTypeIds) {
   // The village. A building whose type the new app no longer has is dropped
   // rather than drawn as a hole in the ground, and its missions are released
   // instead of pointing at nothing.
+  // Areas used to be buildings on a grid and carried coordinates. The grid is
+  // gone — it never worked on a phone — so c and r are simply dropped. A save
+  // written before that change still loads: the coordinates are ignored, not
+  // required, which is why this does NOT reject a building for lacking them.
   const kept = new Set();
   const village = (Array.isArray(d.village) ? d.village : []).map(b => {
     if (!b || typeof b !== "object") return null;
     if (!buildTypeIds.includes(b.type)) return null;
-    const c = Math.round(Number(b.c)), r = Math.round(Number(b.r));
-    if (!Number.isFinite(c) || !Number.isFinite(r)) return null;
     if (typeof b.id !== "string" || !b.id || kept.has(b.id)) return null;
     kept.add(b.id);
     const bxp = already ? Math.max(0, Math.round(Number(b.xp) || 0))
                         : carryBuildXp(b.xp);
-    return { id: b.id, type: b.type, c, r, xp: bxp };
+    return { id: b.id, type: b.type, xp: bxp };
   }).filter(Boolean);
 
   // A mission pointing at a building that did not survive is not an error and
@@ -984,12 +1035,6 @@ function carrySave(raw, buildTypeIds) {
 // Screen position of a tile. The 2:1 diamond is the classic isometric ratio —
 // it is what makes a grid read as ground seen at an angle rather than a table.
 const TW = 64, TH = 32;
-
-// A diamond, as an SVG path, centred on the tile's top-left anchor.
-function tilePath(c, r) {
-  const x = sx(c, r), y = sy(c, r);
-  return `M ${x} ${y + TH/2} L ${x + TW/2} ${y} L ${x + TW} ${y + TH/2} L ${x + TW/2} ${y + TH} Z`;
-}
 
 // ── colour helpers ─────────────────────────────────────────────────────────
 function isoShade(hex, pct) {
@@ -1184,53 +1229,6 @@ function banner(x, y, h, color) {
        + `<path d="M ${x+1} ${y-h} L ${x+12} ${y-h+3.5} L ${x+1} ${y-h+9} Z" fill="${color}"/>`;
 }
 
-// ── DISREPAIR ──────────────────────────────────────────────────────────────
-// A building that has been let go must be obviously let go. A duller colour is
-// not enough — at a glance a dull building just looks like a different
-// building. So neglect adds THINGS: boards come loose, weeds come up, and a
-// warning pip sits over it. All of it comes off, instantly, when you log.
-function disrepair(c, r, cond, h, w = 1, d = 1) {
-  if (cond > 0.66) return "";
-  const [x, y] = centre(c, r, w, d);
-  const bad = 1 - cond;            // 0 fine .. 1 derelict
-  let s = "";
-  // weeds creeping over the footprint
-  // The ring of weeds has to follow the FOOTPRINT. A fixed radius of 20 put
-  // them on the roof of anything bigger than one tile, so a neglected dojo grew
-  // grass out of its tiles.
-  const rx = ((w + d) * (TW/2)) / 2 * 0.86, ry = rx * 0.5;
-  const weeds = Math.round(bad * 6) + (w + d > 2 ? 2 : 0);
-  for (let i = 0; i < weeds; i++) {
-    const a = (i * 2.399) % (Math.PI * 2);
-    const wx = x + Math.cos(a) * rx, wy = y + Math.sin(a) * ry + 3;
-    s += `<path d="M ${wx} ${wy} q 1.5 -5 0.5 -8 M ${wx} ${wy} q -2 -4 -3 -6.5" `
-      + `stroke="#6d8a3f" stroke-width="1.6" fill="none" stroke-linecap="round" opacity="0.85"/>`;
-  }
-  // a board hanging loose off the near wall
-  if (bad > 0.45) {
-    const bx = x - rx * 0.34;
-    s += `<polygon points="${bx-6},${y-h*0.42} ${bx+2},${y-h*0.49} ${bx+3},${y-h*0.27} ${bx-5},${y-h*0.20}" `
-      + `fill="#6b5436" transform="rotate(14 ${bx} ${y - h*0.36})"/>`;
-  }
-  // and a pip, so you can find it without hunting
-  if (bad > 0.33) {
-    s += `<circle cx="${x}" cy="${y - h - 13}" r="7.5" fill="#1a1115" stroke="#ff6b4a" stroke-width="1.6"/>`;
-    s += `<rect x="${x-1}" y="${y-h-17}" width="2" height="5.5" rx="1" fill="#ff6b4a"/>`;
-    s += `<circle cx="${x}" cy="${y-h-9.6}" r="1.2" fill="#ff6b4a"/>`;
-  }
-  return s;
-}
-
-// ── GROUND ─────────────────────────────────────────────────────────────────
-// Environment tiers: the ground itself improves as the village is kept up.
-const GROUND = [
-  { name:"DUST",   base:"#6e6150", alt:"#655a4b" },
-  { name:"SCRUB",  base:"#5f6b4a", alt:"#586343" },
-  { name:"GRASS",  base:"#4f7a45", alt:"#487040" },
-  { name:"GARDEN", base:"#47854a", alt:"#3f7b44" },
-  { name:"STONE",  base:"#5c7f52", alt:"#6d7a63" },
-];
-
 const VB = {};
 
 // ── A PORTRAIT OF ONE BUILDING ─────────────────────────────────────────────
@@ -1299,103 +1297,6 @@ const VILLAGE_TYPES = [
 
 const VILLAGE_TYPE_IDS = VILLAGE_TYPES.map(t=>t.id);
 
-// ── THE GROUND PLAN ────────────────────────────────────────────────────────
-// Buildings claim the cells under them, so two can never share ground. Plots
-// are handed out in rings from the tower outward: the first missions land in
-// the middle, so a village with four buildings looks like a village rather
-// than four sheds scattered over a field.
-const VILLAGE_COLS = 17, VILLAGE_ROWS = 17;
-
-const VILLAGE_CENTRE = { c: 7, r: 7 };        // where the Hokage Tower stands
-
-function footprintCells(c, r, w, d) {
-  const out = [];
-  for (let i = 0; i < w; i++) for (let j = 0; j < d; j++) out.push((c+i) + "," + (r+j));
-  return out;
-}
-
-// A building claims a ring of ground around itself as well. The footprint alone
-// is not enough: roofs overhang their walls in this projection, so two
-// buildings on touching tiles have their roofs run into each other and the
-// village reads as one dark heap. The halo is claimed but never drawn.
-function haloCells(c, r, w, d) {
-  const out = [];
-  for (let i = -1; i <= w; i++) for (let j = -1; j <= d; j++) out.push((c+i) + "," + (r+j));
-  return out;
-}
-
-// Can a footprint of this type sit here? The halo is honoured so roofs cannot
-// run into each other, and `skipId` lets a building be checked against the
-// village minus itself, which is what moving one needs.
-function canPlace(village, typeId, c, r, skipId) {
-  const t = villageType(typeId);
-  if (!Number.isFinite(c) || !Number.isFinite(r)) return false;
-  if (c < 0 || r < 0 || c + t.w > VILLAGE_COLS || r + t.d > VILLAGE_ROWS) return false;
-  const taken = new Set(haloCells(VILLAGE_CENTRE.c, VILLAGE_CENTRE.r, 2, 2));
-  for (const b of village || []) {
-    if (skipId && b.id === skipId) continue;
-    const bt = villageType(b.type);
-    for (const k of haloCells(b.c, b.r, bt.w, bt.d)) taken.add(k);
-  }
-  return footprintCells(c, r, t.w, t.d).every(k => !taken.has(k));
-}
-
-// The first free spot for a type, walking out from the tower. Used by the
-// build sheet to say whether there is room at all.
-function firstFreeSpot(village, typeId) {
-  const hit = SPIRAL.find(([c, r]) => canPlace(village, typeId, c, r));
-  return hit ? { c: hit[0], r: hit[1] } : null;
-}
-
-function placeBuilding(village, typeId, c, r) {
-  const id = "vb" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  return [...(village || []), { id, type: typeId, c, r, xp: 0 }];
-}
-
-function moveBuilding(village, id, c, r) {
-  return (village || []).map(b => b.id === id ? { ...b, c, r } : b);
-}
-
-function removeBuilding(village, id) {
-  return (village || []).filter(b => b.id !== id);
-}
-
-// ── PLACED BUILDINGS ───────────────────────────────────────────────────────
-// Buildings used to be conjured from the missions: every mission got one
-// whether you wanted it or not, which is how you end up looking at twenty
-// buildings you never asked for. Now a building is a THING YOU PUT DOWN, and a
-// mission is assigned to one afterwards. The village starts empty.
-//
-// A building lives in data.village as { id, type, c, r }. A mission points at
-// one by buildingId. A mission with no buildingId simply is not in the village
-// yet, which is a perfectly good state to be in.
-function villageCellMap(village) {
-  const m = new Map();
-  for (const b of village || []) {
-    const t = villageType(b.type);
-    for (const k of footprintCells(b.c, b.r, t.w, t.d)) m.set(k, b.id);
-  }
-  return m;
-}
-
-// Screen point -> tile. This MUST be the exact inverse of centre(c,r,1,1),
-// which is where everything is actually drawn. It wasn't: it inverted the
-// tile's anchor instead, which is half a tile higher. Every tap therefore
-// landed one plot down and one plot right of where you touched, so putting a
-// building where you wanted it was guesswork and most taps came back "no room
-// there" because they were testing a neighbour's ground.
-//
-//   centre(c, r, 1, 1) === [ (c-r)*TW/2 + TW/2, (c+r)*TH/2 + TH ]
-//
-// so the two lines below are that, rearranged. The round-trip is asserted for
-// every tile on the board in the sprite suite — if these two ever drift apart
-// again, that test goes red instead of the village quietly misbehaving.
-function tileAtPoint(X, Y) {
-  const u = (X - TW/2) / (TW/2);       // c - r
-  const v = (Y - TH) / (TH/2);         // c + r
-  return { c: Math.round((u + v) / 2), r: Math.round((v - u) / 2) };
-}
-
 // 1.0 the day you log, falling away over a week of silence. Weekly missions are
 // judged on their own clock, or every one of them would look derelict by Friday.
 function villageCondition(daysSince, graceDays) {
@@ -1404,6 +1305,20 @@ function villageCondition(daysSince, graceDays) {
   if (d <= g) return 1;
   return Math.max(0, 1 - (d - g) / 6);
 }
+
+// Which building a mission gets if you never choose one. Guessing from the name
+// is better than dropping everything into one shed, and you can always move it.
+const VILLAGE_GUESS = [
+  [/gym|lift|weight|workout|train|run|cardio|exercise|push|squat|ab\b/i, "dojo"],
+  [/read|book|page|study|learn|course|class|lecture|revis/i,             "library"],
+  [/apply|applicat|job|resume|cv|outreach|cold|email|invoice|admin/i,    "mine"],
+  [/sleep|bed|water|eat|meal|cook|vitamin|stretch|walk|hygiene|teeth/i,  "hospital"],
+  [/rest|relax|game|watch|scroll|youtube|instagram|clash|tv/i,           "onsen"],
+  [/code|build|project|write|draw|design|practice|guitar|music/i,        "academy"],
+  [/clean|tidy|laundry|dish|chore|fix|repair|house/i,                    "carpenter"],
+  [/family|call|mom|dad|wife|kid|son|daughter|friend/i,                  "compound"],
+  [/pray|meditat|journal|gratitude|reflect/i,                            "shrine"],
+];
 
 function guessVillageType(task) {
   if (!task) return "spring";
@@ -1501,105 +1416,6 @@ function loadSprite(url, onDone) {
   img.src = url;
 }
 
-// One sprite, placed so its plot sits exactly on the footprint it belongs to.
-// The plot is scaled to the footprint's own width rather than to the image's,
-// which is what lets sprites of different proportions share one grid.
-// How tall a plot's diamond is as a fraction of its sprite, taken from the
-// ground tile and applied to every sprite, since they all come from the same
-// generator at the same angle.
-//
-// This is the whole reason the sprites are scaled on each axis separately. The
-// art's tile is 248 x 136, which is not the 2:1 the grid is built on. Scaling
-// it to fit by width alone left every tile about three pixels too tall, so the
-// ground did not tessellate and the field read as a quilt of separate squares
-// with seams of earth showing between them.
-const PLOT_TH_FALLBACK = 136 / 256;
-
-function plotTh() {
-  const g = spriteInfo(GROUND_SPRITE);
-  return (g && !g.missing && g.th > 0.05) ? g.th : PLOT_TH_FALLBACK;
-}
-
-function spriteTag(url, c, r, w, d) {
-  const m = spriteInfo(url);
-  if (!m || m.missing || !(m.tw > 0)) return "";
-  const [cx, cy] = centre(c, r, w, d);
-  const span = w + d;
-  const W = (span * (TW / 2)) / m.tw;      // plot exactly as wide as the footprint
-  const H = (span * (TH / 2)) / plotTh();  // and exactly as tall
-  const x = cx - m.ax * W, y = cy - m.ay * H;
-  return `<image href="${url}" x="${x.toFixed(2)}" y="${y.toFixed(2)}" `
-    + `width="${W.toFixed(2)}" height="${H.toFixed(2)}" `
-    + `preserveAspectRatio="none" `
-    + `style="image-rendering:pixelated;image-rendering:crisp-edges"/>`;
-}
-
-// ── DRAWING THE WHOLE THING ────────────────────────────────────────────────
-function villageSvg(buildings, tier, opts) {
-  const o = opts || {};
-  const g = GROUND[Math.max(0, Math.min(GROUND.length-1, tier))];
-  let out = "";
-  // The ground. With a pixel tile it is painted back to front like everything
-  // else, because the tile carries soil below it: drawn row by row instead,
-  // a tile's earth sits on top of the grass in front of it. The soil is also
-  // what gives the map an edge — past the last row you see the side of the
-  // island rather than the field simply stopping.
-  const groundArt = spriteInfo(GROUND_SPRITE);
-  const cells = [];
-  for (let r = 0; r < VILLAGE_ROWS; r++) for (let c = 0; c < VILLAGE_COLS; c++) cells.push([c, r]);
-  cells.sort((a, b) => (a[0] + a[1]) - (b[0] + b[1]));
-  for (const [c, r] of cells) {
-    if (groundArt && !groundArt.missing) { out += spriteTag(GROUND_SPRITE, c, r, 1, 1); continue; }
-    const fill = (c + r) % 2 === 0 ? g.base : g.alt;
-    out += `<path d="${tilePath(c,r)}" fill="${fill}" stroke="${isoShade(fill,-7)}" stroke-width="0.5"/>`;
-  }
-  // Painted back to front, so nearer buildings overlap farther ones. Without
-  // this the village looks like cut-outs pasted in whatever order.
-  // Normalised ONCE, here, rather than in twenty recipes — and before anything
-  // is drawn, so the drawing and the marker over it cannot disagree. The whole
-  // village is a single SVG string: one recipe throwing on a stray level takes
-  // down the entire scene rather than one building, and a level of 0 left the
-  // tower with no storeys and no roof to put on them.
-  const sorted = [...buildings]
-    .map(b => ({
-      ...b,
-      lv: Math.max(1, Math.min(5, Math.round(Number(b.lv)) || 1)),
-      cond: Number.isFinite(Number(b.cond))
-        ? Math.max(0, Math.min(1, Number(b.cond))) : 1,
-      h: Number.isFinite(Number(b.h)) ? Math.max(0, Number(b.h)) : 24,
-      w: Math.max(1, Math.round(Number(b.w)) || 1),
-      d: Math.max(1, Math.round(Number(b.d)) || 1),
-      accent: /^#[0-9a-f]{6}$/i.test(b.accent) ? b.accent : "#ffb020",
-    }))
-    .sort((a,b)=>(a.c+a.r)-(b.c+b.r));
-  for (const b of sorted) {
-    // Pixel art if this type and level have a drawing, the generated vector
-    // art otherwise. The two look nothing alike side by side, which is the
-    // point: it is obvious which buildings are still waiting for art.
-    const art = spriteTag(spriteUrl(b.type, b.lv), b.c, b.r, b.w, b.d);
-    if (art) {
-      out += art;
-      // The weeds are drawn in the vector style and would sit oddly on a
-      // painted plot, so a sprite building shows neglect by fading instead.
-      continue;
-    }
-    const fn = VB[b.type] || VB.spring;
-    try {
-      out += fn(b.c, b.r, b.lv, b.cond);
-      out += disrepair(b.c, b.r, b.cond, b.h, b.w, b.d);
-    } catch { /* one building missing beats a blank village */ }
-  }
-  for (const b of sorted) {
-      if (b.noPip) continue;
-    // The tower wears its emblem where the pip would go, so its pip sits higher.
-    const lift = b.type === "tower" ? 15 : 0;
-    try { out += pip(b.c, b.r, b.h + lift, b.lv, b.accent, b.due, b.w, b.d); } catch {}
-  }
-  const minX = sx(0, VILLAGE_ROWS-1) - 24, maxX = sx(VILLAGE_COLS-1, 0) + TW + 24;
-  const minY = -80, maxY = sy(VILLAGE_COLS-1, VILLAGE_ROWS-1) + TH + 26;
-  return { svg: out, box: { minX, minY, w: maxX-minX, h: maxY-minY } };
-}
-
 // One building's picture, wherever the app wants to show it off the field:
 // the pixel art if this type and level have any, the drawn portrait if not.
 // Both paths exist for every building, so the ladder in the sheet always
@@ -1623,6 +1439,58 @@ function BuildingArt({ typeId, lv, cond, height, dim }) {
       dangerouslySetInnerHTML={{ __html: art.svg }}/>
   );
 }
+// A diamond, as an SVG path, centred on the tile's top-left anchor.
+function tilePath(c, r) {
+  const x = sx(c, r), y = sy(c, r);
+  return `M ${x} ${y + TH/2} L ${x + TW/2} ${y} L ${x + TW} ${y + TH/2} L ${x + TW/2} ${y + TH} Z`;
+}
+
+// ── DISREPAIR ──────────────────────────────────────────────────────────────
+// A building that has been let go must be obviously let go. A duller colour is
+// not enough — at a glance a dull building just looks like a different
+// building. So neglect adds THINGS: boards come loose, weeds come up, and a
+// warning pip sits over it. All of it comes off, instantly, when you log.
+function disrepair(c, r, cond, h, w = 1, d = 1) {
+  if (cond > 0.66) return "";
+  const [x, y] = centre(c, r, w, d);
+  const bad = 1 - cond;            // 0 fine .. 1 derelict
+  let s = "";
+  // weeds creeping over the footprint
+  // The ring of weeds has to follow the FOOTPRINT. A fixed radius of 20 put
+  // them on the roof of anything bigger than one tile, so a neglected dojo grew
+  // grass out of its tiles.
+  const rx = ((w + d) * (TW/2)) / 2 * 0.86, ry = rx * 0.5;
+  const weeds = Math.round(bad * 6) + (w + d > 2 ? 2 : 0);
+  for (let i = 0; i < weeds; i++) {
+    const a = (i * 2.399) % (Math.PI * 2);
+    const wx = x + Math.cos(a) * rx, wy = y + Math.sin(a) * ry + 3;
+    s += `<path d="M ${wx} ${wy} q 1.5 -5 0.5 -8 M ${wx} ${wy} q -2 -4 -3 -6.5" `
+      + `stroke="#6d8a3f" stroke-width="1.6" fill="none" stroke-linecap="round" opacity="0.85"/>`;
+  }
+  // a board hanging loose off the near wall
+  if (bad > 0.45) {
+    const bx = x - rx * 0.34;
+    s += `<polygon points="${bx-6},${y-h*0.42} ${bx+2},${y-h*0.49} ${bx+3},${y-h*0.27} ${bx-5},${y-h*0.20}" `
+      + `fill="#6b5436" transform="rotate(14 ${bx} ${y - h*0.36})"/>`;
+  }
+  // and a pip, so you can find it without hunting
+  if (bad > 0.33) {
+    s += `<circle cx="${x}" cy="${y - h - 13}" r="7.5" fill="#1a1115" stroke="#ff6b4a" stroke-width="1.6"/>`;
+    s += `<rect x="${x-1}" y="${y-h-17}" width="2" height="5.5" rx="1" fill="#ff6b4a"/>`;
+    s += `<circle cx="${x}" cy="${y-h-9.6}" r="1.2" fill="#ff6b4a"/>`;
+  }
+  return s;
+}
+
+// ── GROUND ─────────────────────────────────────────────────────────────────
+// Environment tiers: the ground itself improves as the village is kept up.
+const GROUND = [
+  { name:"DUST",   base:"#6e6150", alt:"#655a4b" },
+  { name:"SCRUB",  base:"#5f6b4a", alt:"#586343" },
+  { name:"GRASS",  base:"#4f7a45", alt:"#487040" },
+  { name:"GARDEN", base:"#47854a", alt:"#3f7b44" },
+  { name:"STONE",  base:"#5c7f52", alt:"#6d7a63" },
+];
 function PixelCharacter({ level, character, scale=7, previewAllGear=false, idle=false, cosmetics=null, pet=null }) {
   const cz = character || DEFAULT_CHARACTER;
   const eq = previewAllGear ? DEFAULT_EQUIPPED : (cz.equipped || DEFAULT_EQUIPPED);
@@ -2467,395 +2335,149 @@ function dayView(data, dk) {
   return { all: sorted, done, open, owed,
            pct: sorted.length ? Math.round((done.length / sorted.length) * 100) : 0 };
 }
-// ── ONE BUILDING, OPENED ───────────────────────────────────────────────────
-// Tapping a building has to answer four questions without being asked:
-// what is this, what is in it, how far along is it, and what do I do now.
-// The old sheet answered the first and buried the rest.
+// ── A FULL-SCREEN LAYER ────────────────────────────────────────────────────
+// What is left of the old building sheet: the one piece worth keeping, which
+// is seeing a level you have not reached at the size it deserves.
 
-function Sheet({ children, onClose, title, sub }) {
+function FullScreen({ children, onClose, tint }) {
   return (
-    <div onClick={onClose}
-      style={{ position:"fixed", inset:0, zIndex:60, background:"rgba(6,8,12,0.72)",
-        backdropFilter:"blur(6px)", WebkitBackdropFilter:"blur(6px)",
-        display:"flex", alignItems:"flex-end" }}>
-      <div onClick={(e)=>e.stopPropagation()}
-        style={{ width:"100%", maxHeight:"88%", overflowY:"auto",
-          background:INK_SOFT, borderTopLeftRadius:22, borderTopRightRadius:22,
-          borderTop:`1px solid ${LINE}`, paddingBottom:"env(safe-area-inset-bottom, 0px)" }}>
-        {/* the grab handle, so it reads as something you can pull down */}
-        <div style={{ display:"flex", justifyContent:"center", padding:"9px 0 3px" }}>
-          <div style={{ width:38, height:4, borderRadius:2,
-            background:"rgba(243,236,224,0.25)" }}/>
-        </div>
-        <div style={{ padding:"6px 18px 18px" }}>
-          {title && (
-            <div style={{ marginBottom:4 }}>
-              <div style={S.title}>{title}</div>
-              {sub && <div style={{ ...S.label, marginTop:4 }}>{sub}</div>}
-            </div>
-          )}
-          {children}
-        </div>
-      </div>
+    <div style={{ position:"fixed", inset:0, zIndex:60, background: tint || BG,
+      display:"flex", flexDirection:"column", transition:"background .45s" }}>
+      <button onClick={onClose}
+        style={{ position:"absolute", top:"calc(env(safe-area-inset-top, 0px) + 14px)",
+          right:14, zIndex:3, width:38, height:38, borderRadius:19,
+          background:"transparent", border:`1px solid ${HAIR}`, color:DIM,
+          fontSize:15, cursor:"pointer" }}>{"\u2715"}</button>
+      {children}
     </div>
   );
 }
 
-// The ladder of five, with the one you are on marked and the rest shown for
-// what they are. Tapping any of them opens it full size, including the ones
-// you have not reached — you cannot want something you have never seen.
-function LevelLadder({ typeId, lv, cond, onPeek }) {
-  return (
-    <div style={{ display:"flex", gap:5, marginBottom:10 }}>
-      {[1,2,3,4,5].map(L => {
-        const here = L === lv, got = L <= lv;
-        return (
-          <div key={L} onClick={()=>onPeek(L)}
-            style={{ flex:1, minWidth:0, cursor:"pointer", borderRadius:11,
-              overflow:"hidden", opacity: got ? 1 : 0.4,
-              background: here ? "rgba(232,181,77,0.12)" : "rgba(0,0,0,0.3)",
-              border:`1px solid ${here ? GOLD : LINE}` }}>
-            <BuildingArt typeId={typeId} lv={L} cond={here ? cond : 1}
-              height={50} dim={!got}/>
-            <div style={{ textAlign:"center", padding:"3px 0 4px", fontSize:8,
-              fontWeight:900, letterSpacing:0.5, borderTop:`1px solid ${LINE}`,
-              color: here ? GOLD : got ? PAPER_D : PAPER_F }}>
-              {here ? "NOW" : L}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function BuildingSheet({ data, update, dk, buildingId, onClose, onMove, onAssign }) {
-  const [peek, setPeek] = useState(null);
-  const plan = useMemo(()=>planVillage(data, dk), [data, dk]);
-  const b = plan.placed.find(x => x.id === buildingId);
-  if (!b) return null;
-  const ty = b.ty;
-  const band = b.band;
-  const maxed = band.lv >= 5;
-  // What a full day in this building is worth, which is what turns "400 XP"
-  // into "about three weeks".
-  const perDay = b.earns;
-  const daysLeft = perDay > 0 && band.need > 0 ? Math.ceil(band.need / perDay) : null;
-
-  return (
-    <>
-      <Sheet onClose={onClose} title={ty.label}
-        sub={`Level ${band.lv} of 5 · ${band.xp} XP banked`}>
-
-        <LevelLadder typeId={ty.id} lv={band.lv} cond={b.cond} onPeek={setPeek}/>
-
-        {/* WHAT IT TAKES — stated the way Deepstash states it: the gap, in the
-            unit you actually earn, not a percentage. */}
-        <div style={{ ...S.panel, padding:"13px 15px", marginBottom:12,
-          borderColor: maxed ? LINE : "rgba(232,181,77,0.4)",
-          background: maxed ? "rgba(255,255,255,0.03)" : "rgba(232,181,77,0.08)" }}>
-          {maxed ? (
-            <div style={S.body}>
-              Nothing above this. The XP still goes in, and a long run of missed
-              days can still bring it back down.
-            </div>
-          ) : (
-            <>
-              <div style={{ ...S.label, marginBottom:5 }}>To reach level {band.lv + 1}</div>
-              <div style={{ fontSize:22, fontWeight:900, color:PAPER, lineHeight:1 }}>
-                {band.need} <span style={{ fontSize:13, color:GOLD }}>more XP</span>
-              </div>
-              <div style={{ height:7, background:"rgba(0,0,0,0.45)", borderRadius:4,
-                overflow:"hidden", margin:"10px 0 6px" }}>
-                <div style={{ height:"100%", width:`${band.pct}%`, borderRadius:4,
-                  background:`linear-gradient(90deg,${LACQUER},${GOLD})`,
-                  transition:"width .5s" }}/>
-              </div>
-              <div style={{ fontSize:10.5, fontWeight:800, color:PAPER_F }}>
-                {band.xp} of {band.to} XP
-                {daysLeft != null ? ` · about ${daysLeft} day${daysLeft===1?"":"s"} at this rate`
-                  : perDay === 0 ? " · nothing due here today" : ""}
-              </div>
-            </>
-          )}
-        </div>
-
-        {/* WHAT IS IN IT — every mission, each with its own way to log it. */}
-        <div style={{ ...S.label, marginBottom:7 }}>
-          {b.housed.length === 0 ? "Nothing assigned yet"
-            : `${b.housed.length} mission${b.housed.length===1?"":"s"} here`}
-        </div>
-        {b.housed.map(t => (
-          <MissionRow key={t.id} task={t} data={data} update={update} dk={dk}
-            accent={ty.accent}/>
-        ))}
-        {b.housed.length === 0 && (
-          <div style={{ ...S.panel, padding:"15px 16px", marginBottom:10 }}>
-            <div style={S.body}>
-              An empty building does not grow. Put a mission in it and the XP
-              you earn starts banking here.
-            </div>
-          </div>
-        )}
-
-        <div style={{ display:"flex", gap:8, marginTop:14 }}>
-          <button onClick={()=>onAssign(b.id)} style={{ ...S.btn, flex:1 }}>
-            ASSIGN MISSIONS
-          </button>
-          <button onClick={()=>onMove(b.id)} style={{ ...S.ghost, flexShrink:0 }}>
-            MOVE
-          </button>
-        </div>
-        <button
-          onClick={()=>{ if (confirm("Take this building down? The missions in it stay.")) {
-            update({ ...data, village: removeBuilding(data.village, b.id),
-              tasks: data.tasks.map(t => t.buildingId === b.id ? { ...t, buildingId:null } : t) });
-            onClose();
-          } }}
-          style={{ ...S.ghost, width:"100%", marginTop:8, color:PAPER_F,
-            fontSize:11.5 }}>
-          TAKE IT DOWN
-        </button>
-      </Sheet>
-
-      {peek != null && (
-        <LevelPeek typeId={ty.id} lv={peek} label={ty.label} onClose={()=>setPeek(null)}/>
-      )}
-    </>
-  );
-}
-
-// One level, full size. A greyed 50px thumbnail is enough to say "it gets
-// bigger" and nowhere near enough to make anyone want it.
+// One level, as big as the screen allows. A 44px thumbnail says "it gets
+// bigger"; it does not make anybody want it.
 function LevelPeek({ typeId, lv, label, onClose }) {
   const need = BUILD_XP[Math.max(1, Math.min(5, lv)) - 1];
   return (
-    <div onClick={onClose}
-      style={{ position:"fixed", inset:0, zIndex:80, background:"rgba(6,8,12,0.92)",
-        backdropFilter:"blur(10px)", WebkitBackdropFilter:"blur(10px)",
-        display:"flex", alignItems:"center", justifyContent:"center", padding:20 }}>
-      <div onClick={(e)=>e.stopPropagation()}
-        style={{ ...S.panel, width:"100%", maxWidth:380, overflow:"hidden" }}>
-        <div style={{ padding:"16px 18px 10px", textAlign:"center" }}>
-          <div style={{ fontSize:19, fontWeight:900, color:PAPER }}>{label}</div>
-          <div style={{ fontSize:11, fontWeight:900, letterSpacing:1.1, color:GOLD,
-            marginTop:3 }}>LEVEL {lv}{lv === 5 ? " · MAX" : ""}</div>
+    <FullScreen onClose={onClose}>
+      <div style={{ flex:1, display:"flex", flexDirection:"column",
+        alignItems:"center", justifyContent:"center", padding:"30px 22px" }}>
+        <div style={{ ...T.mono(10, ACCENT), marginBottom:6 }}>
+          Level {lv}{lv === 5 ? " · max" : ""}
         </div>
-        <div style={{ background:"rgba(0,0,0,0.3)", borderTop:`1px solid ${LINE}`,
-          borderBottom:`1px solid ${LINE}` }}>
-          <BuildingArt typeId={typeId} lv={lv} cond={1} height={250}/>
+        <div style={{ ...T.display(24), marginBottom:4 }}>{label}</div>
+        <div style={{ flex:"0 1 auto", margin:"20px 0", width:"100%" }}>
+          <BuildingArt typeId={typeId} lv={lv} cond={1} height={320}/>
         </div>
-        <div style={{ padding:"13px 18px 16px", textAlign:"center" }}>
-          <div style={{ ...S.body }}>
-            {need === 0 ? "What it looks like the day you build it."
-              : `Reached at ${need} XP banked into this building.`}
-          </div>
-          <button onClick={onClose} style={{ ...S.ghost, width:"100%", marginTop:12 }}>
-            CLOSE
-          </button>
+        <div style={{ ...T.mono(10, DIM), textAlign:"center", maxWidth:280,
+          lineHeight:1.8 }}>
+          {need === 0 ? "What it looks like the day you build it"
+            : `Reached at ${need} XP banked here`}
         </div>
       </div>
-    </div>
-  );
-}
-
-// A mission, anywhere it appears. One component, so a mission logged from a
-// building and the same mission logged from the list cannot behave differently.
-function MissionRow({ task, data, update, dk, accent }) {
-  const g = gradeOf(task.importance);
-  const reps = getReps(task, dk), target = task.targetReps || 1;
-  const sched = isScheduledOn(task, dk);
-  const won = task.vice ? reps === 0 : reps >= target;
-  return (
-    <div style={{ ...S.panel, padding:"11px 12px", marginBottom:8,
-      display:"flex", alignItems:"center", gap:12,
-      borderColor: won ? "rgba(95,191,132,0.35)" : LINE }}>
-      {sched ? (
-        task.vice ? (
-          <button onClick={()=>update(logSlip(data, task.id, dk))}
-            style={{ width:54, height:54, flexShrink:0, borderRadius:27,
-              border:`2px solid ${won ? JADE : EMBER}`, cursor:"pointer",
-              background: won ? "rgba(95,191,132,0.12)" : "rgba(255,122,77,0.14)",
-              color: won ? JADE : EMBER, fontSize:10, fontWeight:900,
-              lineHeight:1.15 }}>
-            {won ? "HELD" : "SLIPPED"}
-          </button>
-        ) : (
-          <HoldRing color={accent || GOLD} checkColor="#fff"
-            trackColor="rgba(243,236,224,0.18)" size={54}
-            reps={reps} target={target} icon={task.icon || null}
-            signs={0} taskId={task.id}
-            onComplete={()=>update(logMission(data, task.id, dk, 1))}
-            onShortTap={()=>{}}/>
-        )
-      ) : (
-        <div style={{ width:54, textAlign:"center", fontSize:9, fontWeight:900,
-          color:PAPER_F, lineHeight:1.3 }}>REST<br/>DAY</div>
-      )}
-      <div style={{ flex:1, minWidth:0 }}>
-        <div style={{ fontSize:14, fontWeight:900, color:PAPER, lineHeight:1.25 }}>
-          {task.name}
-        </div>
-        <div style={{ fontSize:10, fontWeight:800, marginTop:3,
-          color: !sched ? PAPER_F : won ? JADE : EMBER }}>
-          {!sched ? "Not due today"
-            : won ? (task.vice ? "Held today" : "Done today")
-            : (task.vice ? "Slipped today" : "Not done today")}
-        </div>
-        <div style={{ fontSize:9.5, fontWeight:800, color:PAPER_F, marginTop:2 }}>
-          <span style={{ color:g.color }}>{g.key}</span>
-          {" · "}{g.xp} XP{target > 1 ? ` · ${reps} of ${target}` : ""}
-        </div>
-      </div>
-    </div>
+    </FullScreen>
   );
 }
 // ── PUTTING SOMETHING UP ───────────────────────────────────────────────────
-// Pick a building, then tap the ground. Two steps, and the second one shows
-// you where it will land before you commit, because the old version made you
-// guess and then told you no.
+// Pick one, then tap the ground. The catalogue is a list of buildings, drawn
+// large, because a 44px thumbnail of a building you have never seen is not a
+// choice — it is a guess.
 
-function BuildShop({ data, onPick, onClose }) {
+function Pane({ children, onClose, title, sub }) {
   return (
-    <Sheet onClose={onClose} title="Build" sub="Pick one, then tap the ground">
-      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:9 }}>
-        {VILLAGE_TYPES.map(ty => (
-          <div key={ty.id} onClick={()=>onPick(ty.id)}
-            style={{ ...S.panel, overflow:"hidden", cursor:"pointer" }}>
-            <div style={{ background:"rgba(0,0,0,0.26)" }}>
-              <BuildingArt typeId={ty.id} lv={1} cond={1} height={86}/>
-            </div>
-            <div style={{ padding:"9px 11px 11px", borderTop:`1px solid ${LINE}` }}>
-              <div style={{ fontSize:13, fontWeight:900, color:PAPER }}>{ty.label}</div>
-              <div style={{ fontSize:9.5, fontWeight:700, color:PAPER_F,
-                marginTop:3, lineHeight:1.4 }}>{ty.blurb}</div>
-              <div style={{ ...S.label, marginTop:6, color:PAPER_F }}>
-                {ty.w}×{ty.d} plot
-              </div>
-            </div>
-          </div>
-        ))}
+    <div onClick={onClose}
+      style={{ position:"fixed", inset:0, zIndex:62, background:"rgba(8,8,10,0.86)",
+        backdropFilter:"blur(8px)", WebkitBackdropFilter:"blur(8px)",
+        display:"flex", alignItems:"flex-end" }}>
+      <div onClick={(e)=>e.stopPropagation()}
+        style={{ width:"100%", maxHeight:"90%", overflowY:"auto", background:BG,
+          borderTop:`1px solid ${HAIR}`, borderTopLeftRadius:26,
+          borderTopRightRadius:26,
+          paddingBottom:"calc(env(safe-area-inset-bottom, 0px) + 16px)" }}>
+        <div style={{ display:"flex", justifyContent:"center", padding:"11px 0 2px" }}>
+          <div style={{ width:36, height:4, borderRadius:2, background:HAIR }}/>
+        </div>
+        <div style={{ padding:"14px 20px 10px" }}>
+          {title && <div style={T.display(22)}>{title}</div>}
+          {sub && <div style={{ ...T.mono(10), marginTop:7 }}>{sub}</div>}
+        </div>
+        <div style={{ padding:"0 20px" }}>{children}</div>
       </div>
-    </Sheet>
+    </div>
   );
 }
 
-// Which missions live in a building. A mission can only be in one place, so
-// picking it here takes it out of wherever it was.
+function BuildShop({ data, onPick, onClose }) {
+  return (
+    <Pane onClose={onClose} title="New area"
+      sub="A part of your life, with a building that grows">
+      {VILLAGE_TYPES.map(ty => (
+        <div key={ty.id} onClick={()=>onPick(ty.id)}
+          style={{ borderBottom:`1px solid ${HAIR}`, padding:"14px 0",
+            display:"flex", alignItems:"center", gap:16, cursor:"pointer" }}>
+          <div style={{ width:84, flexShrink:0 }}>
+            <BuildingArt typeId={ty.id} lv={1} cond={1} height={66}/>
+          </div>
+          <div style={{ flex:1, minWidth:0 }}>
+            <div style={{ fontFamily:FONT, fontSize:15, fontWeight:900,
+              letterSpacing:0.4, color:SOLID }}>{ty.label}</div>
+            <div style={{ ...T.body, fontSize:12, marginTop:3 }}>{ty.blurb}</div>
+            <div style={{ ...T.mono(9), marginTop:6 }}>{ty.w} by {ty.d} plot</div>
+          </div>
+        </div>
+      ))}
+    </Pane>
+  );
+}
+
 function AssignSheet({ data, update, buildingId, onClose }) {
   const b = (data.village || []).find(x => x.id === buildingId);
   if (!b) return null;
   const ty = villageType(b.type);
-  const toggle = (t) => {
-    update({ ...data, tasks: data.tasks.map(x => x.id !== t.id ? x
-      : { ...x, buildingId: x.buildingId === buildingId ? null : buildingId }) });
-  };
+  const toggle = (t) => update({ ...data, tasks: data.tasks.map(x => x.id !== t.id ? x
+    : { ...x, buildingId: x.buildingId === buildingId ? null : buildingId }) });
   const homeOf = (t) => {
-    if (!t.buildingId) return null;
+    if (!t.buildingId || t.buildingId === buildingId) return null;
     const h = (data.village || []).find(v => v.id === t.buildingId);
     return h ? villageType(h.type).label : null;
   };
   return (
-    <Sheet onClose={onClose} title={`Missions in the ${ty.label}`}
+    <Pane onClose={onClose} title={ty.label}
       sub="A mission lives in one building at a time">
       {data.tasks.length === 0 && (
-        <div style={{ ...S.panel, padding:"15px 16px" }}>
-          <div style={S.body}>No missions yet. Add some on the Missions tab.</div>
+        <div style={{ ...T.body, padding:"20px 0" }}>
+          No missions yet. Add some on the Missions tab.
         </div>
       )}
       {data.tasks.map(t => {
         const here = t.buildingId === buildingId;
-        const elsewhere = !here && homeOf(t);
+        const away = homeOf(t);
         const g = gradeOf(t.importance);
         return (
-          <div key={t.id} onClick={()=>toggle(t)}
-            style={{ ...S.panel, padding:"11px 13px", marginBottom:7, cursor:"pointer",
-              display:"flex", alignItems:"center", gap:11,
-              borderColor: here ? GOLD : LINE,
-              background: here ? "rgba(232,181,77,0.09)" : INK_SOFT }}>
-            <div style={{ width:22, height:22, borderRadius:11, flexShrink:0,
-              border:`2px solid ${here ? GOLD : LINE}`,
-              background: here ? GOLD : "transparent",
+          <div key={t.id} onClick={()=>toggle(t)} style={{ ...ROW }}>
+            <div style={{ width:24, height:24, borderRadius:12, flexShrink:0,
+              border:`1.5px solid ${here ? ACCENT : HAIR}`,
+              background: here ? ACCENT : "transparent", color:"#15120a",
               display:"flex", alignItems:"center", justifyContent:"center",
-              color:INK, fontSize:13, fontWeight:900 }}>
-              {here ? "✓" : ""}
-            </div>
+              fontSize:13, fontWeight:900 }}>{here ? "\u2713" : ""}</div>
             <div style={{ flex:1, minWidth:0 }}>
-              <div style={{ fontSize:13.5, fontWeight:900, color:PAPER }}>{t.name}</div>
-              <div style={{ fontSize:9.5, fontWeight:800, marginTop:2, color:PAPER_F }}>
-                <span style={{ color:g.color }}>{g.key}</span>
-                {" · "}{g.xp} XP
-                {elsewhere ? ` · currently in the ${elsewhere}` : ""}
-              </div>
+              <div style={{ fontFamily:FONT, fontSize:14.5, fontWeight:700,
+                color: here ? SOLID : DIM }}>{t.name}</div>
+              {away && <div style={{ ...T.mono(9), marginTop:3 }}>In the {away}</div>}
             </div>
+            <div style={{ ...T.mono(10, g.color) }}>{g.key}</div>
           </div>
         );
       })}
-      <button onClick={onClose} style={{ ...S.btn, width:"100%", marginTop:10 }}>
-        DONE
+      <button onClick={onClose} style={{ ...BTN.outline, width:"100%", marginTop:20 }}>
+        Done
       </button>
-    </Sheet>
-  );
-}
-
-// The banner that sits over the field while you are placing or moving. It
-// says what you are doing and gives you a way out, which the old one did not.
-function PlacingBar({ label, ok, onCancel }) {
-  return (
-    <div style={{ position:"absolute", left:10, right:10, top:84, zIndex:6,
-      ...S.glass, padding:"11px 13px", display:"flex", alignItems:"center", gap:10,
-      borderColor: ok ? "rgba(95,191,132,0.5)" : "rgba(255,122,77,0.5)" }}>
-      <div style={{ flex:1, minWidth:0 }}>
-        <div style={{ fontSize:12.5, fontWeight:900, color: ok ? JADE : EMBER }}>
-          {label}
-        </div>
-        <div style={{ fontSize:10, fontWeight:700, color:PAPER_F, marginTop:2 }}>
-          Tap the ground to place it
-        </div>
-      </div>
-      <button onClick={onCancel} style={{ ...S.ghost, padding:"8px 13px",
-        fontSize:11 }}>CANCEL</button>
-    </div>
+    </Pane>
   );
 }
 // ── MISSIONS ───────────────────────────────────────────────────────────────
-// Not the daily log — that is the village. This is the list of what you
-// track: what it is worth, where it lives, and whether you have been doing it.
-// The week strip under each one comes from timespent's habit cards: seven
-// days at a glance says more than a streak number ever did.
-
-function WeekStrip({ task, dk }) {
-  const days = [];
-  for (let i = 6; i >= 0; i--) days.push(addDays(dk, -i));
-  const letters = ["S","M","T","W","T","F","S"];
-  return (
-    <div style={{ display:"flex", gap:4, marginTop:8 }}>
-      {days.map(d => {
-        const sched = isScheduledOn(task, d);
-        const won = task.vice ? getReps(task, d) === 0 : isCompletedOn(task, d);
-        const future = d > dk;
-        const dow = new Date(d + "T00:00:00").getDay();
-        return (
-          <div key={d} style={{ flex:1, textAlign:"center" }}>
-            <div style={{ height:22, borderRadius:6,
-              border:`1px solid ${!sched ? "rgba(243,236,224,0.10)"
-                : won ? JADE : "rgba(243,236,224,0.2)"}`,
-              background: !sched ? "transparent"
-                : won ? "rgba(95,191,132,0.22)" : "transparent",
-              display:"flex", alignItems:"center", justifyContent:"center",
-              fontSize:10, fontWeight:900,
-              color: won ? JADE : PAPER_F, opacity: future ? 0.35 : 1 }}>
-              {!sched ? "·" : won ? "✓" : ""}
-            </div>
-            <div style={{ fontSize:8, fontWeight:900, color:PAPER_F, marginTop:3 }}>
-              {letters[dow]}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
+// Not the daily log — that is the village. This is what you track. Hairlines
+// between rows, not cards inside cards, and the week underneath each one
+// because seven circles say more than a streak number ever did.
 
 function MissionsScreen({ data, update, dk, onEdit, onNew }) {
   const day = dayView(data, dk);
@@ -2864,41 +2486,32 @@ function MissionsScreen({ data, update, dk, onEdit, onNew }) {
 
   return (
     <div style={{ position:"absolute", inset:0, overflowY:"auto",
-      padding:"16px 14px 20px" }}>
-      <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between",
-        marginBottom:4 }}>
-        <div style={S.title}>Missions</div>
-        <button onClick={onNew} style={{ ...S.btn, padding:"10px 15px" }}>+ NEW</button>
-      </div>
-      <div style={{ ...S.body, marginBottom:14 }}>
-        {data.tasks.length} tracked · {day.all.length} on today
+      padding:"calc(env(safe-area-inset-top, 0px) + 22px) 20px 24px" }}>
+
+      {/* TODAY, AS ONE FIGURE — the only number worth shouting here */}
+      <div style={{ textAlign:"center", marginBottom:26 }}>
+        <div style={T.figure(72, day.open.length ? SOLID : ACCENT)}>
+          {day.done.length}<span style={{ fontSize:30, color:FAINT }}>/{day.all.length}</span>
+        </div>
+        <div style={{ ...T.mono(10), marginTop:10 }}>
+          {day.all.length === 0 ? "Nothing scheduled today"
+            : day.open.length === 0 ? "Everything done today"
+            : `${day.owed} XP still on the table`}
+        </div>
       </div>
 
-      {/* Today's progress, read the way Linktree reads a checklist: a bar and
-          a plain count, not a percentage nobody asked for. */}
-      {day.all.length > 0 && (
-        <div style={{ ...S.panel, padding:"13px 15px", marginBottom:14 }}>
-          <div style={{ display:"flex", justifyContent:"space-between",
-            alignItems:"baseline", marginBottom:8 }}>
-            <div style={{ ...S.label }}>Today</div>
-            <div style={{ fontSize:12, fontWeight:900, color: day.open.length ? PAPER : JADE }}>
-              {day.done.length}/{day.all.length}
-            </div>
-          </div>
-          <div style={{ height:7, background:"rgba(0,0,0,0.45)", borderRadius:4,
-            overflow:"hidden" }}>
-            <div style={{ height:"100%", width:`${day.pct}%`, borderRadius:4,
-              background: day.open.length
-                ? `linear-gradient(90deg,${LACQUER},${GOLD})` : JADE,
-              transition:"width .5s" }}/>
-          </div>
-        </div>
-      )}
+      <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between",
+        borderBottom:`1px solid ${HAIR}`, paddingBottom:12, marginBottom:4 }}>
+        <div style={T.display(20)}>Missions</div>
+        <button onClick={onNew} style={{ ...BTN.quiet, padding:"9px 17px" }}>
+          + New
+        </button>
+      </div>
 
       {data.tasks.length === 0 && (
-        <div style={{ ...S.panel, padding:"20px 18px", textAlign:"center" }}>
-          <div style={{ ...S.title, fontSize:16, marginBottom:6 }}>Nothing yet</div>
-          <div style={S.body}>
+        <div style={{ padding:"44px 0", textAlign:"center" }}>
+          <div style={{ ...T.display(18), marginBottom:10 }}>Nothing yet</div>
+          <div style={{ ...T.body, maxWidth:260, margin:"0 auto" }}>
             Add the first thing you want to keep doing. It becomes a building.
           </div>
         </div>
@@ -2910,29 +2523,30 @@ function MissionsScreen({ data, update, dk, onEdit, onNew }) {
         const streak = isWeekly(t) ? weeklyStreak(t) : getStreak(t);
         return (
           <div key={t.id} onClick={()=>onEdit(t.id)}
-            style={{ ...S.panel, padding:"13px 14px", marginBottom:9, cursor:"pointer" }}>
-            <div style={{ display:"flex", alignItems:"flex-start", gap:10 }}>
+            style={{ borderBottom:`1px solid ${HAIR}`, padding:"18px 0",
+              cursor:"pointer" }}>
+            <div style={{ display:"flex", alignItems:"flex-start", gap:12 }}>
               <div style={{ flex:1, minWidth:0 }}>
-                <div style={{ fontSize:14.5, fontWeight:900, color:PAPER }}>
+                <div style={{ fontFamily:FONT, fontSize:17, fontWeight:900,
+                  letterSpacing:0.2, color:SOLID }}>
                   {t.icon ? t.icon + " " : ""}{t.name}
                 </div>
-                <div style={{ fontSize:10, fontWeight:800, color:PAPER_F, marginTop:3 }}>
-                  {home ? home : "No building"}
+                <div style={{ ...T.mono(9), marginTop:5 }}>
+                  {home || "No building"}
                   {t.vice ? " · forbidden" : ""}
                   {t.curse ? " · marked" : ""}
+                  {streak > 0 ? ` · ${streak} ${isWeekly(t)?"wk":"day"}${streak===1?"":"s"}` : ""}
                 </div>
               </div>
               <div style={{ textAlign:"right", flexShrink:0 }}>
-                <div style={{ fontSize:15, fontWeight:900, color:g.color }}>{g.key}</div>
-                <div style={{ fontSize:9.5, fontWeight:900, color:GOLD }}>{g.xp} XP</div>
+                <div style={{ fontFamily:FONT, fontSize:20, fontWeight:900,
+                  color:g.color, lineHeight:1 }}>{g.key}</div>
+                <div style={{ ...T.mono(9, FAINT), marginTop:4 }}>{g.xp} XP</div>
               </div>
             </div>
-            <WeekStrip task={t} dk={dk}/>
-            {streak > 0 && (
-              <div style={{ fontSize:9.5, fontWeight:800, color:PAPER_F, marginTop:6 }}>
-                {streak} {isWeekly(t) ? "week" : "day"}{streak===1?"":"s"} running
-              </div>
-            )}
+            <div style={{ marginTop:14 }}>
+              <WeekDots task={t} dk={dk} size={26}/>
+            </div>
           </div>
         );
       })}
@@ -2941,8 +2555,8 @@ function MissionsScreen({ data, update, dk, onEdit, onNew }) {
 }
 
 // ── EDITING ONE ────────────────────────────────────────────────────────────
-// Deliberately short. Every control the old editor had that nobody touched is
-// gone; what is left is what changes the answer.
+// Short on purpose. Every control the old editor had that nobody touched is
+// gone; what is left changes the answer.
 function MissionEditor({ data, update, taskId, onClose }) {
   const existing = taskId ? data.tasks.find(t => t.id === taskId) : null;
   const [draft, setDraft] = useState(() => existing ? { ...existing } : {
@@ -2959,86 +2573,81 @@ function MissionEditor({ data, update, taskId, onClose }) {
   const save = () => {
     if (!draft.name.trim()) return;
     const clean = { ...draft, name: draft.name.trim() };
-    const tasks = existing
+    update({ ...data, tasks: existing
       ? data.tasks.map(t => t.id === clean.id ? clean : t)
-      : [...data.tasks, clean];
-    update({ ...data, tasks });
+      : [...data.tasks, clean] });
     onClose();
   };
 
   return (
-    <Sheet onClose={onClose} title={existing ? "Edit mission" : "New mission"}>
+    <Pane onClose={onClose} title={existing ? "Edit" : "New mission"}>
       <input value={draft.name} onChange={(e)=>set("name", e.target.value)}
-        placeholder="What are you doing?" autoFocus={!existing}
-        style={{ width:"100%", boxSizing:"border-box", background:"rgba(0,0,0,0.3)",
-          border:`1px solid ${LINE}`, borderRadius:12, padding:"13px 14px",
-          color:PAPER, fontSize:15, fontWeight:800, outline:"none",
-          marginBottom:14 }}/>
+        placeholder="WHAT ARE YOU DOING?" autoFocus={!existing}
+        style={{ width:"100%", boxSizing:"border-box", background:"transparent",
+          border:"none", borderBottom:`1.5px solid ${HAIR}`, padding:"10px 0 14px",
+          color:SOLID, fontFamily:FONT, fontSize:22, fontWeight:900,
+          letterSpacing:0.4, outline:"none", marginBottom:26 }}/>
 
-      {/* GRADE — the one number that matters, chosen as a letter rather than
-          as a 1-10 slider nobody could map onto anything. */}
-      <div style={{ ...S.label, marginBottom:7 }}>How much is it worth?</div>
-      <div style={{ display:"flex", gap:6, marginBottom:6 }}>
+      <div style={{ ...T.mono(9.5), marginBottom:11 }}>How much is it worth</div>
+      <div style={{ display:"flex", gap:7, marginBottom:10 }}>
         {GRADES.map(gr => {
           const on = gr.key === g.key;
           return (
             <button key={gr.key} onClick={()=>set("importance", gr.from)}
-              style={{ flex:1, padding:"11px 0", borderRadius:11, cursor:"pointer",
-                border:`1px solid ${on ? gr.color : LINE}`,
-                background: on ? gr.color + "22" : "transparent",
-                color: on ? gr.color : PAPER_F, fontSize:15, fontWeight:900 }}>
+              style={{ flex:1, padding:"15px 0", borderRadius:14, cursor:"pointer",
+                border:`1.5px solid ${on ? gr.color : HAIR}`,
+                background: on ? gr.color : "transparent",
+                color: on ? "#15120a" : FAINT,
+                fontFamily:FONT, fontSize:17, fontWeight:900 }}>
               {gr.key}
             </button>
           );
         })}
       </div>
-      <div style={{ fontSize:10.5, fontWeight:800, color:PAPER_F, marginBottom:14 }}>
-        Pays {g.xp} XP when you do it, costs {g.xp} when you miss it.
+      <div style={{ ...T.body, fontSize:12.5, marginBottom:26 }}>
+        Pays {g.xp} XP when you do it. Costs {g.xp} when you miss it.
       </div>
 
-      {/* WHICH DAYS */}
-      <div style={{ ...S.label, marginBottom:7 }}>Which days?</div>
-      <div style={{ display:"flex", gap:5, marginBottom:14 }}>
+      <div style={{ ...T.mono(9.5), marginBottom:11 }}>Which days</div>
+      <div style={{ display:"flex", gap:6, marginBottom:26 }}>
         {DOW.map((lab, i) => {
           const on = (draft.days || []).includes(i);
           return (
             <button key={i} onClick={()=>set("days", on
                 ? draft.days.filter(d => d !== i) : [...(draft.days||[]), i])}
-              style={{ flex:1, padding:"11px 0", borderRadius:10, cursor:"pointer",
-                border:`1px solid ${on ? GOLD : LINE}`,
-                background: on ? "rgba(232,181,77,0.15)" : "transparent",
-                color: on ? GOLD : PAPER_F, fontSize:12, fontWeight:900 }}>
+              style={{ flex:1, aspectRatio:"1", borderRadius:999, cursor:"pointer",
+                border:`1.5px solid ${on ? ACCENT : HAIR}`,
+                background: on ? ACCENT : "transparent",
+                color: on ? "#15120a" : FAINT,
+                fontFamily:FONT, fontSize:13, fontWeight:900 }}>
               {lab}
             </button>
           );
         })}
       </div>
 
-      {/* THE TWO SWITCHES WORTH KEEPING */}
-      {[["vice", "Forbidden", "Something you are trying NOT to do. Holding out pays; slipping costs."],
+      {[["vice", "Forbidden", "Something you are trying NOT to do. Holding out pays. Slipping costs."],
         ["curse", "Marked", "Costs double when missed. For the one you keep letting slide."]
       ].map(([k, label, why]) => (
         <div key={k} onClick={()=>set(k, !draft[k])}
-          style={{ ...S.panel, padding:"12px 13px", marginBottom:8, cursor:"pointer",
-            display:"flex", gap:11, alignItems:"flex-start",
-            borderColor: draft[k] ? LACQUER : LINE }}>
-          <div style={{ width:20, height:20, borderRadius:6, flexShrink:0, marginTop:1,
-            border:`2px solid ${draft[k] ? LACQUER : LINE}`,
-            background: draft[k] ? LACQUER : "transparent", color:"#fff",
+          style={{ ...ROW, alignItems:"flex-start" }}>
+          <div style={{ width:22, height:22, borderRadius:7, flexShrink:0, marginTop:2,
+            border:`1.5px solid ${draft[k] ? DANGER : HAIR}`,
+            background: draft[k] ? DANGER : "transparent", color:"#fff",
             display:"flex", alignItems:"center", justifyContent:"center",
             fontSize:12, fontWeight:900 }}>{draft[k] ? "✓" : ""}</div>
           <div style={{ flex:1, minWidth:0 }}>
-            <div style={{ fontSize:13, fontWeight:900, color:PAPER }}>{label}</div>
-            <div style={{ fontSize:10, fontWeight:700, color:PAPER_F,
-              marginTop:2, lineHeight:1.45 }}>{why}</div>
+            <div style={{ fontFamily:FONT, fontSize:14, fontWeight:900,
+              letterSpacing:0.3, color:SOLID }}>{label}</div>
+            <div style={{ ...T.body, fontSize:12, marginTop:3 }}>{why}</div>
           </div>
         </div>
       ))}
 
       <button onClick={save} disabled={!draft.name.trim()}
-        style={{ ...S.btn, width:"100%", marginTop:10,
-          opacity: draft.name.trim() ? 1 : 0.4 }}>
-        {existing ? "SAVE" : "ADD IT"}
+        style={{ ...BTN.solid, width:"100%", marginTop:24,
+          opacity: draft.name.trim() ? 1 : 0.35 }}>
+        {existing ? "Save" : "Add it"}
       </button>
       {existing && (
         <button onClick={()=>{
@@ -3046,17 +2655,214 @@ function MissionEditor({ data, update, taskId, onClose }) {
             update({ ...data, tasks: data.tasks.filter(t => t.id !== existing.id) });
             onClose();
           }}
-          style={{ ...S.ghost, width:"100%", marginTop:8, color:PAPER_F, fontSize:11.5 }}>
-          DELETE
+          style={{ ...BTN.quiet, width:"100%", marginTop:10, border:"none",
+            color:FAINT }}>
+          Delete
         </button>
       )}
-    </Sheet>
+    </Pane>
+  );
+}
+// ── THE CALENDAR ───────────────────────────────────────────────────────────
+// A month at a time, which is the only view that answers "have I actually
+// been doing this?" The shape is Liven's streak calendar: two figures above,
+// then a grid of day circles with the month and a pair of arrows.
+//
+// A day is filled when everything that was due that day went your way, half
+// when some of it did, and left open when none of it did. Tap one and it says
+// what happened, because a grid of dots that cannot be interrogated is
+// decoration.
+
+const DOW_LETTERS = ["S","M","T","W","T","F","S"];
+
+// How a single day went, for one mission or for all of them.
+function dayScore(data, dk, taskId) {
+  const list = (taskId
+    ? data.tasks.filter(t => t.id === taskId)
+    : data.tasks).filter(t => isScheduledOn(t, dk));
+  if (!list.length) return { due: 0, won: 0, pct: null };
+  const won = list.filter(t => t.vice
+    ? getReps(t, dk) === 0 : isCompletedOn(t, dk)).length;
+  return { due: list.length, won, pct: won / list.length };
+}
+
+function CalendarScreen({ data, dk }) {
+  const today = new Date(dk + "T00:00:00");
+  const [year, setYear] = useState(today.getFullYear());
+  const [month, setMonth] = useState(today.getMonth());
+  const [picked, setPicked] = useState(null);     // a day key
+  const [only, setOnly] = useState(null);         // a mission id, or all
+
+  // The grid: leading blanks for the first day's weekday, then the days.
+  const first = new Date(year, month, 1);
+  const days = new Date(year, month + 1, 0).getDate();
+  const lead = first.getDay();
+  const cells = [];
+  for (let i = 0; i < lead; i++) cells.push(null);
+  for (let d = 1; d <= days; d++) {
+    cells.push(`${year}-${String(month+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`);
+  }
+
+  const step = (n) => {
+    let m = month + n, y = year;
+    if (m < 0) { m = 11; y--; } else if (m > 11) { m = 0; y++; }
+    setMonth(m); setYear(y); setPicked(null);
+  };
+
+  // The two figures above the grid. Both are about the month on screen, not
+  // about all time, so they change as you page back — which is the point of
+  // paging back.
+  const inMonth = cells.filter(Boolean).filter(d => d <= dk);
+  const perfect = inMonth.filter(d => { const s = dayScore(data, d, only);
+    return s.due > 0 && s.won === s.due; }).length;
+  const anyDue = inMonth.filter(d => dayScore(data, d, only).due > 0).length;
+  const streak = (() => {
+    let n = 0;
+    for (let i = 0; i < 400; i++) {
+      const d = addDays(dk, -i);
+      const s = dayScore(data, d, only);
+      if (s.due === 0) continue;               // a rest day does not break it
+      if (s.won === s.due) n++; else break;
+    }
+    return n;
+  })();
+
+  const chosen = picked ? dayScore(data, picked, only) : null;
+  const chosenList = picked
+    ? (only ? data.tasks.filter(t => t.id === only) : data.tasks)
+        .filter(t => isScheduledOn(t, picked))
+    : [];
+
+  return (
+    <div style={{ position:"absolute", inset:0, overflowY:"auto",
+      padding:"calc(env(safe-area-inset-top, 0px) + 22px) 20px 24px" }}>
+
+      <div style={{ ...T.display(22), marginBottom:18 }}>Calendar</div>
+
+      {/* WHICH MISSION — all of them, or one */}
+      <div style={{ display:"flex", gap:0, overflowX:"auto", marginBottom:22,
+        borderBottom:`1px solid ${HAIR}` }}>
+        {[{ id:null, name:"Everything" }, ...data.tasks].map(t => {
+          const on = only === t.id;
+          return (
+            <button key={t.id || "all"} onClick={()=>{ setOnly(t.id); setPicked(null); }}
+              style={{ background:"transparent", border:"none", cursor:"pointer",
+                padding:"0 0 11px", marginRight:20, flexShrink:0,
+                whiteSpace:"nowrap", position:"relative",
+                fontFamily:FONT, fontSize:12.5, fontWeight: on ? 900 : 700,
+                letterSpacing:0.8, textTransform:"uppercase",
+                color: on ? SOLID : FAINT }}>
+              {t.name}
+              <span style={{ position:"absolute", left:0, right:20, bottom:0,
+                height:2, background: on ? ACCENT : "transparent" }}/>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TWO FIGURES */}
+      <div style={{ display:"flex", borderTop:`1px solid ${HAIR}`,
+        borderBottom:`1px solid ${HAIR}`, marginBottom:24 }}>
+        <div style={{ flex:1, padding:"18px 4px", textAlign:"center" }}>
+          <div style={T.figure(28, ACCENT)}>{streak}</div>
+          <div style={{ ...T.mono(8.5), marginTop:7 }}>Day run</div>
+        </div>
+        <div style={{ flex:1, padding:"18px 4px", textAlign:"center",
+          borderLeft:`1px solid ${HAIR}` }}>
+          <div style={T.figure(28)}>{perfect}<span style={{ fontSize:15,
+            color:FAINT }}>/{anyDue}</span></div>
+          <div style={{ ...T.mono(8.5), marginTop:7 }}>Clear this month</div>
+        </div>
+      </div>
+
+      {/* THE MONTH */}
+      <div style={{ display:"flex", alignItems:"center",
+        justifyContent:"space-between", marginBottom:16 }}>
+        <button onClick={()=>step(-1)} style={{ ...BTN.quiet, padding:"9px 15px" }}>
+          {"‹"}
+        </button>
+        <div style={{ ...T.display(16) }}>{MONTHS[month]} {year}</div>
+        <button onClick={()=>step(1)} style={{ ...BTN.quiet, padding:"9px 15px" }}>
+          {"›"}
+        </button>
+      </div>
+
+      <div style={{ display:"grid", gridTemplateColumns:"repeat(7, 1fr)", gap:5,
+        marginBottom:8 }}>
+        {DOW_LETTERS.map((l, i) => (
+          <div key={i} style={{ ...T.mono(8.5), textAlign:"center" }}>{l}</div>
+        ))}
+      </div>
+      <div style={{ display:"grid", gridTemplateColumns:"repeat(7, 1fr)", gap:5 }}>
+        {cells.map((d, i) => {
+          if (!d) return <div key={"b"+i}/>;
+          const future = d > dk;
+          const isToday = d === dk;
+          const s = dayScore(data, d, only);
+          const full = s.due > 0 && s.won === s.due;
+          const part = s.due > 0 && s.won > 0 && s.won < s.due;
+          const sel = picked === d;
+          return (
+            <button key={d} onClick={()=>setPicked(sel ? null : d)}
+              style={{ aspectRatio:"1", borderRadius:999, cursor:"pointer",
+                background: full && !future ? ACCENT : "transparent",
+                border: sel ? `1.5px solid ${SOLID}`
+                  : isToday ? `1.5px solid ${ACCENT}`
+                  : part && !future ? `1.5px solid ${ACCENT_D}`
+                  : `1px solid ${s.due > 0 && !future ? HAIR : "rgba(245,243,239,0.05)"}`,
+                color: full && !future ? "#15120a" : future ? FAINT : DIM,
+                fontFamily:MONO, fontSize:11.5, fontWeight:700,
+                opacity: future ? 0.4 : 1, padding:0 }}>
+              {Number(d.slice(8))}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* WHAT HAPPENED ON THE DAY YOU TAPPED */}
+      {picked && (
+        <div style={{ marginTop:26 }}>
+          <div style={{ ...T.mono(9.5), marginBottom:4 }}>
+            {prettyDay(picked)}
+            {chosen && chosen.due > 0 ? ` · ${chosen.won} of ${chosen.due}` : ""}
+          </div>
+          {chosenList.length === 0 && (
+            <div style={{ ...T.body, padding:"14px 0" }}>
+              Nothing was scheduled that day.
+            </div>
+          )}
+          {chosenList.map(t => {
+            const won = t.vice ? getReps(t, picked) === 0 : isCompletedOn(t, picked);
+            const shielded = (t.frozen || {})[picked];
+            return (
+              <div key={t.id} style={{ borderBottom:`1px solid ${HAIR}`,
+                padding:"13px 0", display:"flex", alignItems:"center", gap:13 }}>
+                <div style={{ width:22, height:22, borderRadius:11, flexShrink:0,
+                  background: won ? ACCENT : "transparent",
+                  border: won ? "none" : `1.5px solid ${HAIR}`,
+                  color:"#15120a", fontSize:12, fontWeight:900,
+                  display:"flex", alignItems:"center", justifyContent:"center" }}>
+                  {won ? "✓" : ""}
+                </div>
+                <div style={{ flex:1, minWidth:0, fontFamily:FONT, fontSize:14,
+                  fontWeight:700, color: won ? SOLID : DIM }}>{t.name}</div>
+                <div style={{ ...T.mono(9, won ? ACCENT : FAINT) }}>
+                  {shielded ? "Shielded" : won
+                    ? (t.vice ? "Held" : "Done") : "Missed"}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }
 // ── TRAINING ───────────────────────────────────────────────────────────────
-// A timer, and one idea taken from Atoms: pick the mission before you start,
-// and finishing the session logs it. That turns a timer from a thing beside
-// the app into the fastest way to use it.
+// One enormous number and one button, the way a timer should be. The idea
+// worth stealing is Atoms': pick the mission before you start, so finishing
+// the session logs it. That makes the timer the fastest way to use the app
+// rather than a thing beside it.
 const SESSIONS = [10, 25, 45, 60];
 
 function TrainingScreen({ data, update, dk }) {
@@ -3064,6 +2870,7 @@ function TrainingScreen({ data, update, dk }) {
   const [pick, setPick] = useState(null);
   const [left, setLeft] = useState(0);
   const [running, setRunning] = useState(false);
+  const [flood, setFlood] = useState(false);
   const endRef = useRef(0);
 
   useEffect(() => {
@@ -3073,9 +2880,8 @@ function TrainingScreen({ data, update, dk }) {
       setLeft(Math.ceil(ms / 1000));
       if (ms <= 0) {
         setRunning(false);
-        // The session paying out is the whole point; a timer that ends with a
-        // chime and nothing else is a timer, not training.
         if (pick) update(logMission(data, pick, dk, 1));
+        setFlood(true); setTimeout(()=>setFlood(false), 1400);
       }
     }, 250);
     return () => clearInterval(t);
@@ -3083,103 +2889,92 @@ function TrainingScreen({ data, update, dk }) {
 
   const start = () => { endRef.current = Date.now() + mins * 60000;
     setLeft(mins * 60); setRunning(true); };
-  const stop = () => { setRunning(false); setLeft(0); };
 
   const mm = String(Math.floor(left / 60)).padStart(2, "0");
   const ss = String(left % 60).padStart(2, "0");
   const open = data.tasks.filter(t => isScheduledOn(t, dk) && !t.vice
     && !isCompletedOn(t, dk));
   const picked = pick ? data.tasks.find(t => t.id === pick) : null;
+  const on = flood ? "#15120a" : SOLID;
 
   return (
     <div style={{ position:"absolute", inset:0, overflowY:"auto",
-      padding:"16px 14px 20px", display:"flex", flexDirection:"column" }}>
-      <div style={{ ...S.title, marginBottom:3 }}>Training</div>
-      <div style={{ ...S.body, marginBottom:20 }}>
-        Sit down for a stretch. Finish it and the mission logs itself.
-      </div>
+      background: flood ? ACCENT : "transparent", transition:"background .5s",
+      padding:"calc(env(safe-area-inset-top, 0px) + 22px) 20px 24px",
+      display:"flex", flexDirection:"column" }}>
 
-      {/* THE CLOCK */}
-      <div style={{ ...S.panel, padding:"30px 18px", textAlign:"center",
-        marginBottom:14, borderColor: running ? GOLD : LINE }}>
-        <div style={{ fontSize:58, fontWeight:900, color: running ? GOLD : PAPER,
-          letterSpacing:-2, lineHeight:1, fontVariantNumeric:"tabular-nums" }}>
-          {running ? `${mm}:${ss}` : `${mins}:00`}
+      <div style={{ flex:"1 1 auto", display:"flex", flexDirection:"column",
+        alignItems:"center", justifyContent:"center", minHeight:260 }}>
+        <div style={{ ...T.figure(84, running || flood ? on : SOLID) }}>
+          {running ? `${mm}:${ss}` : flood ? "Done" : `${mins}:00`}
         </div>
-        <div style={{ ...S.label, marginTop:10 }}>
-          {running ? (picked ? `Working on ${picked.name}` : "In session")
-            : "Ready"}
+        <div style={{ ...T.mono(10, flood ? "rgba(21,18,10,0.7)" : FAINT),
+          marginTop:16, textAlign:"center" }}>
+          {flood ? (picked ? `${picked.name} logged` : "Session complete")
+            : running ? (picked ? picked.name : "In session") : "Ready"}
         </div>
         {running && (
-          <div style={{ height:6, background:"rgba(0,0,0,0.45)", borderRadius:3,
-            overflow:"hidden", marginTop:16 }}>
-            <div style={{ height:"100%", borderRadius:3, background:GOLD,
-              width:`${100 - (left / (mins * 60)) * 100}%`, transition:"width 1s linear" }}/>
+          <div style={{ height:2, background:HAIR, borderRadius:1, marginTop:24,
+            width:"70%", maxWidth:260, overflow:"hidden" }}>
+            <div style={{ height:"100%", background:ACCENT,
+              width:`${100 - (left / (mins * 60)) * 100}%`,
+              transition:"width 1s linear" }}/>
           </div>
         )}
       </div>
 
-      {!running && (
+      {!running && !flood && (
         <>
-          <div style={{ ...S.label, marginBottom:7 }}>How long?</div>
-          <div style={{ display:"flex", gap:7, marginBottom:16 }}>
+          <div style={{ ...T.mono(9.5), marginBottom:11 }}>How long</div>
+          <div style={{ display:"flex", gap:7, marginBottom:26 }}>
             {SESSIONS.map(m => (
               <button key={m} onClick={()=>setMins(m)}
-                style={{ flex:1, padding:"13px 0", borderRadius:12, cursor:"pointer",
-                  border:`1px solid ${m === mins ? GOLD : LINE}`,
-                  background: m === mins ? "rgba(232,181,77,0.14)" : "transparent",
-                  color: m === mins ? GOLD : PAPER_F, fontSize:14, fontWeight:900 }}>
-                {m}
-              </button>
+                style={{ flex:1, padding:"16px 0", borderRadius:14, cursor:"pointer",
+                  border:`1.5px solid ${m === mins ? ACCENT : HAIR}`,
+                  background: m === mins ? ACCENT : "transparent",
+                  color: m === mins ? "#15120a" : FAINT,
+                  fontFamily:FONT, fontSize:16, fontWeight:900 }}>{m}</button>
             ))}
           </div>
 
-          <div style={{ ...S.label, marginBottom:7 }}>Working on what?</div>
+          <div style={{ ...T.mono(9.5), marginBottom:4 }}>Working on what</div>
           {open.length === 0 && (
-            <div style={{ ...S.panel, padding:"14px 15px", marginBottom:10 }}>
-              <div style={S.body}>Nothing left open today. Train anyway if you like.</div>
+            <div style={{ ...T.body, padding:"16px 0" }}>
+              Nothing left open today. Train anyway if you like.
             </div>
           )}
           {open.map(t => {
             const g = gradeOf(t.importance);
-            const on = pick === t.id;
+            const sel = pick === t.id;
             return (
-              <div key={t.id} onClick={()=>setPick(on ? null : t.id)}
-                style={{ ...S.panel, padding:"12px 13px", marginBottom:7, cursor:"pointer",
-                  display:"flex", alignItems:"center", gap:11,
-                  borderColor: on ? GOLD : LINE,
-                  background: on ? "rgba(232,181,77,0.09)" : INK_SOFT }}>
-                <div style={{ width:20, height:20, borderRadius:10, flexShrink:0,
-                  border:`2px solid ${on ? GOLD : LINE}`,
-                  background: on ? GOLD : "transparent", color:INK,
+              <div key={t.id} onClick={()=>setPick(sel ? null : t.id)} style={{ ...ROW }}>
+                <div style={{ width:22, height:22, borderRadius:11, flexShrink:0,
+                  border:`1.5px solid ${sel ? ACCENT : HAIR}`,
+                  background: sel ? ACCENT : "transparent", color:"#15120a",
                   display:"flex", alignItems:"center", justifyContent:"center",
-                  fontSize:12, fontWeight:900 }}>{on ? "✓" : ""}</div>
-                <div style={{ flex:1, minWidth:0 }}>
-                  <div style={{ fontSize:13.5, fontWeight:900, color:PAPER }}>{t.name}</div>
-                  <div style={{ fontSize:9.5, fontWeight:800, color:PAPER_F, marginTop:2 }}>
-                    <span style={{ color:g.color }}>{g.key}</span>{" · "}{g.xp} XP
-                  </div>
-                </div>
+                  fontSize:12, fontWeight:900 }}>{sel ? "✓" : ""}</div>
+                <div style={{ flex:1, minWidth:0, fontFamily:FONT, fontSize:14.5,
+                  fontWeight:700, color: sel ? SOLID : DIM }}>{t.name}</div>
+                <div style={{ ...T.mono(10, g.color) }}>{g.key}</div>
               </div>
             );
           })}
-          <button onClick={start} style={{ ...S.btn, width:"100%", marginTop:12,
-            padding:"16px 18px", fontSize:15 }}>START</button>
+          <button onClick={start} style={{ ...BTN.solid, width:"100%",
+            marginTop:24, padding:"20px 24px", fontSize:14 }}>Start</button>
         </>
       )}
       {running && (
-        <button onClick={stop} style={{ ...S.ghost, width:"100%", padding:"16px 18px" }}>
-          GIVE UP
-        </button>
+        <button onClick={()=>{ setRunning(false); setLeft(0); }}
+          style={{ ...BTN.quiet, width:"100%", padding:"18px 24px" }}>Give up</button>
       )}
     </div>
   );
 }
 
 // ── YOU ────────────────────────────────────────────────────────────────────
-// Rank, the character, and what you have earned. Three stat columns under the
-// figure the way Opal does it, then badges with the locked ones shown rather
-// than hidden — a badge you cannot see is a badge you cannot want.
+// The character as the object, the way the mountain is the object. Rank under
+// it, three figures, then the whole ladder — including every rank above you,
+// because a rung you cannot see is a rung you cannot want.
 function YouScreen({ data, dk }) {
   const st = standing(data.xp);
   const day = dayView(data, dk);
@@ -3189,347 +2984,391 @@ function YouScreen({ data, dk }) {
 
   return (
     <div style={{ position:"absolute", inset:0, overflowY:"auto",
-      padding:"16px 14px 20px" }}>
-      {/* THE FIGURE */}
-      <div style={{ ...S.panel, padding:"22px 18px 18px", marginBottom:12,
-        textAlign:"center" }}>
-        <div style={{ display:"flex", justifyContent:"center", marginBottom:12,
-          filter:"drop-shadow(0 6px 16px rgba(0,0,0,0.6))" }}>
-          <PixelCharacter level={st.idx} character={data.character} scale={4} idle/>
-        </div>
-        <div style={{ fontSize:24, fontWeight:900, color:PAPER, letterSpacing:-0.4 }}>
-          {st.rank.name}
-        </div>
-        <div style={{ ...S.body, marginTop:5, maxWidth:300, marginLeft:"auto",
-          marginRight:"auto" }}>{st.rank.blurb}</div>
+      padding:"calc(env(safe-area-inset-top, 0px) + 26px) 20px 24px" }}>
 
-        <div style={{ height:8, background:"rgba(0,0,0,0.45)", borderRadius:4,
-          overflow:"hidden", margin:"16px 0 7px" }}>
-          <div style={{ height:"100%", width:`${st.pct}%`, borderRadius:4,
-            background:`linear-gradient(90deg,${LACQUER},${GOLD})`,
-            transition:"width .6s" }}/>
-        </div>
-        <div style={{ fontSize:11, fontWeight:900, color:GOLD }}>
-          {st.xp} XP{st.next ? ` · ${st.need} to ${st.next.name}` : " · nothing above this"}
-        </div>
+      <div style={{ display:"flex", justifyContent:"center", marginBottom:22,
+        filter:"drop-shadow(0 10px 26px rgba(0,0,0,0.7))" }}>
+        <PixelCharacter level={st.idx} character={data.character} scale={5} idle/>
       </div>
 
-      {/* THREE NUMBERS */}
-      <div style={{ display:"flex", gap:9, marginBottom:14 }}>
-        {[[day.done.length + "/" + day.all.length, "Today"],
+      <div style={{ textAlign:"center" }}>
+        <div style={T.display(32)}>{st.rank.name}</div>
+        <div style={{ ...T.body, marginTop:10, maxWidth:300, marginLeft:"auto",
+          marginRight:"auto" }}>{st.rank.blurb}</div>
+      </div>
+
+      <div style={{ textAlign:"center", margin:"28px 0 8px" }}>
+        <div style={T.figure(52, ACCENT)}>{st.xp}</div>
+        <div style={{ ...T.mono(10), marginTop:8 }}>
+          {st.next ? `${st.need} XP to ${st.next.name}` : "Nothing above this"}
+        </div>
+      </div>
+      <div style={{ height:2, background:HAIR, borderRadius:1, margin:"0 auto 32px",
+        maxWidth:280, overflow:"hidden" }}>
+        <div style={{ height:"100%", width:`${st.pct}%`, background:ACCENT,
+          transition:"width .7s" }}/>
+      </div>
+
+      <div style={{ display:"flex", borderTop:`1px solid ${HAIR}`,
+        borderBottom:`1px solid ${HAIR}`, marginBottom:30 }}>
+        {[[`${day.done.length}/${day.all.length}`, "Today"],
           [best, "Best run"],
-          [banked, "Banked in the village"]].map(([v, lab]) => (
-          <div key={lab} style={{ ...S.panel, flex:1, padding:"14px 8px",
-            textAlign:"center" }}>
-            <div style={{ fontSize:20, fontWeight:900, color:PAPER }}>{v}</div>
-            <div style={{ fontSize:8.5, fontWeight:900, letterSpacing:0.6,
-              color:PAPER_F, marginTop:4, textTransform:"uppercase" }}>{lab}</div>
+          [banked, "In the village"]].map(([v, lab], i) => (
+          <div key={lab} style={{ flex:1, padding:"18px 4px", textAlign:"center",
+            borderLeft: i ? `1px solid ${HAIR}` : "none" }}>
+            <div style={T.figure(24)}>{v}</div>
+            <div style={{ ...T.mono(8.5), marginTop:7 }}>{lab}</div>
           </div>
         ))}
       </div>
 
-      {/* THE LADDER, WHOLE — including the ranks above you */}
-      <div style={{ ...S.label, marginBottom:8 }}>The ladder</div>
+      <div style={{ ...T.mono(9.5), marginBottom:4 }}>The ladder</div>
       {RANKS.map((r, i) => {
         const got = i <= st.idx, here = i === st.idx;
         return (
-          <div key={r.name} style={{ ...S.panel, padding:"12px 14px", marginBottom:7,
-            display:"flex", alignItems:"center", gap:12, opacity: got ? 1 : 0.55,
-            borderColor: here ? GOLD : LINE,
-            background: here ? "rgba(232,181,77,0.08)" : INK_SOFT }}>
-            <div style={{ width:30, height:30, borderRadius:15, flexShrink:0,
-              border:`2px solid ${here ? GOLD : got ? JADE : LINE}`,
+          <div key={r.name} style={{ borderBottom:`1px solid ${HAIR}`,
+            padding:"16px 0", display:"flex", alignItems:"center", gap:14,
+            opacity: got ? 1 : 0.42 }}>
+            <div style={{ width:26, height:26, borderRadius:13, flexShrink:0,
+              border:`1.5px solid ${here ? ACCENT : got ? HAIR : HAIR}`,
+              background: here ? ACCENT : "transparent",
+              color: here ? "#15120a" : got ? DIM : FAINT,
               display:"flex", alignItems:"center", justifyContent:"center",
-              fontSize:12, fontWeight:900,
-              color: here ? GOLD : got ? JADE : PAPER_F }}>
+              fontFamily:MONO, fontSize:11, fontWeight:700 }}>
               {got && !here ? "✓" : i + 1}
             </div>
             <div style={{ flex:1, minWidth:0 }}>
-              <div style={{ fontSize:13.5, fontWeight:900, color:PAPER }}>{r.name}</div>
-              <div style={{ fontSize:10, fontWeight:700, color:PAPER_F, marginTop:2 }}>
-                {r.at === 0 ? "Where everyone starts" : `${r.at} XP`}
-              </div>
+              <div style={{ fontFamily:FONT, fontSize:15, fontWeight:900,
+                letterSpacing:0.3, color: here ? ACCENT : SOLID }}>{r.name}</div>
+              <div style={{ ...T.body, fontSize:12, marginTop:2 }}>{r.blurb}</div>
             </div>
-            {here && (
-              <div style={{ fontSize:9, fontWeight:900, letterSpacing:0.8,
-                color:GOLD }}>YOU ARE HERE</div>
-            )}
+            <div style={{ ...T.mono(9.5, here ? ACCENT : FAINT) }}>
+              {r.at === 0 ? "Start" : `${r.at} XP`}
+            </div>
           </div>
         );
       })}
     </div>
   );
 }
-// ── THE VILLAGE ────────────────────────────────────────────────────────────
-// The home screen, and very nearly the whole app. Your missions are buildings;
-// clearing one feeds the building it lives in; neglect lets it fall apart.
-// Everything the old dashboard did is here, on the ground, instead of in a
-// list above a picture of a village.
+// ── AREAS ──────────────────────────────────────────────────────────────────
+// The map is gone. A grid you pan around is a lovely idea and a bad fit for a
+// phone: everything is either too small to read or too big to see, and the
+// thing you came to do is three gestures away.
+//
+// So each area gets a page of its own, and you move between them with a strip
+// of names across the top — the New York Times' tab strip, which is the most
+// boring and most effective way to hold more pages than fit on a tab bar.
+// Your mission is one tap from opening the app, and the building is still the
+// object the page is about.
 
-// What a building knows about itself, worked out once per render. Nothing here
-// is stored: the level comes from the XP banked in it, the state of repair
-// from how long since anything in it was logged.
-function planVillage(data, dk) {
+function AreaStrip({ areas, active, onPick, onNew }) {
+  return (
+    <div style={{ display:"flex", gap:0, overflowX:"auto", borderBottom:`1px solid ${HAIR}`,
+      padding:"0 16px", WebkitOverflowScrolling:"touch", flexShrink:0 }}>
+      {areas.map(a => {
+        const on = a.id === active;
+        return (
+          <button key={a.id} onClick={()=>onPick(a.id)}
+            style={{ background:"transparent", border:"none", cursor:"pointer",
+              padding:"14px 0 12px", marginRight:22, flexShrink:0,
+              position:"relative", whiteSpace:"nowrap" }}>
+            <span style={{ fontFamily:FONT, fontSize:13.5,
+              fontWeight: on ? 900 : 700, letterSpacing:0.9,
+              textTransform:"uppercase", color: on ? SOLID : FAINT }}>
+              {a.label}
+            </span>
+            {a.due > 0 && (
+              <span style={{ marginLeft:7, display:"inline-block", minWidth:17,
+                height:17, borderRadius:9, background: on ? ACCENT : HAIR,
+                color: on ? "#15120a" : DIM, fontFamily:MONO, fontSize:10,
+                fontWeight:700, lineHeight:"17px", textAlign:"center",
+                padding:"0 4px" }}>{a.due}</span>
+            )}
+            <span style={{ position:"absolute", left:0, right:22, bottom:0,
+              height:2, background: on ? ACCENT : "transparent" }}/>
+          </button>
+        );
+      })}
+      <button onClick={onNew}
+        style={{ background:"transparent", border:"none", cursor:"pointer",
+          padding:"14px 0 12px", flexShrink:0, whiteSpace:"nowrap",
+          fontFamily:FONT, fontSize:13.5, fontWeight:700, letterSpacing:0.9,
+          textTransform:"uppercase", color:FAINT }}>
+        + New
+      </button>
+    </div>
+  );
+}
+
+// Everything one area knows about itself. No grid, no coordinates — an area is
+// a type, the XP banked in it, and the missions that live there.
+function planAreas(data, dk) {
   const byId = {};
-  data.tasks.forEach(t => {
-    if (!t.buildingId) return;
-    (byId[t.buildingId] = byId[t.buildingId] || []).push(t);
-  });
+  data.tasks.forEach(t => { if (t.buildingId)
+    (byId[t.buildingId] = byId[t.buildingId] || []).push(t); });
   const lastLogged = (t) => {
     for (let i = 0; i < 14; i++) if (isCompletedOn(t, addDays(dk, -i))) return i;
     return 99;
   };
-  const placed = (data.village || []).map(b => {
+  const areas = (data.village || []).map(b => {
     const ty = villageType(b.type);
     const housed = byId[b.id] || [];
     const band = buildBand(b.xp);
-    const due = housed.some(t => isScheduledOn(t, dk)
-      && (t.vice ? getReps(t, dk) > 0 : !isCompletedOn(t, dk)));
+    const scheduled = housed.filter(t => isScheduledOn(t, dk));
+    const due = scheduled.filter(t => t.vice
+      ? getReps(t, dk) > 0 : !isCompletedOn(t, dk));
     const worst = housed.length ? Math.max(...housed.map(lastLogged)) : 0;
-    return {
-      ...b, ty, housed, band, due,
-      lv: band.lv,
-      w: ty.w, d: ty.d,
-      h: typeof ty.h === "function" ? ty.h(band.lv) : (ty.h || 24),
+    return { id:b.id, type:b.type, ty, label:ty.label, housed, band,
+      lv:band.lv, xp:b.xp, scheduled, due: due.length,
       cond: housed.length ? villageCondition(worst, 1) : 1,
-      earns: housed.filter(t => isScheduledOn(t, dk))
-                   .reduce((s, t) => s + missionXp(t), 0),
-    };
+      earns: scheduled.reduce((s,t)=>s + missionXp(t), 0) };
   });
-  const homeless = data.tasks.filter(t =>
-    isScheduledOn(t, dk) && !(t.buildingId && placed.some(b => b.id === t.buildingId)));
-  return { placed, homeless };
+  const loose = data.tasks.filter(t =>
+    !t.buildingId || !areas.some(a => a.id === t.buildingId));
+  return { areas, loose };
 }
 
-function VillageScreen({ data, update, dk, onOpenBuilding, onBuild,
-                         placing, moving, onGround }) {
-  const [pan, setPan] = useState(null);           // null means "centred"
-  const [zoom, setZoom] = useState(1.7);
-  const [box, setBox] = useState({ w: 0, h: 0 });
-  const [tick, setTick] = useState(0);
-  const boxRef = useRef(null);
-  const dragRef = useRef(null);
-  const pinch = useRef(new Map());
-  const pinchFrom = useRef(null);
+function AreasScreen({ data, update, dk, active, setActive, onNew, onAssign, onEdit }) {
+  const [flood, setFlood] = useState(false);
+  const [peek, setPeek] = useState(null);
+  const { areas, loose } = useMemo(()=>planAreas(data, dk), [data, dk]);
 
-  // Sprites load once and measure themselves; the field redraws as each lands.
+  // Sprites load once and measure themselves.
+  const [, bump] = useState(0);
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const bump = () => setTick(x => x + 1);
-    loadSprite(GROUND_SPRITE, bump);
+    const go = () => bump(x => x + 1);
     Object.keys(SPRITE_ART).forEach(t =>
-      SPRITE_ART[t].forEach(l => loadSprite(spriteUrl(t, l), bump)));
+      SPRITE_ART[t].forEach(l => loadSprite(spriteUrl(t, l), go)));
   }, []);
-  void tick;
 
-  const plan = useMemo(() => planVillage(data, dk), [data, dk]);
-  const standingNow = standing(data.xp);
+  // Missions with nowhere to live still have to be reachable, so they get a
+  // page at the end rather than being quietly invisible.
+  const strip = [
+    ...areas.map(a => ({ id:a.id, label:a.label, due:a.due })),
+    ...(loose.length ? [{ id:"__loose", label:"Unsorted",
+      due: loose.filter(t => isScheduledOn(t, dk)
+        && (t.vice ? getReps(t, dk) > 0 : !isCompletedOn(t, dk))).length }] : []),
+  ];
+  const pick = strip.some(s => s.id === active) ? active
+    : (strip[0] ? strip[0].id : null);
+  const area = areas.find(a => a.id === pick);
 
-  // The window onto the world. The viewBox is drawn with "slice", which scales
-  // by whichever axis needs more and crops the other — so the world actually
-  // on screen is narrower than the viewBox asks for, and anything positioned
-  // in viewBox units lands in the wrong place.
-  const VW = 320 * zoom, VH = 400 * zoom;
-  const bw = box.w || 390, bh = box.h || 620;
-  const scale = Math.max(bw / VW, bh / VH);
-  const seenW = bw / scale, seenH = bh / scale;
-
-  const home = centre(VILLAGE_CENTRE.c, VILLAGE_CENTRE.r, 1, 1);
-  const raw = pan || { x: home[0], y: home[1] };
-  // A wall roughly one tile past the edge of the ground, so you can see the
-  // island end without being able to wander into nothing.
-  const SLACK = TW;
-  const gx0 = sx(0, VILLAGE_ROWS - 1), gx1 = sx(VILLAGE_COLS - 1, 0) + TW;
-  const gy0 = 0, gy1 = sy(VILLAGE_COLS - 1, VILLAGE_ROWS - 1) + TH;
-  const clamp = (v, lo, hi) => lo > hi ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, v));
-  const at = {
-    x: clamp(raw.x, gx0 - SLACK + seenW / 2, gx1 + SLACK - seenW / 2),
-    y: clamp(raw.y, gy0 - SLACK + seenH * 0.58, gy1 + SLACK - seenH * 0.42),
-  };
-  const winX = at.x - seenW / 2, winY = at.y - seenH * 0.58;
-
-  const { svg } = villageSvg(plan.placed, standingNow.idx, { today: dk });
-
-  const onDown = (e) => {
-    const pts = pinch.current;
-    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pts.size === 2) {
-      const [a, b] = [...pts.values()];
-      dragRef.current = null;
-      pinchFrom.current = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z: zoom };
-      return;
+  const finish = (t) => {
+    update(t.vice ? logSlip(data, t.id, dk) : logMission(data, t.id, dk, 1));
+    if (!t.vice && !isCompletedOn(t, dk)) {
+      setFlood(true); setTimeout(()=>setFlood(false), 900);
     }
-    dragRef.current = { x: e.clientX, y: e.clientY, from: { ...at }, moved: false };
-  };
-  const onMove = (e) => {
-    const pts = pinch.current;
-    if (pts.has(e.pointerId)) pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pts.size >= 2 && pinchFrom.current) {
-      const [a, b] = [...pts.values()];
-      const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
-      setZoom(Math.max(0.8, Math.min(3.2, pinchFrom.current.z * (pinchFrom.current.d / d))));
-      return;
-    }
-    const st = dragRef.current; if (!st) return;
-    const ddx = e.clientX - st.x, ddy = e.clientY - st.y;
-    if (!st.moved && ddx * ddx + ddy * ddy < 36) return;    // still a tap
-    st.moved = true;
-    setPan({ x: st.from.x - ddx / scale, y: st.from.y - ddy / scale });
-  };
-  const onUp = (e) => {
-    const pts = pinch.current;
-    const wasDrag = dragRef.current && dragRef.current.moved;
-    pts.clear(); pinchFrom.current = null;
-    dragRef.current = null;
-    // A tap on bare ground is only ever an answer to a question the app has
-    // already asked: where should this go. Otherwise it does nothing, so a
-    // stray tap cannot build anything by accident.
-    if (wasDrag || !(placing || moving)) return;
-    const el = boxRef.current; if (!el) return;
-    const r = el.getBoundingClientRect();
-    const X = winX + (e.clientX - r.left) / scale;
-    const Y = winY + (e.clientY - r.top) / scale;
-    const { c, r: row } = tileAtPoint(X, Y);
-    onGround(c, row);
   };
 
   return (
-    <div style={{ position: "absolute", inset: 0, overflow: "hidden" }}>
-      {/* THE FIELD ─────────────────────────────────────────────────────── */}
-      <div
-        ref={(el) => {
-          boxRef.current = el;
-          if (!el) return;
-          const w = el.clientWidth, h = el.clientHeight;
-          if (w && h && (w !== box.w || h !== box.h)) setBox({ w, h });
-        }}
-        onPointerDown={onDown} onPointerMove={onMove}
-        onPointerUp={onUp} onPointerCancel={onUp}
-        style={{ position: "absolute", inset: 0, touchAction: "none",
-                 // Past the edge of the ground it is more ground, not sky.
-                 background: GROUND[Math.max(0, Math.min(GROUND.length - 1,
-                   standingNow.idx))].base }}>
-        <svg viewBox={`${at.x - VW / 2} ${at.y - VH * 0.58} ${VW} ${VH}`}
-          width="100%" height="100%" preserveAspectRatio="xMidYMid slice"
-          style={{ display: "block" }}
-          dangerouslySetInnerHTML={{ __html: svg }} />
-      </div>
+    <div style={{ position:"absolute", inset:0, display:"flex",
+      flexDirection:"column",
+      background: flood ? ACCENT : "transparent", transition:"background .45s",
+      paddingTop:"env(safe-area-inset-top, 0px)" }}>
 
-      {/* WHERE IT WOULD LAND ──────────────────────────────────────────── */}
-      {(placing || moving) && (
-        <div style={{ position:"absolute", inset:0, pointerEvents:"none", zIndex:2 }}>
-          <div style={{ position:"absolute", inset:0,
-            background:"rgba(232,181,77,0.06)" }}/>
-        </div>
-      )}
+      <AreaStrip areas={strip} active={pick} onPick={setActive} onNew={onNew}/>
 
-      {/* A TAP TARGET OVER EACH BUILDING ───────────────────────────────── */}
-      {plan.placed.map(b => {
-        const [cx, cy] = centre(b.c, b.r, b.w, b.d);
-        const wide = (b.w + b.d) * (TW / 2);
-        const left = ((cx - wide / 2) - winX) / seenW * 100;
-        const top = ((cy - b.h - 6) - winY) / seenH * 100;
-        const wpc = wide / seenW * 100;
-        const hpc = (b.h + 6 + (b.w + b.d) * (TH / 2) / 2) / seenH * 100;
-        if (left > 104 || left + wpc < -4 || top > 104 || top + hpc < -4) return null;
-        return (
-          <div key={b.id}
-            onClick={() => { if (!dragRef.current || !dragRef.current.moved) onOpenBuilding(b.id); }}
-            style={{ position: "absolute", left: `${left}%`, top: `${top}%`,
-              width: `${wpc}%`, height: `${hpc}%`, cursor: "pointer" }}>
-            {b.due && (
-              <div style={{ position: "absolute", top: -4, left: "50%",
-                transform: "translateX(-50%)", width: 22, height: 22,
-                borderRadius: 11, background: EMBER, color: "#fff",
-                fontSize: 13, fontWeight: 900, display: "flex",
-                alignItems: "center", justifyContent: "center",
-                boxShadow: "0 3px 9px rgba(0,0,0,0.5)" }}>!</div>
-            )}
-          </div>
-        );
-      })}
-
-      {/* THE RANK BAR ─────────────────────────────────────────────────── */}
-      <div style={{ position: "absolute", top: 10, left: 10, right: 10, zIndex: 4,
-        ...S.glass, padding: "9px 12px", display: "flex", alignItems: "center", gap: 11 }}>
-        <div style={{ flexShrink: 0, filter: "drop-shadow(0 3px 7px rgba(0,0,0,0.5))" }}>
-          <PixelCharacter level={standingNow.idx} character={data.character}
-            scale={1.5} idle />
-        </div>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ display: "flex", alignItems: "baseline", gap: 7 }}>
-            <div style={{ fontSize: 15, fontWeight: 900, color: PAPER }}>
-              {standingNow.rank.name}
+      <div style={{ flex:1, minHeight:0, overflowY:"auto", padding:"0 20px 24px" }}>
+        {strip.length === 0 && (
+          <div style={{ padding:"70px 0", textAlign:"center" }}>
+            <div style={{ ...T.display(20), marginBottom:12 }}>No areas yet</div>
+            <div style={{ ...T.body, maxWidth:270, margin:"0 auto 22px" }}>
+              An area is a part of your life with a building that grows as you
+              keep at it. Make the first one.
             </div>
-            <div style={{ fontSize: 11, fontWeight: 900, color: GOLD }}>
-              {standingNow.xp} XP
-            </div>
+            <button onClick={onNew} style={{ ...BTN.solid }}>Add an area</button>
           </div>
-          <div style={{ height: 6, background: "rgba(0,0,0,0.45)", borderRadius: 3,
-            overflow: "hidden", margin: "5px 0 3px" }}>
-            <div style={{ height: "100%", width: `${standingNow.pct}%`,
-              background: `linear-gradient(90deg,${LACQUER},${GOLD})`,
-              borderRadius: 3, transition: "width .5s" }} />
-          </div>
-          <div style={{ fontSize: 9.5, fontWeight: 800, color: PAPER_F }}>
-            {standingNow.next
-              ? `${standingNow.need} to ${standingNow.next.name}`
-              : "Nothing above this"}
-          </div>
-        </div>
-      </div>
+        )}
 
-      {/* HOW FAR BACK YOU ARE STANDING ─────────────────────────────────── */}
-      <div style={{ position: "absolute", right: 10, bottom: 92, zIndex: 4,
-        display: "flex", flexDirection: "column", gap: 6 }}>
-        {[["+", -0.35], ["−", 0.35]].map(([lab, step]) => (
-          <button key={lab} onClick={() => setZoom(z =>
-              Math.max(0.8, Math.min(3.2, +(z + step).toFixed(2))))}
-            style={{ ...S.glass, width: 34, height: 34, color: PAPER_D,
-              fontSize: 17, fontWeight: 900, cursor: "pointer",
-              display: "flex", alignItems: "center", justifyContent: "center" }}>
-            {lab}
-          </button>
-        ))}
-        {pan && (
-          <button onClick={() => setPan(null)}
-            style={{ ...S.glass, width: 34, height: 34, color: PAPER_D,
-              fontSize: 13, fontWeight: 900, cursor: "pointer",
-              display: "flex", alignItems: "center", justifyContent: "center" }}>
-            {"◎"}
-          </button>
+        {pick === "__loose" && (
+          <div style={{ paddingTop:22 }}>
+            <div style={{ ...T.display(22), marginBottom:6 }}>Unsorted</div>
+            <div style={{ ...T.body, marginBottom:22 }}>
+              These have no area yet, so nothing grows when you do them. Open
+              one and give it a home.
+            </div>
+            {loose.map(t => (
+              <MissionLine key={t.id} task={t} dk={dk} onDo={()=>finish(t)}
+                onOpen={()=>onEdit(t.id)} flood={flood}/>
+            ))}
+          </div>
+        )}
+
+        {area && (
+          <AreaPage area={area} data={data} dk={dk} flood={flood}
+            onDo={finish} onAssign={()=>onAssign(area.id)}
+            onPeek={setPeek} onEdit={onEdit}
+            onRemove={()=>{
+              if (!confirm(`Remove the ${area.label}? The missions in it stay.`)) return;
+              update({ ...data,
+                village: (data.village||[]).filter(b => b.id !== area.id),
+                tasks: data.tasks.map(t => t.buildingId === area.id
+                  ? { ...t, buildingId:null } : t) });
+              setActive(null);
+            }}/>
         )}
       </div>
 
-      {/* WHAT THE DAY WANTS ───────────────────────────────────────────── */}
-      <DayStrip data={data} dk={dk} homeless={plan.homeless} onBuild={onBuild} />
+      {peek != null && area && (
+        <LevelPeek typeId={area.ty.id} lv={peek} label={area.label}
+          onClose={()=>setPeek(null)}/>
+      )}
     </div>
   );
 }
 
-// The one line at the bottom that says whether you are done. It replaces the
-// old dashboard's list entirely: the list is the village now.
-function DayStrip({ data, dk, homeless, onBuild }) {
-  const day = dayView(data, dk);
-  const left = day.open.length;
+function AreaPage({ area, data, dk, flood, onDo, onAssign, onPeek, onEdit, onRemove }) {
+  const band = area.band;
+  const maxed = band.lv >= 5;
+  const daysLeft = area.earns > 0 && band.need > 0
+    ? Math.ceil(band.need / area.earns) : null;
+  const dark = flood ? "rgba(21,18,10,0.72)" : FAINT;
+
   return (
-    <div style={{ position: "absolute", left: 10, right: 10, bottom: 10, zIndex: 4,
-      display: "flex", gap: 8, alignItems: "stretch" }}>
-      <button onClick={onBuild} style={{ ...S.btn, flexShrink: 0, padding: "0 16px" }}>
-        + BUILD
-      </button>
-      <div style={{ ...S.glass, flex: 1, minWidth: 0, padding: "9px 13px",
-        display: "flex", flexDirection: "column", justifyContent: "center" }}>
-        <div style={{ fontSize: 13, fontWeight: 900,
-          color: left === 0 ? JADE : PAPER }}>
-          {left === 0
-            ? (day.all.length ? "Everything done today" : "Nothing scheduled today")
-            : `${left} of ${day.all.length} still want you`}
+    <div style={{ paddingTop:10 }}>
+      {/* THE BUILDING, STILL THE OBJECT THE PAGE IS ABOUT */}
+      <div onClick={()=>onPeek(band.lv)}
+        style={{ cursor:"pointer", padding:"6px 0 2px" }}>
+        <BuildingArt typeId={area.ty.id} lv={band.lv} cond={area.cond} height={210}/>
+      </div>
+
+      <div style={{ textAlign:"center", marginBottom:22 }}>
+        <div style={{ ...T.mono(10, dark) }}>
+          Level {band.lv} of 5 {"·"} {area.xp} XP banked
         </div>
-        <div style={{ fontSize: 10, fontWeight: 800, color: PAPER_F, marginTop: 2 }}>
-          {homeless.length > 0
-            ? `${homeless.length} mission${homeless.length === 1 ? "" : "s"} with no building`
-            : left === 0 ? "The village is fed" : `${day.owed} XP on the table`}
+        {!maxed ? (
+          <>
+            <div style={{ ...T.figure(40, flood ? "#15120a" : ACCENT), marginTop:12 }}>
+              {band.need}
+            </div>
+            <div style={{ ...T.mono(10, flood ? "rgba(21,18,10,0.72)" : DIM),
+              marginTop:7 }}>
+              XP to level {band.lv + 1}
+              {daysLeft != null ? ` · about ${daysLeft} day${daysLeft===1?"":"s"}` : ""}
+            </div>
+            <div style={{ height:2, background:HAIR, margin:"14px auto 0",
+              maxWidth:240, borderRadius:1, overflow:"hidden" }}>
+              <div style={{ height:"100%", width:`${band.pct}%`, background:ACCENT,
+                transition:"width .6s" }}/>
+            </div>
+          </>
+        ) : (
+          <div style={{ ...T.mono(10, DIM), marginTop:12 }}>
+            Fully built {"·"} nothing above this
+          </div>
+        )}
+      </div>
+
+      {/* WHAT LIVES HERE */}
+      {area.housed.length === 0 ? (
+        <div style={{ textAlign:"center", padding:"20px 0 10px" }}>
+          <div style={{ ...T.body, maxWidth:260, margin:"0 auto 18px" }}>
+            Nothing lives here yet, so nothing grows. Put a mission in it.
+          </div>
+          <button onClick={onAssign} style={{ ...BTN.solid }}>Assign one</button>
+        </div>
+      ) : (
+        area.housed.map(t => (
+          <MissionLine key={t.id} task={t} dk={dk} onDo={()=>onDo(t)}
+            onOpen={()=>onEdit(t.id)} flood={flood}/>
+        ))
+      )}
+
+      {/* THE LADDER, SMALL AND AT THE FOOT */}
+      <div style={{ ...T.mono(9.5), margin:"28px 0 9px" }}>The five levels</div>
+      <div style={{ display:"flex", gap:6 }}>
+        {[1,2,3,4,5].map(L => {
+          const here = L === band.lv, got = L <= band.lv;
+          return (
+            <div key={L} onClick={()=>onPeek(L)}
+              style={{ flex:1, cursor:"pointer", textAlign:"center",
+                opacity: got ? 1 : 0.4 }}>
+              <BuildingArt typeId={area.ty.id} lv={L} cond={here ? area.cond : 1}
+                height={44} dim={!got}/>
+              <div style={{ ...T.mono(8.5, here ? ACCENT : FAINT), marginTop:5 }}>
+                {here ? "Now" : L}
+              </div>
+              <div style={{ height:2, marginTop:4, borderRadius:1,
+                background: here ? ACCENT : "transparent" }}/>
+            </div>
+          );
+        })}
+      </div>
+
+      <div style={{ display:"flex", gap:9, marginTop:26 }}>
+        <button onClick={onAssign} style={{ ...BTN.outline, flex:1 }}>Assign</button>
+        <button onClick={onRemove} style={{ ...BTN.quiet }}>Remove</button>
+      </div>
+    </div>
+  );
+}
+
+// One mission, hold to complete. The same component everywhere a mission can
+// be logged, so logging from an area and logging from a list cannot disagree.
+const HOLD_MS = 620;
+
+function MissionLine({ task, dk, onDo, onOpen, flood }) {
+  const g = gradeOf(task.importance);
+  const sched = isScheduledOn(task, dk);
+  const reps = getReps(task, dk), target = task.targetReps || 1;
+  const won = task.vice ? reps === 0 : reps >= target;
+  const [prog, setProg] = useState(0);
+  const raf = useRef(0), from = useRef(0);
+
+  const stop = () => { cancelAnimationFrame(raf.current); raf.current = 0; setProg(0); };
+  const begin = () => {
+    if (!sched || raf.current) return;
+    from.current = Date.now();
+    const step = () => {
+      const p = Math.min(1, (Date.now() - from.current) / HOLD_MS);
+      setProg(p);
+      if (p >= 1) { raf.current = 0; setProg(0); onDo(); return; }
+      raf.current = requestAnimationFrame(step);
+    };
+    raf.current = requestAnimationFrame(step);
+  };
+  useEffect(() => () => cancelAnimationFrame(raf.current), []);
+
+  return (
+    <div style={{ borderBottom:`1px solid ${HAIR}`, padding:"14px 0",
+      display:"flex", alignItems:"center", gap:14 }}>
+      <div onPointerDown={begin} onPointerUp={stop} onPointerLeave={stop}
+        onPointerCancel={stop}
+        style={{ position:"relative", width:52, height:52, borderRadius:26,
+          flexShrink:0, overflow:"hidden", touchAction:"none", userSelect:"none",
+          WebkitUserSelect:"none", cursor: sched ? "pointer" : "default",
+          border: won ? "none" : `1.5px solid ${sched ? HAIR : "rgba(245,243,239,0.06)"}`,
+          background: won ? ACCENT : "transparent",
+          transform: prog > 0 ? "scale(0.94)" : "scale(1)",
+          transition:"transform .12s", display:"flex", alignItems:"center",
+          justifyContent:"center" }}>
+        {!won && sched && (
+          <div style={{ position:"absolute", left:0, bottom:0, right:0,
+            height:`${prog * 100}%`, background:ACCENT,
+            transition: prog === 0 ? "height .2s" : "none" }}/>
+        )}
+        <div style={{ position:"relative", fontFamily:FONT, fontSize:18,
+          fontWeight:900, color: won || prog > 0.5 ? "#15120a" : FAINT }}>
+          {won ? "✓" : !sched ? "·" : target > 1 ? `${reps}/${target}` : ""}
+        </div>
+      </div>
+      <div onClick={onOpen} style={{ flex:1, minWidth:0, cursor:"pointer" }}>
+        <div style={{ fontFamily:FONT, fontSize:16, fontWeight:900,
+          letterSpacing:0.2, color: won ? DIM : SOLID,
+          overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>
+          {task.name}
+        </div>
+        {/* One line, and it has to stay one line. Seven week dots squeezed in
+            beside the name pushed this into a wrap that read as broken, and
+            the week already has a better home on the Missions tab. */}
+        <div style={{ ...T.mono(9, flood ? "rgba(21,18,10,0.6)" : FAINT),
+          marginTop:5, overflow:"hidden", textOverflow:"ellipsis",
+          whiteSpace:"nowrap" }}>
+          {g.key} {"·"} {g.xp} XP {"·"} {!sched ? "Not due today"
+            : won ? (task.vice ? "Held today" : "Done today")
+            : task.vice ? "Hold to admit a slip" : "Hold to complete"}
         </div>
       </div>
     </div>
@@ -3538,16 +3377,12 @@ function DayStrip({ data, dk, homeless, onBuild }) {
 // ── THE APP ────────────────────────────────────────────────────────────────
 export default function App() {
   const { data, update, err } = useSave();
-  const [tab, setTab] = useState("village");
+  const [tab, setTab] = useState("areas");
   const [dk, setDk] = useState(() => dateKey());
-
-  // What is open on top of whatever screen you are on.
-  const [openId, setOpenId] = useState(null);     // a building's sheet
-  const [shop, setShop] = useState(false);        // the build catalogue
-  const [placing, setPlacing] = useState(null);   // a type id waiting for ground
-  const [moving, setMoving] = useState(null);     // a building id waiting for ground
-  const [assign, setAssign] = useState(null);     // which building to fill
-  const [editing, setEditing] = useState(undefined); // null = new, id = edit
+  const [area, setArea] = useState(null);         // which area page is open
+  const [shop, setShop] = useState(false);        // the new-area picker
+  const [assign, setAssign] = useState(null);     // which area to fill
+  const [editing, setEditing] = useState(undefined);  // null = new, id = edit
 
   // The day turns at 3am, because the day a person means when they say
   // "today" does not end when the clock says it does.
@@ -3566,34 +3401,20 @@ export default function App() {
     update(res.data ? res.data : res);
   }, [data, dk, update]);
 
-  const onGround = useCallback((c, r) => {
-    if (placing) {
-      if (!canPlace(data.village, placing, c, r)) return false;
-      const v = placeBuilding(data.village, placing, c, r);
-      update({ ...data, village: v });
-      setPlacing(null);
-      // Open the new building straight away: an empty plot with nothing in it
-      // is the moment to say what goes in it.
-      const made = v[v.length - 1];
-      if (made) { setOpenId(made.id); setAssign(made.id); }
-      return true;
-    }
-    if (moving) {
-      if (!canPlace(data.village, (data.village.find(b=>b.id===moving)||{}).type, c, r, moving))
-        return false;
-      update({ ...data, village: moveBuilding(data.village, moving, c, r) });
-      setMoving(null);
-      return true;
-    }
-    return false;
-  }, [placing, moving, data, update]);
+  // Making an area no longer means finding somewhere to put it. Pick a type
+  // and it exists, open, ready to be filled.
+  const makeArea = useCallback((typeId) => {
+    const id = "a" + Date.now().toString(36);
+    update({ ...data, village: [...(data.village || []), { id, type: typeId, xp: 0 }] });
+    setShop(false); setArea(id); setAssign(id); setTab("areas");
+  }, [data, update]);
 
   if (err) return (
-    <div style={{ minHeight:"100vh", background:INK, color:PAPER, display:"flex",
-      alignItems:"center", justifyContent:"center", padding:28 }}>
-      <div style={{ ...S.panel, padding:22, maxWidth:420 }}>
-        <div style={{ ...S.title, marginBottom:8 }}>Could not read your save</div>
-        <div style={S.body}>
+    <div style={{ minHeight:"100vh", background:BG, color:SOLID, display:"flex",
+      alignItems:"center", justifyContent:"center", padding:30 }}>
+      <div style={{ maxWidth:400, textAlign:"center" }}>
+        <div style={{ ...T.display(22), marginBottom:12 }}>Could not read your save</div>
+        <div style={T.body}>
           Nothing has been written, so nothing is lost. Close the app and open
           it again in a moment.
         </div>
@@ -3601,80 +3422,60 @@ export default function App() {
     </div>
   );
   if (!data) return (
-    <div style={{ minHeight:"100vh", background:INK, color:PAPER_F, display:"flex",
-      alignItems:"center", justifyContent:"center", fontSize:11, fontWeight:900,
-      letterSpacing:2.5 }}>OPENING THE GATES</div>
+    <div style={{ minHeight:"100vh", background:BG, display:"flex",
+      alignItems:"center", justifyContent:"center" }}>
+      <div style={T.mono(11, FAINT)}>Opening the gates</div>
+    </div>
   );
 
-  const busy = placing || moving;
-
   return (
-    <div style={{ position:"fixed", inset:0, background:INK, color:PAPER,
-      fontFamily:"ui-sans-serif, -apple-system, BlinkMacSystemFont, system-ui, sans-serif",
-      overflow:"hidden", display:"flex", flexDirection:"column" }}>
+    <div style={{ position:"fixed", inset:0, background:BG, color:SOLID,
+      fontFamily:FONT, overflow:"hidden", display:"flex", flexDirection:"column" }}>
       <div style={{ position:"relative", flex:1, minHeight:0 }}>
-        {tab === "village" && (
-          <VillageScreen data={data} update={update} dk={dk}
-            onOpenBuilding={(id)=>{ if (!busy) setOpenId(id); }}
-            onBuild={()=>setShop(true)}
-            placing={placing} moving={moving} onGround={onGround}/>
+        {tab === "areas" && (
+          <AreasScreen data={data} update={update} dk={dk}
+            active={area} setActive={setArea}
+            onNew={()=>setShop(true)} onAssign={(id)=>setAssign(id)}
+            onEdit={(id)=>setEditing(id)}/>
         )}
         {tab === "missions" && (
           <MissionsScreen data={data} update={update} dk={dk}
             onEdit={(id)=>setEditing(id)} onNew={()=>setEditing(null)}/>
         )}
+        {tab === "calendar" && <CalendarScreen data={data} dk={dk}/>}
         {tab === "training" && (
           <TrainingScreen data={data} update={update} dk={dk}/>
         )}
         {tab === "you" && <YouScreen data={data} dk={dk}/>}
-
-        {busy && (
-          <PlacingBar
-            label={placing
-              ? `Placing the ${villageType(placing).label}`
-              : "Moving a building"}
-            ok={true}
-            onCancel={()=>{ setPlacing(null); setMoving(null); }}/>
-        )}
       </div>
 
-      {/* WHERE YOU CAN BE ──────────────────────────────────────────────── */}
-      <div style={{ flexShrink:0, display:"flex", borderTop:`1px solid ${LINE}`,
-        background:INK_SOFT, paddingBottom:"env(safe-area-inset-bottom, 0px)" }}>
+      {/* WHERE YOU CAN BE — words, not icons. Five fit at this size. */}
+      <div style={{ flexShrink:0, display:"flex", borderTop:`1px solid ${HAIR}`,
+        background:BG, paddingBottom:"env(safe-area-inset-bottom, 0px)" }}>
         {TABS.map(t => {
           const on = tab === t.id;
           return (
-            <button key={t.id} onClick={()=>{ setTab(t.id); setPlacing(null); setMoving(null); }}
+            <button key={t.id} onClick={()=>setTab(t.id)}
               style={{ flex:1, background:"transparent", border:"none",
-                padding:"9px 0 10px", cursor:"pointer", marginTop:-1,
-                borderTop:`2px solid ${on ? LACQUER : "transparent"}` }}>
-              <div style={{ fontSize:17, lineHeight:1, opacity: on ? 1 : 0.45 }}>
-                {t.glyph}
-              </div>
-              <div style={{ fontSize:9, fontWeight:900, letterSpacing:0.7, marginTop:4,
-                color: on ? PAPER : PAPER_F, textTransform:"uppercase" }}>
-                {t.label}
-              </div>
+                padding:"16px 0 15px", cursor:"pointer", position:"relative" }}>
+              <div style={{ fontFamily:FONT, fontSize:9.5, fontWeight:900,
+                letterSpacing:1.2, textTransform:"uppercase",
+                color: on ? SOLID : FAINT }}>{t.label}</div>
+              <div style={{ position:"absolute", left:"50%", bottom:9,
+                transform:"translateX(-50%)", width:14, height:2, borderRadius:1,
+                background: on ? ACCENT : "transparent" }}/>
             </button>
           );
         })}
       </div>
 
       {/* EVERYTHING THAT OPENS ON TOP ─────────────────────────────────── */}
-      {openId && !assign && (
-        <BuildingSheet data={data} update={update} dk={dk} buildingId={openId}
-          onClose={()=>setOpenId(null)}
-          onMove={(id)=>{ setOpenId(null); setMoving(id); setTab("village"); }}
-          onAssign={(id)=>setAssign(id)}/>
-      )}
       {assign && (
         <AssignSheet data={data} update={update} buildingId={assign}
           onClose={()=>setAssign(null)}/>
       )}
       {shop && (
-        <BuildShop data={data}
-          onPick={(id)=>{ setShop(false); setPlacing(id); setTab("village"); }}
-          onClose={()=>setShop(false)}/>
+        <BuildShop data={data} onPick={makeArea} onClose={()=>setShop(false)}/>
       )}
       {editing !== undefined && (
         <MissionEditor data={data} update={update} taskId={editing}
