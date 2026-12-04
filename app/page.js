@@ -552,22 +552,34 @@ const ACCENT = "#f2a93b";
 const GOOD   = "#7ccf8a";
 const BAD    = "#ef6a55";
 const FONT   = "ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif";
-const MONO   = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+const DISPLAY= "'Oswald', 'Arial Narrow', ui-sans-serif, sans-serif";       // tall, condensed, shouty
+const MONO   = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+// Load the two web fonts once. If they fail, the fallbacks above still work.
+if (typeof document !== "undefined" && !document.getElementById("v-fonts")) {
+  const l = document.createElement("link");
+  l.id = "v-fonts"; l.rel = "stylesheet";
+  l.href = "https://fonts.googleapis.com/css2?family=Oswald:wght@500;600;700&family=JetBrains+Mono:wght@500;700&display=swap";
+  document.head.appendChild(l);
+}
 
 const T = {
-  h1:   { fontFamily: FONT, fontSize: 26, fontWeight: 800, color: SOLID, letterSpacing: -0.3, lineHeight: 1.1 },
-  h2:   { fontFamily: FONT, fontSize: 17, fontWeight: 750, color: SOLID, lineHeight: 1.2 },
+  h1:   { fontFamily: DISPLAY, fontSize: 30, fontWeight: 700, color: SOLID, letterSpacing: 0.6, lineHeight: 1.05, textTransform: "uppercase" },
+  h2:   { fontFamily: DISPLAY, fontSize: 19, fontWeight: 600, color: SOLID, letterSpacing: 0.5, lineHeight: 1.15, textTransform: "uppercase" },
   body: { fontFamily: FONT, fontSize: 14, fontWeight: 500, color: DIM, lineHeight: 1.5 },
   small:{ fontFamily: FONT, fontSize: 12, fontWeight: 600, color: FAINT },
   label:{ fontFamily: MONO, fontSize: 10.5, fontWeight: 700, letterSpacing: 1.3, textTransform: "uppercase", color: FAINT },
-  big:  (size = 44, color = SOLID) => ({ fontFamily: FONT, fontSize: size, fontWeight: 850,
-          letterSpacing: -1, color, lineHeight: 1, fontVariantNumeric: "tabular-nums" }),
+  big:  (size = 44, color = SOLID) => ({ fontFamily: DISPLAY, fontSize: size, fontWeight: 700,
+          letterSpacing: 0.2, color, lineHeight: 1, fontVariantNumeric: "tabular-nums" }),
 };
 const BTN = {
   solid: { background: ACCENT, color: "#1a1206", border: "none", borderRadius: 14,
     padding: "14px 18px", fontFamily: FONT, fontSize: 15, fontWeight: 800, cursor: "pointer" },
   ghost: { background: BG_UP, color: SOLID, border: `1px solid ${HAIR}`, borderRadius: 14,
     padding: "13px 16px", fontFamily: FONT, fontSize: 14, fontWeight: 700, cursor: "pointer" },
+  outline: { background: "transparent", color: SOLID, border: `1.5px solid ${SOLID}`, borderRadius: 999,
+    padding: "16px 20px", fontFamily: MONO, fontSize: 13, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase", cursor: "pointer" },
+  quiet: { background: "transparent", color: DIM, border: `1px solid ${HAIR}`, borderRadius: 999,
+    padding: "14px 20px", fontFamily: MONO, fontSize: 12, fontWeight: 700, letterSpacing: 1.4, textTransform: "uppercase", cursor: "pointer" },
   chip: (on, color = ACCENT) => ({ background: on ? color : BG_UP, color: on ? "#1a1206" : DIM,
     border: `1px solid ${on ? color : HAIR}`, borderRadius: 999, padding: "8px 13px",
     fontFamily: FONT, fontSize: 13, fontWeight: 750, cursor: "pointer", whiteSpace: "nowrap" }),
@@ -586,22 +598,64 @@ function Bar({ pct, color = ACCENT, h = 6 }) {
 const needColor = (v) => v >= 60 ? GOOD : v >= 35 ? ACCENT : BAD;
 
 // ── A SHEET THAT SLIDES UP ─────────────────────────────────────────────────
+// It always starts below the phone's notch and status bar, so the close
+// button is somewhere a thumb can actually reach. Tapping the dark area
+// above it closes it too.
 function Sheet({ title, onClose, children, full }) {
   return (
     <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 70,
-      background: "rgba(5,5,4,0.72)", display: "flex", alignItems: "flex-end" }}>
+      background: "rgba(5,5,4,0.72)", display: "flex", alignItems: "flex-end",
+      paddingTop: "calc(env(safe-area-inset-top, 0px) + 28px)" }}>
       <div onClick={(e) => e.stopPropagation()} style={{ width: "100%", maxWidth: 560, margin: "0 auto",
-        height: full ? "94%" : undefined, maxHeight: "94%", overflowY: "auto", background: BG,
+        height: full ? "100%" : undefined, maxHeight: "100%", overflowY: "auto", background: BG,
         borderTopLeftRadius: 24, borderTopRightRadius: 24, borderTop: `1px solid ${HAIR}`,
-        paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 20px)", WebkitOverflowScrolling: "touch" }}>
+        paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 20px)", WebkitOverflowScrolling: "touch",
+        overscrollBehavior: "contain" }}>
         <div style={{ position: "sticky", top: 0, background: BG, zIndex: 2,
-          display: "flex", alignItems: "center", padding: "16px 18px 10px" }}>
+          display: "flex", alignItems: "center", padding: "14px 10px 8px 20px" }}>
           <div style={{ ...T.h2, flex: 1 }}>{title}</div>
-          <button onClick={onClose} aria-label="Close" style={{ width: 34, height: 34, borderRadius: 17,
-            background: BG_UP, border: `1px solid ${HAIR}`, color: DIM, fontSize: 15, cursor: "pointer" }}>✕</button>
+          <button onClick={onClose} aria-label="Close" style={{ width: 48, height: 48, borderRadius: 24,
+            background: "transparent", border: "none", color: SOLID, cursor: "pointer",
+            display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <Icon name="close" size={22}/>
+          </button>
         </div>
-        <div style={{ padding: "4px 18px 0" }}>{children}</div>
+        <div style={{ padding: "4px 20px 0" }}>{children}</div>
       </div>
+    </div>
+  );
+}
+
+// ── ICONS ──────────────────────────────────────────────────────────────────
+// Drawn lines, not emoji, so they look the same on every phone.
+function Icon({ name, size = 22, color = "currentColor", stroke = 1.8 }) {
+  const p = { fill: "none", stroke: color, strokeWidth: stroke, strokeLinecap: "round", strokeLinejoin: "round" };
+  const paths = {
+    village: <><path d="M3 10.5 12 4l9 6.5" {...p}/><path d="M5 9.5V20h14V9.5" {...p}/><path d="M10 20v-5h4v5" {...p}/><path d="M2 10.5h20" {...p}/></>,
+    habits: <><circle cx="12" cy="12" r="8.5" {...p}/><path d="m8.3 12.3 2.5 2.5 5-5.2" {...p}/></>,
+    train: <><circle cx="12" cy="13.5" r="7.5" {...p}/><path d="M12 13.5V9.5M10 2.8h4M18.5 6.5l1.3-1.3" {...p}/></>,
+    time: <><path d="M4 20V10M10 20V4M16 20v-7M21 20H3" {...p}/></>,
+    calendar: <><rect x="3.5" y="5" width="17" height="15.5" rx="2.5" {...p}/><path d="M3.5 10h17M8 3v4M16 3v4" {...p}/></>,
+    settings: <><circle cx="12" cy="12" r="3" {...p}/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7" {...p}/></>,
+    close: <><path d="M6 6l12 12M18 6 6 18" {...p}/></>,
+    lock: <><rect x="5" y="11" width="14" height="9.5" rx="2" {...p}/><path d="M8 11V8a4 4 0 0 1 8 0v3" {...p}/></>,
+    pause: <><path d="M9 5v14M15 5v14" {...p}/></>,
+    back: <><path d="M15 5 8 12l7 7" {...p}/></>,
+    next: <><path d="m9 5 7 7-7 7" {...p}/></>,
+    plus: <><path d="M12 5v14M5 12h14" {...p}/></>,
+  };
+  return <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{ display: "block", flexShrink: 0 }}>{paths[name]}</svg>;
+}
+
+// A villager's face: the first frame of their walking sprite.
+function VillagerFace({ v, size = 36 }) {
+  const look = (v.serial % 4) + 1;
+  return (
+    <div style={{ width: size, height: size, borderRadius: size / 2, background: BG_UP2, overflow: "hidden",
+      flexShrink: 0, position: "relative", filter: v.sick ? "saturate(0.3) brightness(0.8)" : "none" }}>
+      <div style={{ position: "absolute", left: -size * 0.15, top: -size * 0.02, width: size * 1.3, height: size * 1.3,
+        backgroundImage: `url(/villager-${look}-walk-south.png)`, backgroundSize: `${size * 1.3 * 6}px ${size * 1.3}px`,
+        backgroundPosition: "0 0", imageRendering: "pixelated", backgroundRepeat: "no-repeat" }}/>
     </div>
   );
 }
@@ -656,28 +710,31 @@ function shadeHex(hex, pct) {
 }
 
 // ── A ROUND TAP BUTTON FOR ONE HABIT ───────────────────────────────────────
-function Tick({ t, dk, onTap, size = 40 }) {
+// White and ticked when done; a ring that fills as you go for multi-tap ones.
+function Tick({ t, dk, onTap, size = 46 }) {
   const reps = getReps(t, dk);
   const target = t.vice ? 1 : isWeekly(t) ? weeklyTarget(t) : targetOf(t);
   const done = isWeekly(t) ? weekReps(t, dk) >= target : isDoneOn(t, dk);
   const shown = isWeekly(t) ? weekReps(t, dk) : reps;
-  const color = t.vice ? (reps > 0 ? BAD : GOOD) : (done ? GOOD : ACCENT);
-  const frac = t.vice ? 1 : Math.min(1, shown / target);
-  const r = size / 2 - 3, c = 2 * Math.PI * r;
+  const slipped = t.vice && reps > 0;
+  const frac = t.vice ? 0 : Math.min(1, shown / target);
+  const r = size / 2 - 2, c = 2 * Math.PI * r, h = size / 2;
   return (
     <button onClick={onTap} aria-label={`Log ${t.name}`} style={{ width: size, height: size, flexShrink: 0,
-      position: "relative", background: "transparent", border: "none", padding: 0, cursor: "pointer" }}>
-      <svg width={size} height={size} style={{ position: "absolute", inset: 0 }}>
-        <circle cx={size/2} cy={size/2} r={r} fill={done && !t.vice ? GOOD : "none"} stroke="rgba(244,239,230,0.14)" strokeWidth="3"/>
-        {!t.vice && !done && frac > 0 && (
-          <circle cx={size/2} cy={size/2} r={r} fill="none" stroke={color} strokeWidth="3"
-            strokeDasharray={`${c * frac} ${c}`} transform={`rotate(-90 ${size/2} ${size/2})`} strokeLinecap="round"/>
+      background: "transparent", border: "none", padding: 0, cursor: "pointer" }}>
+      <svg width={size} height={size} style={{ display: "block" }}>
+        <circle cx={h} cy={h} r={r} fill={slipped ? BAD : done ? SOLID : "rgba(244,239,230,0.07)"}
+          stroke={done || slipped ? "none" : "rgba(244,239,230,0.16)"} strokeWidth="1.5"/>
+        {!done && !slipped && frac > 0 && (
+          <circle cx={h} cy={h} r={r} fill="none" stroke={SOLID} strokeWidth="2.5"
+            strokeDasharray={`${c * frac} ${c}`} transform={`rotate(-90 ${h} ${h})`} strokeLinecap="round"/>
+        )}
+        {done && !slipped && <path d={`M${h - 7} ${h + 0.5} l5 5 l9.5 -10`} fill="none" stroke={BG} strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round"/>}
+        {slipped && <path d={`M${h - 6} ${h - 6} l12 12 M${h + 6} ${h - 6} l-12 12`} fill="none" stroke={SOLID} strokeWidth="2.6" strokeLinecap="round"/>}
+        {!done && !slipped && target > 1 && (
+          <text x={h} y={h + 4} textAnchor="middle" fontFamily={MONO} fontSize="11.5" fontWeight="700" fill={DIM}>{shown}/{target}</text>
         )}
       </svg>
-      <span style={{ position: "relative", fontFamily: FONT, fontWeight: 850, fontSize: size * 0.38,
-        color: done && !t.vice ? "#10200f" : t.vice ? color : DIM }}>
-        {t.vice ? (reps > 0 ? "✕" : "✓") : done ? "✓" : (target > 1 ? `${shown}/${target}` : "")}
-      </span>
     </button>
   );
 }
@@ -686,19 +743,23 @@ function Tick({ t, dk, onTap, size = 40 }) {
 function HabitRow({ t, dk, onTap, onEdit, showHome }) {
   const b = buildingById(t.home);
   const due = isWeekly(t) || isDueOn(t, dk);
+  const done = isWeekly(t) ? weekReps(t, dk) >= weeklyTarget(t) : isDoneOn(t, dk) && !t.vice;
+  const bits = [];
+  if (showHome) bits.push(b.name);
+  if (t.vice) bits.push("Avoid");
+  else if (isWeekly(t)) bits.push(`${weekReps(t, dk)}/${weeklyTarget(t)} this week`);
+  else if (!due) bits.push("Not today");
+  bits.push(EFFORT_NAMES[t.effort], `${xpFor(t.effort)} XP`);
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 0",
-      borderBottom: `1px solid ${HAIR}`, opacity: due ? 1 : 0.55 }}>
-      <Tick t={t} dk={dk} onTap={onTap}/>
+    <div style={{ display: "flex", alignItems: "center", gap: 14, padding: "13px 0",
+      borderBottom: `1px solid ${HAIR}`, opacity: due ? 1 : 0.5 }}>
       <div onClick={onEdit} style={{ flex: 1, minWidth: 0, cursor: "pointer" }}>
-        <div style={{ fontFamily: FONT, fontSize: 15.5, fontWeight: 700, color: SOLID,
-          whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t.name}</div>
-        <div style={{ ...T.small, marginTop: 2 }}>
-          {showHome && <span style={{ color: b.color }}>{b.name} · </span>}
-          {t.vice ? "Avoid" : isWeekly(t) ? `${weekReps(t, dk)}/${weeklyTarget(t)} this week` : !due ? "Not today" : ""}
-          {(t.vice || isWeekly(t) || !due) ? " · " : ""}{EFFORT_NAMES[t.effort]} · {xpFor(t.effort)} XP
-        </div>
+        <div style={{ fontFamily: DISPLAY, fontSize: 21, fontWeight: 600, letterSpacing: 0.5, textTransform: "uppercase",
+          color: done ? FAINT : SOLID, textDecorationLine: done ? "line-through" : "none", textDecorationThickness: 1.5,
+          whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", lineHeight: 1.15 }}>{t.name}</div>
+        <div style={{ ...T.label, fontSize: 9.5, marginTop: 5 }}>{bits.join(" · ")}</div>
       </div>
+      <Tick t={t} dk={dk} onTap={onTap}/>
     </div>
   );
 }
@@ -847,11 +908,18 @@ const MAP_PLOTS = {
 const HUB = { c: 9, r: 9 };          // the little square every path meets at
 const doorOf = (p) => ({ c: p.c + 1, r: p.r + PLOT });
 
+// Beyond the village field there's more land and forest, so wherever you
+// drag there is never empty space.
+const EXT = 8;
 // Grid corner (c, r) to world pixels.
-const ORIGIN_X = GRID * TW2 + 40, ORIGIN_Y = 150;
+const WORLD_H = 2400;                 // tall, so you can zoom out on a phone
+const ORIGIN_X = (GRID + 2 * EXT) * TW2, ORIGIN_Y = WORLD_H / 2 - GRID * TH2;
 const wx = (c, r) => ORIGIN_X + (c - r) * TW2;
 const wy = (c, r) => ORIGIN_Y + (c + r) * TH2;
-const WORLD_W = GRID * TW2 * 2 + 80, WORLD_H = GRID * TH2 * 2 + 300;
+const WORLD_W = (GRID + 2 * EXT) * TW2 * 2;
+// The part you're allowed to look at: all of it, since it's all forest.
+const VIEW_BOX = { x0: 0, x1: WORLD_W, y0: 0, y1: WORLD_H };
+const FOREST_FILL = "#4c8636";
 
 // Small, repeatable randomness for placing trees, so the map is the same
 // every time you open it.
@@ -1006,9 +1074,10 @@ function VillageCanvas({ data, sim, dk, onOpen, height }) {
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
       if (!view.current.ready) {
-        const z = Math.max(0.45, Math.min(1.1, r.width / (WORLD_W * 0.5)));
+        const z = Math.min(1.1, r.width / (GRID * TW2 * 2 * 0.45));
         view.current = { z, x: r.width / 2 - wx(GRID / 2, GRID / 2) * z, y: r.height / 2 - wy(GRID / 2, GRID / 2) * z, ready: true };
       }
+      clampView();
     };
     fit();
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
@@ -1019,10 +1088,13 @@ function VillageCanvas({ data, sim, dk, onOpen, height }) {
       g.width = WORLD_W; g.height = WORLD_H;
       const x = g.getContext("2d");
       x.imageSmoothingEnabled = false;
+      x.fillStyle = FOREST_FILL; x.fillRect(0, 0, WORLD_W, WORLD_H);
       const t1 = IMG.get("/grass-1.png"), t2 = IMG.get("/grass-2.png"), tp = IMG.get("/path.png");
-      for (let s = 0; s < GRID * 2 - 1; s++) {
-        for (let c = 0; c < GRID; c++) {
-          const r = s - c; if (r < 0 || r >= GRID) continue;
+      const inField = (c, r) => c >= 0 && r >= 0 && c < GRID && r < GRID;
+      // tiles, back to front: the field, plus a ring of plain grass round it
+      for (let s = -2 * EXT; s < 2 * (GRID + EXT) - 1; s++) {
+        for (let c = -EXT; c < GRID + EXT; c++) {
+          const r = s - c; if (r < -EXT || r >= GRID + EXT) continue;
           const isPath = MAP_LAYOUT.pathSet.has(c + "," + r);
           const e = isPath ? tp : (rnd(c, r, "g") < 0.35 ? t1 : t2);
           const X = wx(c, r), Y = wy(c, r);
@@ -1031,6 +1103,33 @@ function VillageCanvas({ data, sim, dk, onOpen, height }) {
             x.fillStyle = isPath ? "#c9a777" : ((c + r) % 2 ? "#5d8f3e" : "#57873a");
             x.beginPath(); x.moveTo(X, Y); x.lineTo(X + TW2, Y + TH2); x.lineTo(X, Y + TH2 * 2); x.lineTo(X - TW2, Y + TH2); x.closePath(); x.fill();
           }
+        }
+      }
+      // shade everything outside the field a little, so the village stands out
+      x.save();
+      x.beginPath();
+      x.rect(0, 0, WORLD_W, WORLD_H);
+      x.moveTo(wx(0, 0), wy(0, 0)); x.lineTo(wx(0, GRID), wy(0, GRID)); x.lineTo(wx(GRID, GRID), wy(GRID, GRID)); x.lineTo(wx(GRID, 0), wy(GRID, 0)); x.closePath();
+      x.fillStyle = "rgba(20,40,14,0.22)"; x.fill("evenodd");
+      x.restore();
+      // the forest outside the field, thick, drawn once
+      const trees = [IMG.get("/tree-1.png"), IMG.get("/tree-2.png"), IMG.get("/bush.png"), IMG.get("/rock.png")];
+      const R = GRID + 2 * EXT + 30;
+      for (let s = -2 * R; s < 2 * R; s++) {
+        for (let c = -R; c < R; c++) {
+          const r = s - c; if (r < -R || r >= R) continue;
+          if (inField(c, r)) continue;
+          const X = wx(c + 0.5, r + 0.5), Y = wy(c + 0.5, r + 0.5);
+          if (X < -60 || X > WORLD_W + 60 || Y < -20 || Y > WORLD_H + 140) continue;
+          if (c >= -EXT && r >= -EXT && c < GRID + EXT && r < GRID + EXT && Math.min(c, r) > -3 && Math.max(c, r) < GRID + 2 && rnd(c, r, "gap") < 0.5) continue;
+          const k = rnd(c, r, "forest");
+          if (k > 0.62) continue;
+          const pick = rnd(c, r, "kind");
+          const e = pick < 0.78 ? trees[0] : pick < 0.86 ? trees[1] : pick < 0.95 ? trees[2] : trees[3];
+          if (!e || !e.ok || !e.box) continue;
+          const sc = (pick < 0.86 ? 1.15 : 0.85) * (0.9 + rnd(c, r, "sz") * 0.25);
+          const bx = (e.box.l + e.box.r) / 2, by = e.box.b;
+          x.drawImage(e.img, X - bx * sc + (rnd(c, r, "jx") - 0.5) * 14, Y + 4 - by * sc, e.img.width * sc, e.img.height * sc);
         }
       }
       groundCache.current = g;
@@ -1044,7 +1143,7 @@ function VillageCanvas({ data, sim, dk, onOpen, height }) {
       const W = cv.width, H = cv.height, dpr = W / cv.getBoundingClientRect().width || 1;
       const v = view.current;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = "#1d3a1a"; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = FOREST_FILL; ctx.fillRect(0, 0, W, H);
       ctx.setTransform(v.z * dpr, 0, 0, v.z * dpr, v.x * dpr, v.y * dpr);
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(groundCache.current, 0, 0);
@@ -1160,16 +1259,18 @@ function VillageCanvas({ data, sim, dk, onOpen, height }) {
   const clampView = () => {
     const cv = ref.current; if (!cv) return;
     const r = cv.getBoundingClientRect(), v = view.current;
-    v.z = Math.max(0.3, Math.min(2.2, v.z));
-    const minX = r.width - (WORLD_W - 20) * v.z, maxX = 20 * v.z;
-    const minY = r.height - (WORLD_H - 60) * v.z, maxY = 40;
-    v.x = minX > maxX ? (minX + maxX) / 2 : Math.max(minX, Math.min(maxX, v.x));
-    v.y = minY > maxY ? (minY + maxY) / 2 : Math.max(minY, Math.min(maxY, v.y));
+    const bw = VIEW_BOX.x1 - VIEW_BOX.x0, bh = VIEW_BOX.y1 - VIEW_BOX.y0;
+    const zMin = Math.max(r.width / bw, r.height / bh);
+    v.z = Math.max(zMin, Math.min(2.2, v.z));
+    const minX = r.width - VIEW_BOX.x1 * v.z, maxX = -VIEW_BOX.x0 * v.z;
+    const minY = r.height - VIEW_BOX.y1 * v.z, maxY = -VIEW_BOX.y0 * v.z;
+    v.x = Math.max(minX, Math.min(maxX, v.x));
+    v.y = Math.max(minY, Math.min(maxY, v.y));
   };
   const zoomAt = (px, py, factor) => {
     const v = view.current;
     const wxp = (px - v.x) / v.z, wyp = (py - v.y) / v.z;
-    v.z = Math.max(0.3, Math.min(2.2, v.z * factor));
+    v.z = Math.min(2.2, v.z * factor);
     v.x = px - wxp * v.z; v.y = py - wyp * v.z;
     clampView();
   };
@@ -1219,7 +1320,7 @@ function VillageCanvas({ data, sim, dk, onOpen, height }) {
   return (
     <canvas ref={ref} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
       onWheel={onWheel} aria-label="Village map"
-      style={{ width: "100%", height, display: "block", touchAction: "none", cursor: "grab", background: "#1d3a1a" }}/>
+      style={{ width: "100%", height, display: "block", touchAction: "none", cursor: "grab", background: FOREST_FILL }}/>
   );
 }
 function roundRect(ctx, x, y, w, h, r) {
@@ -1248,36 +1349,42 @@ function VillageScreen({ data, sim, dk, today, onOpen, onSettings, status }) {
   const pause = activePause(data, today);
   const recent = sim.events.slice(-8).reverse();
   const isNew = data.town.founded === today;
+  const glass = { background: "rgba(12,12,10,0.62)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)",
+    border: "1px solid rgba(244,239,230,0.12)" };
   return (
     <div style={{ padding: "0 16px 30px" }}>
-      <div style={{ display: "flex", alignItems: "center", padding: "18px 0 14px" }}>
-        <div style={{ flex: 1 }}>
-          <div style={T.label}>Your village</div>
-          <div style={{ ...T.h1, marginTop: 4 }}>{moodWord(sim.happy)}</div>
-        </div>
-        <SaveDot status={status}/>
-        <button onClick={onSettings} aria-label="Settings" style={{ ...BTN.ghost, padding: "9px 12px", marginLeft: 10 }}>⚙</button>
-      </div>
-
-      {pause && (
-        <div style={{ ...CARD, borderColor: "rgba(143,168,224,0.5)", marginBottom: 12, display: "flex", gap: 10, alignItems: "center" }}>
-          <div style={{ fontSize: 20 }}>⏸</div>
-          <div style={{ ...T.body, flex: 1 }}>
-            <b style={{ color: SOLID }}>Village paused</b> until the end of {prettyDay(pause.to)}. Logging still earns XP; nothing in the village changes.
+      {/* THE MAP, edge to edge, with the numbers floating on it */}
+      <div style={{ margin: "0 -16px", position: "relative" }}>
+        <VillageCanvas data={data} sim={sim} dk={today} onOpen={onOpen}
+          height="max(420px, calc(100dvh - 150px - env(safe-area-inset-top, 0px)))"/>
+        <div style={{ position: "absolute", top: 12, left: 12, right: 12, display: "flex", alignItems: "flex-start", gap: 8, pointerEvents: "none" }}>
+          <div style={{ ...glass, borderRadius: 16, padding: "9px 14px 10px", pointerEvents: "auto" }}>
+            <div style={{ ...T.label, fontSize: 9.5 }}>Your village</div>
+            <div style={{ ...T.h2, fontSize: 21, marginTop: 2, color: needColor(sim.happy) }}>{moodWord(sim.happy)}</div>
+          </div>
+          <div style={{ flex: 1 }}/>
+          <div style={{ ...glass, borderRadius: 999, padding: "0 4px 0 12px", height: 44, display: "flex", alignItems: "center", gap: 6, pointerEvents: "auto" }}>
+            <SaveDot status={status}/>
+            <button onClick={onSettings} aria-label="Settings" style={{ width: 40, height: 40, background: "transparent", border: "none", color: SOLID, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <Icon name="settings" size={21}/>
+            </button>
           </div>
         </div>
-      )}
-
-      <div style={{ display: "flex", gap: 10, marginBottom: 14 }}>
-        <Stat label="Happiness" value={sim.happy} color={needColor(sim.happy)} sub={<Bar pct={sim.happy} color={needColor(sim.happy)}/>}/>
-        <Stat label="Villagers" value={`${sim.pop}/${sim.homes}`} sub={<span style={T.small}>{sim.pop >= sim.homes ? "Full. Grow the Town Hall" : "homes filled"}</span>}/>
-        <Stat label="Sick" value={sim.sick} color={sim.sick ? BAD : SOLID} sub={<span style={T.small}>{sim.sick ? "Clinic heals them" : "All well"}</span>}/>
+        <div style={{ position: "absolute", left: 12, right: 12, bottom: 12, ...glass, borderRadius: 18, display: "flex", pointerEvents: "none" }}>
+          <HudStat label="Happiness" value={sim.happy} color={needColor(sim.happy)} bar={sim.happy}/>
+          <div style={{ width: 1, background: HAIR, margin: "10px 0" }}/>
+          <HudStat label="Villagers" value={`${sim.pop}/${sim.homes}`} note={sim.pop >= sim.homes ? "full" : "homes"}/>
+          <div style={{ width: 1, background: HAIR, margin: "10px 0" }}/>
+          <HudStat label="Sick" value={sim.sick} color={sim.sick ? BAD : SOLID} note={sim.sick ? "clinic heals" : "all well"}/>
+        </div>
+        {pause && (
+          <div style={{ position: "absolute", left: "50%", top: 70, transform: "translateX(-50%)", ...glass, borderRadius: 999,
+            padding: "7px 14px", display: "flex", alignItems: "center", gap: 6, color: "#8fa8e0", ...T.label, whiteSpace: "nowrap" }}>
+            <Icon name="pause" size={14}/> Paused to {prettyDay(pause.to)}
+          </div>
+        )}
       </div>
-
-      <div style={{ margin: "0 -16px", borderTop: `1px solid ${HAIR}`, borderBottom: `1px solid ${HAIR}` }}>
-        <VillageCanvas data={data} sim={sim} dk={today} onOpen={onOpen} height="max(380px, calc(100dvh - 290px))"/>
-      </div>
-      <div style={{ ...T.small, textAlign: "center", marginTop: 8 }}>Drag to look around · pinch to zoom · tap a building</div>
+      <div style={{ ...T.label, textAlign: "center", margin: "12px 0 4px", fontSize: 9.5 }}>Drag · pinch · tap a building</div>
 
       {isNew && (
         <div style={{ ...CARD, marginTop: 14 }}>
@@ -1312,8 +1419,7 @@ function VillageScreen({ data, sim, dk, today, onOpen, onSettings, status }) {
           const low = NEEDS.filter(n => sim.built.has(n.home)).sort((a, b) => v.needs[a.id] - v.needs[b.id])[0];
           return (
             <div key={v.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "9px 0", borderBottom: `1px solid ${HAIR}` }}>
-              <div style={{ width: 34, height: 34, borderRadius: 17, background: BG_UP2, display: "flex",
-                alignItems: "center", justifyContent: "center", fontSize: 17 }}>{v.sick ? "🤒" : v.happy >= 60 ? "😊" : v.happy >= 35 ? "😐" : "😞"}</div>
+              <VillagerFace v={v} size={38}/>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontFamily: FONT, fontSize: 14.5, fontWeight: 750, color: SOLID }}>
                   {v.name}{v.sick && <span style={{ color: BAD, fontSize: 12, marginLeft: 6 }}>sick</span>}
@@ -1343,6 +1449,18 @@ function VillageScreen({ data, sim, dk, today, onOpen, onSettings, status }) {
           </div>
         </>
       )}
+    </div>
+  );
+}
+function HudStat({ label, value, color = SOLID, bar, note }) {
+  return (
+    <div style={{ flex: 1, padding: "10px 12px 11px", minWidth: 0 }}>
+      <div style={{ ...T.label, fontSize: 9 }}>{label}</div>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 6, marginTop: 4 }}>
+        <div style={T.big(26, color)}>{value}</div>
+        {note && <div style={{ ...T.label, fontSize: 8.5 }}>{note}</div>}
+      </div>
+      {bar != null && <div style={{ marginTop: 6 }}><Bar pct={bar} color={color} h={4}/></div>}
     </div>
   );
 }
@@ -1385,7 +1503,7 @@ function BuildingSheet({ data, sim, id, dk, onClose, onTap, onEdit, onNew }) {
           {[1,2,3,4,5].map(l => (
             <button key={l} onClick={() => setPeek(l === bd.lv ? null : l)}
               style={{ ...BTN.chip((peek || bd.lv) === l, b.color), padding: "6px 11px", opacity: l > bd.lv ? 0.6 : 1 }}>
-              {l > bd.lv ? "🔒" : ""}{l}
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>{l > bd.lv && <Icon name="lock" size={12}/>}{l}</span>
             </button>
           ))}
         </div>
@@ -1413,8 +1531,44 @@ function BuildingSheet({ data, sim, id, dk, onClose, onTap, onEdit, onNew }) {
   );
 }
 // ═══════════════════════════════════════════════════════════════════════════
-//  TODAY'S HABITS
+//  HABITS  (styled after (Not Boring) Habits: tall capitals, a week of day
+//  circles, white for done, and nothing on screen that doesn't need to be)
 // ═══════════════════════════════════════════════════════════════════════════
+function dayDoneFrac(data, dk) {
+  const due = data.tasks.filter(t => !t.archived && isDueOn(t, dk));
+  if (!due.length) return null;
+  return due.filter(t => isDoneOn(t, dk)).length / due.length;
+}
+
+// The last 7 days as circles. Tap one to look at (and fix) that day.
+function WeekStrip({ data, today, dk, setDk }) {
+  const days = [];
+  for (let i = 6; i >= 0; i--) days.push(addDays(today, -i));
+  return (
+    <div style={{ display: "flex", justifyContent: "space-between", padding: "4px 0" }}>
+      {days.map(d => {
+        const f = dayDoneFrac(data, d);
+        const all = f != null && f >= 1;
+        const sel = d === dk;
+        const r = 17, c = 2 * Math.PI * r;
+        return (
+          <button key={d} onClick={() => setDk(d)} aria-label={prettyDay(d)}
+            style={{ background: "transparent", border: "none", padding: 0, cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", width: 42 }}>
+            <svg width="40" height="40">
+              <circle cx="20" cy="20" r={r} fill={all ? SOLID : sel ? "rgba(244,239,230,0.1)" : "rgba(244,239,230,0.05)"} stroke="none"/>
+              {!all && f > 0 && <circle cx="20" cy="20" r={r} fill="none" stroke={SOLID} strokeWidth="2" strokeDasharray={`${c * f} ${c}`} transform="rotate(-90 20 20)" strokeLinecap="round"/>}
+              {all ? <path d="m13.5 20.5 4.5 4.5 8.5-9" fill="none" stroke={BG} strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"/>
+                : <text x="20" y="24.5" textAnchor="middle" fontFamily={MONO} fontSize="12" fontWeight="700" fill={sel ? SOLID : FAINT}>{Number(d.slice(8))}</text>}
+            </svg>
+            <div style={{ ...T.label, fontSize: 9, marginTop: 5, color: sel ? SOLID : FAINT }}>{d === today ? "Today" : DOW[dayOfWeek(d)]}</div>
+            <div style={{ width: 16, height: 2, borderRadius: 1, marginTop: 4, background: sel ? ACCENT : "transparent" }}/>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function TodayScreen({ data, today, dk, setDk, onTap, onEdit, onNew }) {
   const live = data.tasks.filter(t => !t.archived);
   const due = live.filter(t => isWeekly(t) || isDueOn(t, dk));
@@ -1423,125 +1577,223 @@ function TodayScreen({ data, today, dk, setDk, onTap, onEdit, onNew }) {
   const doneN = daily.filter(t => isDoneOn(t, dk)).length;
   const back = daysBetween(dk, today);
   return (
-    <div style={{ padding: "0 16px 30px" }}>
-      <div style={{ display: "flex", alignItems: "center", padding: "18px 0 6px", gap: 8 }}>
-        <button onClick={() => setDk(addDays(dk, -1))} disabled={back >= 7} aria-label="Day before"
-          style={{ ...BTN.ghost, padding: "8px 13px", opacity: back >= 7 ? 0.3 : 1 }}>‹</button>
-        <div style={{ flex: 1, textAlign: "center" }}>
-          <div style={T.label}>{back === 0 ? "Today" : back === 1 ? "Yesterday" : `${back} days ago`}</div>
-          <div style={{ ...T.h2, marginTop: 3 }}>{prettyDay(dk)}</div>
-        </div>
-        <button onClick={() => setDk(addDays(dk, 1))} disabled={back <= 0} aria-label="Day after"
-          style={{ ...BTN.ghost, padding: "8px 13px", opacity: back <= 0 ? 0.3 : 1 }}>›</button>
-      </div>
-      <div style={{ ...CARD, margin: "12px 0 6px", display: "flex", alignItems: "center", gap: 14 }}>
-        <div style={T.big(36)}>{doneN}<span style={{ fontSize: 20, color: FAINT }}>/{daily.length}</span></div>
+    <div style={{ padding: "0 18px 40px" }}>
+      <div style={{ padding: "22px 0 14px", display: "flex", alignItems: "flex-end" }}>
         <div style={{ flex: 1 }}>
-          <div style={{ ...T.small, marginBottom: 7 }}>{daily.length === 0 ? "Nothing due" : doneN === daily.length ? "All done. The village eats well tonight." : "done"}</div>
-          <Bar pct={daily.length ? (doneN / daily.length) * 100 : 0} color={GOOD} h={8}/>
+          <div style={T.label}>{prettyDay(dk)}</div>
+          <div style={{ ...T.h1, fontSize: 34, marginTop: 6 }}>{back === 0 ? "Today" : back === 1 ? "Yesterday" : `${back} days ago`}</div>
+        </div>
+        <div style={{ textAlign: "right" }}>
+          <div style={T.big(34, doneN && doneN === daily.length ? GOOD : SOLID)}>{doneN}<span style={{ color: FAINT, fontSize: 20 }}>/{daily.length}</span></div>
+          <div style={{ ...T.label, marginTop: 3 }}>done</div>
         </div>
       </div>
-      {back > 0 && <div style={{ ...T.small, margin: "8px 2px" }}>Changing a past day is fine. The village replays it.</div>}
+      <WeekStrip data={data} today={today} dk={dk} setDk={setDk}/>
+      {back > 0 && <div style={{ ...T.label, textAlign: "center", margin: "10px 0 0", color: ACCENT }}>Editing a past day. The village replays it.</div>}
 
       {BUILDINGS.map(b => {
         const list = due.filter(t => t.home === b.id);
         if (!list.length) return null;
         return (
-          <div key={b.id}>
-            <div style={{ ...T.label, color: b.color, margin: "18px 0 0" }}>{b.name}</div>
+          <div key={b.id} style={{ marginTop: 22 }}>
+            <div style={{ ...T.label, color: b.color }}>{b.name}</div>
             {list.map(t => <HabitRow key={t.id} t={t} dk={dk} onTap={() => onTap(t.id, dk)} onEdit={() => onEdit(t.id)}/>)}
           </div>
         );
       })}
       {live.length === 0 && (
-        <div style={{ ...T.body, textAlign: "center", padding: "40px 10px" }}>No habits yet. Add your first one and pick which building it feeds.</div>
+        <div style={{ textAlign: "center", padding: "50px 10px 10px" }}>
+          <div style={T.h1}>No habits yet</div>
+          <div style={{ ...T.label, marginTop: 10, lineHeight: 1.7 }}>Think small. Start with 1 minute, 1 mile, 1 meal.</div>
+        </div>
       )}
-      <button onClick={() => onNew(null)} style={{ ...BTN.solid, width: "100%", marginTop: 20 }}>+ New habit</button>
+      <button onClick={() => onNew(null)} style={{ ...BTN.outline, width: "100%", marginTop: 28 }}>New habit</button>
       {off.length > 0 && (
-        <>
-          <div style={{ ...T.label, margin: "24px 0 0" }}>Not on today</div>
+        <div style={{ marginTop: 30 }}>
+          <div style={T.label}>Not on today</div>
           {off.map(t => <HabitRow key={t.id} t={t} dk={dk} showHome onTap={() => onTap(t.id, dk)} onEdit={() => onEdit(t.id)}/>)}
-        </>
+        </div>
       )}
     </div>
   );
 }
 
-// ── EDITING A HABIT ────────────────────────────────────────────────────────
+// ── PIECES SHARED BY "NEW HABIT" AND "EDIT HABIT" ───────────────────────────
+function DayCircles({ days, onChange }) {
+  return (
+    <div style={{ display: "flex", justifyContent: "space-between", gap: 4 }}>
+      {DOW.map((n, i) => {
+        const on = days.includes(i);
+        return (
+          <button key={i} onClick={() => onChange(on ? days.filter(x => x !== i) : [...days, i].sort())}
+            style={{ width: 42, height: 42, borderRadius: 21, border: "none", cursor: "pointer",
+              background: on ? SOLID : "rgba(244,239,230,0.09)", color: on ? BG : DIM,
+              fontFamily: MONO, fontSize: 13, fontWeight: 700 }}>{n[0]}</button>
+        );
+      })}
+    </div>
+  );
+}
+function EffortCircles({ value, onChange }) {
+  return (
+    <div style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
+      {[1,2,3,4,5].map(e => {
+        const on = value === e;
+        return (
+          <button key={e} onClick={() => onChange(e)} style={{ flex: 1, background: "transparent", border: "none", cursor: "pointer", padding: 0 }}>
+            <div style={{ width: 54, height: 54, margin: "0 auto", borderRadius: 27, display: "flex", alignItems: "center", justifyContent: "center",
+              background: on ? SOLID : "rgba(244,239,230,0.08)", color: on ? BG : DIM, fontFamily: DISPLAY, fontSize: 24, fontWeight: 700 }}>{e}</div>
+            <div style={{ ...T.label, fontSize: 9, marginTop: 8, color: on ? SOLID : FAINT }}>{EFFORT_NAMES[e]}</div>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+function BuildingPicker({ value, onChange }) {
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+      {BUILDINGS.map(b => {
+        const on = value === b.id;
+        return (
+          <button key={b.id} onClick={() => onChange(b.id)} style={{ background: on ? "rgba(244,239,230,0.08)" : "transparent",
+            border: `1.5px solid ${on ? SOLID : HAIR}`, borderRadius: 18, padding: "6px 4px 10px", cursor: "pointer", color: SOLID }}>
+            <div style={{ display: "flex", justifyContent: "center" }}><BuildingArt id={b.id} lv={1} size={72}/></div>
+            <div style={{ fontFamily: DISPLAY, fontSize: 14, fontWeight: 600, letterSpacing: 0.4, textTransform: "uppercase", marginTop: 2 }}>{b.name}</div>
+            <div style={{ ...T.label, fontSize: 8.5, marginTop: 3, color: on ? b.color : FAINT }}>{b.need ? NEEDS.find(n => n.id === b.need).name : "Homes"}</div>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+function OftenPicker({ f, set }) {
+  const mode = f.vice ? "avoid" : f.freq === "weekly" ? "weekly" : "days";
+  return (
+    <div style={{ display: "flex", background: "rgba(244,239,230,0.07)", borderRadius: 999, padding: 3 }}>
+      {[["days", "Set days"], ["weekly", "X a week"], ["avoid", "Avoid"]].map(([k, l]) => (
+        <button key={k} onClick={() => { set("freq", k === "weekly" ? "weekly" : "daily"); set("vice", k === "avoid"); }}
+          style={{ flex: 1, border: "none", borderRadius: 999, padding: "10px 0", cursor: "pointer", fontFamily: MONO, fontSize: 11, fontWeight: 700,
+            letterSpacing: 1, textTransform: "uppercase", background: mode === k ? SOLID : "transparent", color: mode === k ? BG : DIM }}>{l}</button>
+      ))}
+    </div>
+  );
+}
+const blankHabit = (home) => ({ name: "", home: home || null, effort: 3, days: [0,1,2,3,4,5,6], targetReps: 1,
+  freq: "daily", weeklyTarget: 3, vice: false });
+
+// ── NEW HABIT: one question per screen ─────────────────────────────────────
+const SUGGESTIONS = ["Stretch", "Read 10 pages", "In bed by 11", "Drink water", "Lift", "Meditate", "Cook dinner", "Call mom"];
+function NewHabitFlow({ home, onSave, onClose }) {
+  const [f, setF] = useState(() => blankHabit(home));
+  const [step, setStep] = useState(0);
+  const set = (k, v) => setF(x => ({ ...x, [k]: v }));
+  const days = f.days && f.days.length ? f.days : [0,1,2,3,4,5,6];
+  const steps = [
+    { title: "Start a new habit", tip: "Think small. Start with 1 minute, 1 mile, 1 meal.", ok: !!f.name.trim(),
+      body: (
+        <div style={{ textAlign: "center" }}>
+          <input value={f.name} onChange={e => set("name", e.target.value)} placeholder="Name your habit" autoFocus
+            onKeyDown={e => { if (e.key === "Enter" && f.name.trim()) next(); }}
+            style={{ width: "100%", background: "transparent", border: "none", outline: "none", textAlign: "center", color: SOLID,
+              fontFamily: DISPLAY, fontSize: 34, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.6, caretColor: ACCENT }}/>
+          {!f.name && (
+            <div style={{ marginTop: 14 }}>
+              {SUGGESTIONS.map(s => (
+                <div key={s} onClick={() => set("name", s)} style={{ fontFamily: DISPLAY, fontSize: 26, fontWeight: 600, textTransform: "uppercase",
+                  color: "rgba(244,239,230,0.28)", lineHeight: 1.35, cursor: "pointer" }}>{s}</div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) },
+    { title: "Where does it live?", tip: "Each building looks after one need of your villagers.", ok: !!f.home,
+      body: <BuildingPicker value={f.home} onChange={v => set("home", v)}/> },
+    { title: "How hard is it?", tip: `Worth ${xpFor(f.effort)} XP a day. Missing it costs the same.`, ok: true,
+      body: <EffortCircles value={f.effort} onChange={v => set("effort", v)}/> },
+    { title: "Set a routine", tip: "Cues matter when learning a new habit. You can change this later.", ok: f.vice || f.freq === "weekly" || days.length > 0,
+      body: (
+        <div>
+          <OftenPicker f={f} set={set}/>
+          <div style={{ marginTop: 26 }}>
+            {!f.vice && f.freq !== "weekly" && <DayCircles days={days} onChange={v => set("days", v)}/>}
+            {f.freq === "weekly" && !f.vice && <Stepper label="Times a week" value={f.weeklyTarget || 3} min={1} max={7} onChange={v => set("weeklyTarget", v)}/>}
+            {!f.vice && f.freq !== "weekly" && <Stepper label="Taps to finish" value={f.targetReps || 1} min={1} max={20} onChange={v => set("targetReps", v)}/>}
+            {f.vice && <div style={{ ...T.label, textAlign: "center", lineHeight: 1.7 }}>A day you leave it alone counts as done. Tap it only if you slip.</div>}
+          </div>
+        </div>
+      ) },
+  ];
+  const s = steps[step];
+  function next() {
+    if (!s.ok) return;
+    if (step === 0 && !f.home) set("home", guessHome({ name: f.name }));
+    if (step < steps.length - 1) setStep(step + 1);
+    else onSave({ ...f, name: f.name.trim(), days });
+  }
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 75, background: "radial-gradient(70% 45% at 50% 42%, #2a2824 0%, #121110 70%)",
+      display: "flex", flexDirection: "column", paddingTop: "env(safe-area-inset-top, 0px)", paddingBottom: "env(safe-area-inset-bottom, 0px)" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 8px" }}>
+        <button onClick={() => step ? setStep(step - 1) : onClose()} aria-label="Back" style={{ width: 48, height: 48, background: "transparent", border: "none", color: SOLID, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <Icon name="back" size={24}/>
+        </button>
+        <div style={{ display: "flex", gap: 6 }}>
+          {steps.map((_, i) => <div key={i} style={{ width: i === step ? 18 : 6, height: 6, borderRadius: 3, background: i === step ? SOLID : "rgba(244,239,230,0.2)", transition: "width .2s" }}/>)}
+        </div>
+        <button onClick={onClose} aria-label="Close" style={{ width: 48, height: 48, background: "transparent", border: "none", color: SOLID, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <Icon name="close" size={22}/>
+        </button>
+      </div>
+      <div style={{ flex: 1, overflowY: "auto", padding: "18px 22px 10px", display: "flex", flexDirection: "column" }}>
+        <div style={{ ...T.h1, textAlign: "center" }}>{s.title}</div>
+        <div style={{ ...T.label, textAlign: "center", marginTop: 12, lineHeight: 1.7, padding: "0 10px" }}>{s.tip}</div>
+        <div style={{ marginTop: 34 }}>{s.body}</div>
+      </div>
+      <div style={{ padding: "12px 22px 18px" }}>
+        <button onClick={next} disabled={!s.ok} style={{ ...BTN.outline, width: "100%", opacity: s.ok ? 1 : 0.3 }}>
+          {step < steps.length - 1 ? "Continue" : "Add habit"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── EDITING A HABIT: everything on one page, like a settings screen ─────────
 function HabitEditor({ data, id, home, onSave, onDelete, onClose }) {
   const orig = id ? data.tasks.find(t => t.id === id) : null;
-  const [f, setF] = useState(() => orig ? { ...orig } : {
-    name: "", home: home || "hall", effort: 3, days: [0,1,2,3,4,5,6], targetReps: 1,
-    freq: "daily", weeklyTarget: 3, vice: false,
-  });
+  const [f, setF] = useState(() => orig ? { ...orig } : blankHabit(home));
   const [sure, setSure] = useState(false);
+  if (!orig) return <NewHabitFlow home={home} onSave={onSave} onClose={onClose}/>;
   const set = (k, v) => setF(x => ({ ...x, [k]: v }));
   const days = Array.isArray(f.days) && f.days.length ? f.days : [0,1,2,3,4,5,6];
-  const save = () => {
-    if (!f.name.trim()) return;
-    onSave({ ...f, name: f.name.trim(), days });
-  };
+  const Row = ({ label, children }) => (
+    <div style={{ padding: "16px 0", borderBottom: `1px solid ${HAIR}` }}>
+      <div style={{ ...T.label, marginBottom: 12 }}>{label}</div>{children}
+    </div>
+  );
   return (
-    <Sheet title={orig ? "Edit habit" : "New habit"} onClose={onClose} full>
-      <input value={f.name} onChange={e => set("name", e.target.value)} placeholder="e.g. Lift, Read 10 pages, In bed by 11"
-        autoFocus={!orig}
-        style={{ width: "100%", boxSizing: "border-box", background: BG_UP, border: `1px solid ${HAIR}`, borderRadius: 14,
-          padding: "14px 14px", color: SOLID, fontFamily: FONT, fontSize: 16, fontWeight: 650, outline: "none" }}/>
-
-      <div style={{ ...T.label, margin: "20px 0 8px" }}>Which building does it feed?</div>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-        {BUILDINGS.map(b => (
-          <button key={b.id} onClick={() => set("home", b.id)} style={{ ...BTN.ghost, textAlign: "left", padding: "10px 12px",
-            borderColor: f.home === b.id ? b.color : HAIR, background: f.home === b.id ? "rgba(244,239,230,0.06)" : BG_UP }}>
-            <div style={{ fontSize: 14, fontWeight: 800, color: f.home === b.id ? b.color : SOLID }}>{b.name}</div>
-            <div style={{ ...T.small, marginTop: 2 }}>{b.need ? NEEDS.find(n => n.id === b.need).name : "Homes"}</div>
-          </button>
-        ))}
-      </div>
-
-      <div style={{ ...T.label, margin: "20px 0 8px" }}>Effort</div>
-      <div style={{ display: "flex", gap: 6 }}>
-        {[1,2,3,4,5].map(e => (
-          <button key={e} onClick={() => set("effort", e)} style={{ ...BTN.chip(f.effort === e), flex: 1, padding: "10px 0", textAlign: "center" }}>
-            <div style={{ fontSize: 16, fontWeight: 900 }}>{e}</div>
-            <div style={{ fontSize: 10, fontWeight: 700, marginTop: 1 }}>{EFFORT_NAMES[e]}</div>
-          </button>
-        ))}
-      </div>
-      <div style={{ ...T.small, marginTop: 6 }}>Worth {xpFor(f.effort)} XP. Missing it costs the same. A timed session doubles it.</div>
-
-      <div style={{ ...T.label, margin: "20px 0 8px" }}>How often</div>
-      <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
-        <button onClick={() => { set("freq", "daily"); set("vice", false); }} style={BTN.chip(f.freq !== "weekly" && !f.vice)}>On set days</button>
-        <button onClick={() => { set("freq", "weekly"); set("vice", false); }} style={BTN.chip(f.freq === "weekly" && !f.vice)}>X times a week</button>
-        <button onClick={() => { set("freq", "daily"); set("vice", true); }} style={BTN.chip(!!f.vice, BAD)}>Avoid</button>
-      </div>
-      {f.freq !== "weekly" && (
-        <div style={{ display: "flex", gap: 5 }}>
-          {DOW.map((n, i) => {
-            const on = days.includes(i);
-            return <button key={i} onClick={() => set("days", on ? days.filter(x => x !== i) : [...days, i].sort())}
-              style={{ ...BTN.chip(on), flex: 1, padding: "9px 0", textAlign: "center", fontSize: 12 }}>{n.slice(0, 2)}</button>;
-          })}
+    <Sheet title="Edit habit" onClose={onClose} full>
+      <Row label="Name">
+        <input value={f.name} onChange={e => set("name", e.target.value)}
+          style={{ width: "100%", boxSizing: "border-box", background: "transparent", border: "none", outline: "none", color: SOLID,
+            fontFamily: DISPLAY, fontSize: 26, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.5, padding: 0, caretColor: ACCENT }}/>
+      </Row>
+      <Row label="Building"><BuildingPicker value={f.home} onChange={v => set("home", v)}/></Row>
+      <Row label={`Effort · ${xpFor(f.effort)} XP`}><EffortCircles value={f.effort} onChange={v => set("effort", v)}/></Row>
+      <Row label="Routine">
+        <OftenPicker f={f} set={set}/>
+        <div style={{ marginTop: 16 }}>
+          {!f.vice && f.freq !== "weekly" && <DayCircles days={days} onChange={v => set("days", v)}/>}
+          {f.freq === "weekly" && !f.vice && <Stepper label="Times a week" value={f.weeklyTarget || 3} min={1} max={7} onChange={v => set("weeklyTarget", v)}/>}
+          {!f.vice && f.freq !== "weekly" && <Stepper label="Taps to finish" value={f.targetReps || 1} min={1} max={20} onChange={v => set("targetReps", v)}/>}
         </div>
-      )}
-      {f.freq === "weekly" && !f.vice && (
-        <Stepper label="Times a week" value={f.weeklyTarget || 3} min={1} max={7} onChange={v => set("weeklyTarget", v)}/>
-      )}
-      {f.freq !== "weekly" && !f.vice && (
-        <Stepper label="Taps to finish (e.g. 3 for 3 sets)" value={f.targetReps || 1} min={1} max={20} onChange={v => set("targetReps", v)}/>
-      )}
-      {f.vice && <div style={{ ...T.small, marginTop: 8 }}>A day you leave it alone counts as done. Tap it only if you slip.</div>}
-
-      <button onClick={save} disabled={!f.name.trim()} style={{ ...BTN.solid, width: "100%", marginTop: 24, opacity: f.name.trim() ? 1 : 0.4 }}>
-        {orig ? "Save" : "Add habit"}
+      </Row>
+      <button onClick={() => f.name.trim() && onSave({ ...f, name: f.name.trim(), days })} style={{ ...BTN.solid, width: "100%", marginTop: 22 }}>Save</button>
+      <button onClick={() => sure ? onDelete(orig.id) : setSure(true)}
+        style={{ ...BTN.quiet, width: "100%", marginTop: 10, color: BAD }}>
+        {sure ? "Tap again to delete it and its history" : "Delete habit"}
       </button>
-      {orig && (
-        <button onClick={() => sure ? onDelete(orig.id) : setSure(true)}
-          style={{ ...BTN.ghost, width: "100%", marginTop: 10, color: BAD }}>
-          {sure ? "Tap again to delete (its history goes too)" : "Delete habit"}
-        </button>
-      )}
     </Sheet>
   );
 }
@@ -1556,7 +1808,6 @@ function Stepper({ label, value, min, max, onChange }) {
   );
 }
 
-// ── SETTINGS ───────────────────────────────────────────────────────────────
 function SettingsSheet({ data, today, update, onClose }) {
   const ds = dayStartOf(data);
   const pause = activePause(data, today);
@@ -1918,7 +2169,7 @@ function CalendarScreen({ data, today, onPickDay }) {
               background: bg, color: s != null && s >= 0.5 ? "#15120a" : DIM, fontFamily: FONT, fontSize: 13, fontWeight: 800,
               cursor: "pointer", opacity: dk > today ? 0.35 : 1, position: "relative", padding: 0 }}>
               {Number(dk.slice(8))}
-              {isPausedOn(data, dk) && <span style={{ position: "absolute", top: 2, right: 4, fontSize: 8 }}>⏸</span>}
+              {isPausedOn(data, dk) && <span style={{ position: "absolute", top: 3, right: 3 }}><Icon name="pause" size={9}/></span>}
             </button>
           );
         })}
@@ -1947,11 +2198,11 @@ function CalendarScreen({ data, today, onPickDay }) {
 //  THE APP
 // ═══════════════════════════════════════════════════════════════════════════
 const TABS = [
-  { id: "village", label: "Village", icon: "⛩" },
-  { id: "today",   label: "Habits",  icon: "✓" },
-  { id: "train",   label: "Train",   icon: "⏱" },
-  { id: "stats",   label: "Time",    icon: "▥" },
-  { id: "calendar",label: "Calendar",icon: "▦" },
+  { id: "village", label: "Village", icon: "village" },
+  { id: "today",   label: "Habits",  icon: "habits" },
+  { id: "train",   label: "Train",   icon: "train" },
+  { id: "stats",   label: "Time",    icon: "time" },
+  { id: "calendar",label: "Calendar",icon: "calendar" },
 ];
 
 export default function App() {
@@ -2008,7 +2259,7 @@ export default function App() {
   return (
     <div style={{ position: "fixed", inset: 0, background: BG, color: SOLID, fontFamily: FONT,
       display: "flex", flexDirection: "column", overflow: "hidden" }}>
-      <div style={{ flex: 1, minHeight: 0, overflowY: "auto", WebkitOverflowScrolling: "touch",
+      <div key={tab} style={{ flex: 1, minHeight: 0, overflowY: "auto", WebkitOverflowScrolling: "touch",
         paddingTop: "env(safe-area-inset-top, 0px)", overscrollBehavior: "contain" }}>
         <div style={{ maxWidth: 560, margin: "0 auto", minHeight: "100%" }}>
           {status === "failed" && (
@@ -2033,10 +2284,11 @@ export default function App() {
           const on = tab === t.id;
           return (
             <button key={t.id} onClick={() => { setTab(t.id); if (t.id === "today") setDk(null); }}
-              style={{ flex: 1, background: "transparent", border: "none", padding: "10px 0 9px", cursor: "pointer",
-                color: on ? ACCENT : FAINT, fontFamily: FONT }}>
-              <div style={{ fontSize: 18, lineHeight: 1 }}>{t.icon}</div>
-              <div style={{ fontSize: 10.5, fontWeight: 800, marginTop: 4 }}>{t.label}</div>
+              style={{ flex: 1, background: "transparent", border: "none", padding: "11px 0 9px", cursor: "pointer",
+                color: on ? SOLID : FAINT, fontFamily: FONT, position: "relative" }}>
+              {on && <div style={{ position: "absolute", top: 0, left: "50%", transform: "translateX(-50%)", width: 22, height: 2, borderRadius: 1, background: ACCENT }}/>}
+              <div style={{ display: "flex", justifyContent: "center" }}><Icon name={t.icon} size={22} stroke={on ? 2.1 : 1.7}/></div>
+              <div style={{ fontFamily: MONO, fontSize: 9, fontWeight: 700, letterSpacing: 1.1, textTransform: "uppercase", marginTop: 5 }}>{t.label}</div>
             </button>
           );
         })}
