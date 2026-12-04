@@ -1127,7 +1127,8 @@ const MAP_PLOTS = {
   bath:    { c: 33, r: 24 },
   clinic:  { c: 24, r: 33 },
 };
-const HUB = { c: 21, r: 21 };        // the village square every path meets at
+const HUB = { c: 21, r: 21 };
+const GATE = { c: 21 };                // where the road leaves through the front wall        // the village square every path meets at
 const doorOf = (p) => ({ c: p.c + 2, r: p.r + PLOT + 1 });
 
 // Beyond the village field the grass carries on into a treeline, so wherever
@@ -1198,6 +1199,8 @@ const MAP_LAYOUT = (() => {
   const routes = {};
   const pathSet = new Set();
   for (let c = HUB.c - 1; c <= HUB.c + 1; c++) for (let r = HUB.r - 1; r <= HUB.r + 1; r++) pathSet.add(c + "," + r);
+  // the road from the square out through the gate in the wall
+  for (let r = HUB.r; r < GRID + EXT + 2; r++) { pathSet.add(GATE.c + "," + r); pathSet.add((GATE.c + 1) + "," + r); }
   for (const [id, p] of Object.entries(MAP_PLOTS)) {
     routes[id] = walkPath(doorOf(p), HUB, blocked, hidden);
     routes[id].forEach(t => pathSet.add(t.c + "," + t.r));
@@ -1231,14 +1234,16 @@ function starterDecor() {
     }
   }
   // a koi pond in the first roomy spot near the square, with rocks round it
-  const pondSpots = [[HUB.c + 6, HUB.r - 2], [HUB.c - 2, HUB.r + 7], [HUB.c + 5, HUB.r + 5], [HUB.c - 6, HUB.r - 5]];
+  const pondSpots = [[HUB.c + 7, HUB.r - 2], [HUB.c + 6, HUB.r + 6], [HUB.c - 7, HUB.r - 2], [HUB.c - 6, HUB.r - 6]];
   for (const [c, r] of pondSpots) {
-    if (roomy(c, r, 1)) {
+    if (roomy(c, r, 2)) {
       put("pond", c, r);
+      for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) taken.add((c + i) + "," + (r + j));
       [[1, 1], [-1, 1], [1, -1]].forEach(([i, j]) => taken.add((c + i) + "," + (r + j)));
       taken.add((c + 1) + "," + r); taken.add(c + "," + (r + 1)); taken.add((c - 1) + "," + r); taken.add(c + "," + (r - 1));
-      out.push({ id: "s" + (n++), kind: "rock", c: c + 2, r: r + 1, free: true });
-      out.push({ id: "s" + (n++), kind: "flowers-4", c: c - 1, r: r + 2, free: true });
+      out.push({ id: "s" + (n++), kind: "rock", c: c + 3, r: r + 1, free: true });
+      out.push({ id: "s" + (n++), kind: "rock", c: c - 1, r: r + 3, free: true });
+      out.push({ id: "s" + (n++), kind: "flowers-4", c: c - 3, r: r + 1, free: true });
       break;
     }
   }
@@ -1249,18 +1254,91 @@ function starterDecor() {
     put("flowers-" + (1 + ((p.c + p.r) % 4)), p.c + PLOT, p.r + 3);
   }
   // small groups of trees around the edges and in open spots
-  for (let k = 0; k < 60 && out.filter(o => o.kind.startsWith("tree")).length < 34; k++) {
+  for (let k = 0; k < 60 && out.filter(o => o.kind.startsWith("tree")).length < 12; k++) {
     const c = 2 + Math.floor(rnd(k, 0, "gc") * (GRID - 4)), r = 2 + Math.floor(rnd(k, 1, "gr") * (GRID - 4));
     if (Math.abs(c - HUB.c) + Math.abs(r - HUB.r) < 8) continue;
+    if (c < 3 || r < 3 || c > GRID - 4 || r > GRID - 4) continue;   // keep clear of the wall
     if (!roomy(c, r, 1)) continue;
-    const size = 2 + Math.floor(rnd(k, 2, "gs") * 2);
+    const size = 1 + Math.floor(rnd(k, 2, "gs") * 2);
     const spots = [[0, 0], [1, 0], [0, 1], [1, 1], [-1, 0]].slice(0, size);
-    spots.forEach(([i, j], q) => put(rnd(k, q, "pink") < 0.12 ? "tree-2" : "tree-4", c + i, r + j));
+    spots.forEach(([i, j], q) => put(rnd(k, q, "pink") < 0.15 ? "tree-2" : "tree-4", c + i, r + j));
     if (rnd(k, 3, "rk") < 0.35) put("rock", c - 1, r + 1);
   }
   return out;
 }
-const STARTER_VERSION = 2;
+const STARTER_VERSION = 3;
+
+// ── THE VILLAGE WALL ──────────────────────────────────────────────────────
+// A low Japanese wall all the way round: white plaster on a stone base with
+// a dark tiled cap, posts every few tiles, and a red gate where the road
+// leaves. Drawn once, onto the ground.
+// The real wall pieces, when they've loaded. Offsets come from how the
+// pieces were drawn: each is placed relative to a grass tile's top-left
+// corner on screen (which is its top point minus 32 across, 22 down).
+function drawWallArt(x) {
+  const w1 = IMG.get("/wall-1.png"), w2 = IMG.get("/wall-2.png"), wc = IMG.get("/wall-corner.png"), gt = IMG.get("/gate.png");
+  if (!(w1 && w1.ok && w2 && w2.ok)) return false;
+  const tl = (c, r) => ({ x: wx(c, r) - 32, y: wy(c, r) - 22 });
+  const pieces = [];
+  const add = (img, c, r, dx, dy) => { const p = tl(c, r); pieces.push({ img, x: p.x + dx, y: p.y + dy }); };
+  for (let i = 0; i < GRID; i++) {
+    add(w2.img, i, 0, 16, -32);                      // back right edge
+    add(w1.img, 0, i, -16, -32);                     // back left edge
+  }
+  pieces.sort((a, b) => a.y - b.y).forEach(p => x.drawImage(p.img, Math.round(p.x), Math.round(p.y)));
+  const front = [];
+  for (let i = 0; i < GRID; i++) {
+    front.push({ img: w1.img, ...(() => { const p = tl(GRID - 1, i); return { x: p.x + 16, y: p.y - 16 }; })() });   // front right edge
+    if (i === GATE.c || i === GATE.c + 1) continue;                                                                   // the gate goes here
+    front.push({ img: w2.img, ...(() => { const p = tl(i, GRID - 1); return { x: p.x - 16, y: p.y - 16 }; })() });   // front left edge
+  }
+  if (gt && gt.ok) { const p = tl(GATE.c, GRID - 1); front.push({ img: gt.img, x: p.x - 96, y: p.y - 130, gate: true }); }
+  front.sort((a, b) => a.y - b.y).forEach(p => x.drawImage(p.img, Math.round(p.x), Math.round(p.y)));
+  if (wc && wc.ok) for (const [c, r] of [[0, 0], [GRID, 0], [0, GRID], [GRID, GRID]])
+    x.drawImage(wc.img, Math.round(wx(c, r) - 16), Math.round(wy(c, r) - 58));
+  return true;
+}
+function drawWall(x) {
+  if (drawWallArt(x)) return;
+  const H = 22, CAP = 6;
+  const seg = (c0, r0, c1, r1) => {
+    const X0 = wx(c0, r0), Y0 = wy(c0, r0), X1 = wx(c1, r1), Y1 = wy(c1, r1);
+    // stone base
+    x.fillStyle = "#7d796f";
+    x.beginPath(); x.moveTo(X0, Y0); x.lineTo(X1, Y1); x.lineTo(X1, Y1 - 7); x.lineTo(X0, Y0 - 7); x.closePath(); x.fill();
+    // plaster
+    x.fillStyle = "#e9e2d2";
+    x.beginPath(); x.moveTo(X0, Y0 - 7); x.lineTo(X1, Y1 - 7); x.lineTo(X1, Y1 - H); x.lineTo(X0, Y0 - H); x.closePath(); x.fill();
+    // tiled cap with a little overhang
+    x.fillStyle = "#3a3e46";
+    x.beginPath(); x.moveTo(X0 - 2, Y0 - H + 1); x.lineTo(X1 + 2, Y1 - H + 1); x.lineTo(X1 + 2, Y1 - H - CAP); x.lineTo(X0 - 2, Y0 - H - CAP); x.closePath(); x.fill();
+    x.fillStyle = "#555a63";
+    x.fillRect(Math.min(X0, X1), Math.min(Y0, Y1) - H - CAP, 0, 0);
+    x.strokeStyle = "rgba(0,0,0,0.25)"; x.lineWidth = 1;
+    x.beginPath(); x.moveTo(X0, Y0 - 7); x.lineTo(X1, Y1 - 7); x.stroke();
+  };
+  const post = (c, r) => {
+    const X = wx(c, r), Y = wy(c, r);
+    x.fillStyle = "#5b4632"; x.fillRect(X - 3, Y - H - 4, 6, H + 4);
+    x.fillStyle = "#2e3138"; x.fillRect(X - 5, Y - H - CAP - 4, 10, 5);
+  };
+  // back edges first, then front edges, so the front sits on top
+  for (let i = 0; i < GRID; i++) seg(i, 0, i + 1, 0);              // top-right edge
+  for (let i = 0; i < GRID; i++) seg(0, i, 0, i + 1);              // top-left edge
+  for (let i = 0; i <= GRID; i += 3) { post(i, 0); post(0, i); }
+  for (let i = 0; i < GRID; i++) seg(GRID, i, GRID, i + 1);        // bottom-right edge
+  for (let i = 0; i < GRID; i++) {                                 // bottom-left edge, with the gate
+    if (i >= GATE.c - 1 && i <= GATE.c + 2) continue;
+    seg(i, GRID, i + 1, GRID);
+  }
+  for (let i = 0; i <= GRID; i += 3) { post(GRID, i); if (i < GATE.c - 1 || i > GATE.c + 3) post(i, GRID); }
+  // the gate: two red posts and a beam
+  const g0 = { X: wx(GATE.c - 1, GRID), Y: wy(GATE.c - 1, GRID) }, g1 = { X: wx(GATE.c + 3, GRID), Y: wy(GATE.c + 3, GRID) };
+  x.fillStyle = "#b8452f";
+  x.fillRect(g0.X - 4, g0.Y - 58, 8, 58); x.fillRect(g1.X - 4, g1.Y - 58, 8, 58);
+  x.strokeStyle = "#b8452f"; x.lineWidth = 7; x.beginPath(); x.moveTo(g0.X - 10, g0.Y - 50); x.lineTo(g1.X + 10, g1.Y - 50); x.stroke();
+  x.strokeStyle = "#2e3138"; x.lineWidth = 6; x.beginPath(); x.moveTo(g0.X - 16, g0.Y - 60); x.lineTo(g1.X + 16, g1.Y - 60); x.stroke();
+}
 
 // Little pixel flowers dotted on the grass, drawn straight onto the ground.
 const FLOWER_COLORS = ["#f7c6d9", "#ffffff", "#ffd75e", "#c9a2f2", "#ff8f8f", "#9fd3ff"];
@@ -1411,9 +1489,9 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
     const ctx = cv.getContext("2d");
     let raf = 0, last = performance.now(), alive = true;
     const redraw = () => { groundCache.current = null; };
-    ["grass-1", "grass-3", "path", "tree-1", "tree-2", "tree-3", "tree-4", "tree-5", "rock", "bush", "lantern",
+    ["wall-1", "wall-2", "wall-corner", "gate", "grass-1", "grass-3", "path", "tree-1", "tree-2", "tree-3", "tree-4", "tree-5", "rock", "bush", "lantern",
       "flowers-1", "flowers-2", "flowers-3", "flowers-4", "grass-tuft"].forEach(n => getImg(`/${n}.png`, redraw));
-    SHOP_ITEMS.forEach(it => getImg(`/${it.id}.png`));
+    SHOP_ITEMS.forEach(it => getImg(`/${it.id}.png`, redraw));
     for (let i = 1; i <= 4; i++) for (const d of Object.values(DIRS)) getImg(`/villager-${i}-walk-${d}.png`);
 
     const fit = () => {
@@ -1446,7 +1524,10 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
           const X = wx(c, r), Y = wy(c, r);
           if (X < -70 || X > WORLD_W + 70 || Y < -40 || Y > WORLD_H + 10) continue;
           const isPath = MAP_LAYOUT.pathSet.has(c + "," + r);
+          const outside = c < 0 || r < 0 || c >= GRID || r >= GRID;
           const plain = t3 && t3.ok && rnd(c, r, "g") < 0.82;
+          const t2 = IMG.get("/grass-2.png");
+          void outside; void t2;
           const e = isPath ? tp : plain ? t3 : t1;
           if (e && e.ok) x.drawImage(e.img, X - 32, Y - 22);
           else {
@@ -1463,7 +1544,9 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
         const X = wx(c + 0.5, r + 0.5), Y = wy(c + 0.5, r + 0.5);
         if (X < 0 || X > WORLD_W || Y < 0 || Y > WORLD_H) continue;
         const q = rnd(c, r, "fl");
-        const e = q < 0.035 ? tuft : null;
+        const out = c < 0 || r < 0 || c >= GRID || r >= GRID;
+        const yellow = IMG.get("/flowers-3.png");
+        const e = out ? (q < 0.38 ? yellow : q < 0.46 ? tuft : null) : (q < 0.035 ? tuft : null);
         if (e && e.ok && e.box) { const bx = (e.box.l + e.box.r) / 2; x.drawImage(e.img, X - bx * 0.8, Y + 6 - e.box.b * 0.8, e.img.width * 0.8, e.img.height * 0.8); }
       }
       // a soft edge round the village field
@@ -1471,31 +1554,38 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
       x.beginPath();
       x.rect(0, 0, WORLD_W, WORLD_H);
       x.moveTo(wx(0, 0), wy(0, 0)); x.lineTo(wx(0, GRID), wy(0, GRID)); x.lineTo(wx(GRID, GRID), wy(GRID, GRID)); x.lineTo(wx(GRID, 0), wy(GRID, 0)); x.closePath();
-      x.fillStyle = "rgba(20,40,14,0.06)"; x.fill("evenodd");
+      x.fillStyle = "rgba(20,40,14,0.0)"; x.fill("evenodd");
       x.restore();
       // the treeline: sparse near the village, thicker far away
       const imgOf = (k) => IMG.get(`/${k}.png`);
       const inField = (c, r) => c >= 0 && r >= 0 && c < GRID && r < GRID;
+      const drawTrees = (drawingFront) => {
       const R = GRID + 2 * EXT + 30;
-      for (let s = -2 * R; s < 2 * R; s++) {
-        for (let c = -R; c < R; c++) {
-          const r = s - c; if (r < -R || r >= R) continue;
-          if (inField(c, r)) continue;
-          const X = wx(c + 0.5, r + 0.5), Y = wy(c + 0.5, r + 0.5);
-          if (X < -60 || X > WORLD_W + 60 || Y < -20 || Y > WORLD_H + 140) continue;
-          const dist = Math.max(-c, -r, c - GRID + 1, r - GRID + 1, 0);
-          const density = dist <= 1 ? 0.22 : 0.45;
-          if (rnd(c, r, "forest") > density) continue;
-          const pick = rnd(c, r, "kind");
-          const kind = TREE_MIX(rnd(c, r, "mix"));
-          const e = imgOf(kind);
-          if (!e || !e.ok || !e.box) continue;
-          const isTree = kind.startsWith("tree");
-          const sc = (isTree ? 1.15 : 0.85) * (0.85 + rnd(c, r, "sz") * 0.3);
-          const bx = (e.box.l + e.box.r) / 2, by = e.box.b;
-          x.drawImage(e.img, X - bx * sc + (rnd(c, r, "jx") - 0.5) * 14, Y + 4 - by * sc, e.img.width * sc, e.img.height * sc);
+        for (let s = -2 * R; s < 2 * R; s++) {
+          for (let c = -R; c < R; c++) {
+            const r = s - c; if (r < -R || r >= R) continue;
+            if (inField(c, r)) continue;
+            const X = wx(c + 0.5, r + 0.5), Y = wy(c + 0.5, r + 0.5);
+            if (X < -60 || X > WORLD_W + 60 || Y < -20 || Y > WORLD_H + 140) continue;
+            const dist = Math.max(-c, -r, c - GRID + 1, r - GRID + 1, 0);
+            const density = dist <= 2 ? 0.01 : 0.025;
+            const front = c >= GRID || r >= GRID;
+            if (front !== drawingFront) continue;
+            if (rnd(c, r, "forest") > density) continue;
+            const pick = rnd(c, r, "kind");
+            const kind = TREE_MIX(rnd(c, r, "mix"));
+            const e = imgOf(kind);
+            if (!e || !e.ok || !e.box) continue;
+            const isTree = kind.startsWith("tree");
+            const sc = (isTree ? 1.15 : 0.85) * (0.85 + rnd(c, r, "sz") * 0.3);
+            const bx = (e.box.l + e.box.r) / 2, by = e.box.b;
+            x.drawImage(e.img, X - bx * sc + (rnd(c, r, "jx") - 0.5) * 14, Y + 4 - by * sc, e.img.width * sc, e.img.height * sc);
+          }
         }
-      }
+        };
+      drawTrees(false);
+      drawWall(x);
+      drawTrees(true);
       groundCache.current = g;
     };
 
@@ -1590,10 +1680,10 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
         if (!e || !e.ok) continue;
         const X = wx(d.c + 0.5, d.r + 0.5), Y = wy(d.c + 0.5, d.r + 0.5);
         const flat = d.kind === "stone-path" || d.kind === "pond";
-        const sc = d.kind.startsWith("tree") ? 1.15 : d.kind.startsWith("flowers") ? 0.8 : 0.9;
+        const sc = d.kind === "pond" ? 2.3 : d.kind.startsWith("tree") ? 1.15 : d.kind.startsWith("flowers") ? 0.8 : 0.9;
         items.push({ depth: flat ? d.c + d.r - 0.4 : d.c + d.r + 1, draw: () => {
           const bx = e.box ? (e.box.l + e.box.r) / 2 : e.img.width / 2, by = e.box ? e.box.b : e.img.height;
-          ctx.drawImage(e.img, X - bx * sc, Y + (flat ? 12 : 6) - by * sc, e.img.width * sc, e.img.height * sc);
+          ctx.drawImage(e.img, X - bx * sc, Y + (d.kind === "pond" ? 40 : flat ? 12 : 6) - by * sc, e.img.width * sc, e.img.height * sc);
           if (M && M.kind === "edit") {
             ctx.strokeStyle = "rgba(242,169,59,0.9)"; ctx.lineWidth = 2; ctx.setLineDash([4, 3]);
             ctx.beginPath(); ctx.moveTo(wx(d.c, d.r), wy(d.c, d.r)); ctx.lineTo(wx(d.c + 1, d.r), wy(d.c + 1, d.r));
@@ -3540,6 +3630,12 @@ const TABS = [
   { id: "calendar",label: "Calendar",icon: "calendar" },
 ];
 
+// The whole screen. On an iPhone home-screen app, "the bottom of the screen"
+// measured the usual way stops short by about the height of the status bar,
+// leaving a gap under the tabs; the large-viewport unit reaches the real
+// bottom.
+const FULL_H = typeof CSS !== "undefined" && CSS.supports && CSS.supports("height", "100lvh") ? "100lvh" : "100vh";
+
 export default function App() {
   const { data, update, err, status, retry, reload } = useSave();
   const [tab, setTab] = useState(() => { try { return (readTimer() && "train") || localStorage.getItem("life-rpg-tab") || "village"; } catch { return "village"; } });
@@ -3602,7 +3698,7 @@ export default function App() {
   if (!data || !sim) return <Center><div style={T.label}>Opening the gates…</div></Center>;
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: BG, color: SOLID, fontFamily: FONT,
+    <div style={{ position: "fixed", top: 0, left: 0, right: 0, height: FULL_H, background: BG, color: SOLID, fontFamily: FONT,
       display: "flex", flexDirection: "column", overflow: "hidden" }}>
       <div key={tab} style={{ flex: 1, minHeight: 0, overflowY: "auto", WebkitOverflowScrolling: "touch",
         paddingTop: "env(safe-area-inset-top, 0px)", overscrollBehavior: "contain" }}>
@@ -3689,7 +3785,7 @@ function TabBar({ tab, order, onPick, onReorder }) {
     <nav ref={bar} onPointerMove={move} onPointerLeave={() => clearTimeout(timer.current)}
       style={{ flexShrink: 0, display: "flex", background: BG, borderTop: `1px solid ${HAIR}`,
         // the home-bar area on iPhones is tall; tuck the tabs into the top of it
-        paddingBottom: "max(2px, calc(env(safe-area-inset-bottom, 0px) - 30px))",
+        paddingBottom: "max(4px, calc(env(safe-area-inset-bottom, 0px) - 16px))",
         touchAction: drag ? "none" : "auto", position: "relative" }}>
       {drag && <div style={{ position: "absolute", top: -26, left: 0, right: 0, textAlign: "center", ...T.label, fontSize: 9, color: ACCENT, pointerEvents: "none" }}>Slide to move · let go to drop</div>}
       {tabs.map(t => {
