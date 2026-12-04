@@ -73,13 +73,15 @@ const BUILDINGS = [
 const BUILDING_IDS = BUILDINGS.map(b => b.id);
 const buildingById = (id) => BUILDINGS.find(b => b.id === id) || BUILDINGS[0];
 
+// Each need drains at its own speed: food goes fastest, health slowest
+// (health mostly falls when people are hungry or tired).
 const NEEDS = [
-  { id:"fed",      name:"Fed",      home:"ramen"   },
-  { id:"rested",   name:"Rested",   home:"inn"     },
-  { id:"healthy",  name:"Healthy",  home:"clinic"  },
-  { id:"fit",      name:"Fit",      home:"dojo"    },
-  { id:"learning", name:"Learning", home:"library" },
-  { id:"fun",      name:"Fun",      home:"bath"    },
+  { id:"fed",      name:"Fed",      home:"ramen",   decay: 8 },
+  { id:"rested",   name:"Rested",   home:"inn",     decay: 7  },
+  { id:"healthy",  name:"Healthy",  home:"clinic",  decay: 3  },
+  { id:"fit",      name:"Fit",      home:"dojo",    decay: 5  },
+  { id:"learning", name:"Learning", home:"library", decay: 4  },
+  { id:"fun",      name:"Fun",      home:"bath",    decay: 6  },
 ];
 
 // ── THE NUMBERS ────────────────────────────────────────────────────────────
@@ -87,13 +89,17 @@ const NEEDS = [
 const EFFORT_NAMES = ["", "Easy", "Light", "Solid", "Hard", "Brutal"];
 const xpFor = (effort) => 2 * Math.max(1, Math.min(5, Math.round(Number(effort)) || 3));
 
-const BUILD_XP = [0, 60, 200, 500, 1000];      // a building's level, from its XP
-const HALL_XP  = [0, 150, 500, 1200, 2500];    // Town Hall, from ALL XP
-const SERVES   = [2, 4, 6, 9, 12];             // villagers served a night, by level
-const RESTORE  = [15, 20, 25, 30, 40];         // how much each one gains
-const HOMES    = [3, 5, 8, 11, 15];            // homes, by Town Hall level
-
-const NEED_DECAY   = 7;      // every need falls this much every night
+// Levels run 0 to 5. Level 0 is a run-down building: what you get when its
+// XP falls to almost nothing. The index in each list IS the level.
+const MAX_LV   = 5;
+const BUILD_XP = [0, 20, 60, 200, 500, 1000];      // XP needed to reach each level
+const HALL_XP  = [0, 50, 150, 500, 1200, 2500];    // Town Hall counts ALL your XP
+const SERVES   = [1, 2, 4, 6, 9, 12];             // villagers it can look after a night
+const RESTORE  = [10, 15, 20, 25, 30, 40];        // how much each of them gains
+const HOMES    = [3, 4, 6, 8, 11, 15];            // homes, by Town Hall level
+const LEVEL_NAMES = ["Run-down", "Humble", "Growing", "Busy", "Thriving", "Legendary"];
+const MISS_COST = 0.5;       // a missed habit takes back half what doing it pays
+const KEEPER_BONUS = 10;     // a shopkeeper's happiness when their shop is fully open (or minus, when closed)
 const HUNGRY_HIT   = 8;      // extra Health lost for each of Fed / Rested under 30
 const SICK_HIT     = 25;     // happiness lost while sick
 const SELF_HEAL    = 0.25;   // nightly chance to recover with no Clinic
@@ -118,13 +124,13 @@ function moveRule(happy) {
 }
 
 function levelFrom(xp, table) {
-  let lv = 1;
-  for (let i = 0; i < table.length; i++) if (xp >= table[i]) lv = i + 1;
+  let lv = 0;
+  for (let i = 0; i < table.length; i++) if (xp >= table[i]) lv = i;
   return lv;
 }
 function band(xp, table) {
   const lv = levelFrom(xp, table);
-  const from = table[lv - 1], to = lv < table.length ? table[lv] : null;
+  const from = table[lv], to = lv < MAX_LV ? table[lv + 1] : null;
   return { lv, xp, from, to, need: to == null ? 0 : to - xp,
     pct: to == null ? 100 : Math.max(0, Math.min(100, ((xp - from) / (to - from)) * 100)) };
 }
@@ -140,6 +146,7 @@ const weeklyTarget = (t) => Math.max(1, Math.min(7, Number(t.weeklyTarget) || 1)
 
 // When a habit began counting. Days before this never count as missed.
 function bornOn(t) {
+  if (isDayKey(t.activeFrom)) return t.activeFrom;      // "start counting from" reset
   if (isDayKey(t.startDate)) return t.startDate;
   if (typeof t.createdAt === "string" && isDayKey(t.createdAt.slice(0, 10))) return t.createdAt.slice(0, 10);
   const ks = Object.keys(t.completions || {}).filter(isDayKey).sort();
@@ -188,6 +195,18 @@ function effortFromImportance(imp) {
   return Math.ceil(i / 2);
 }
 
+// If a save ever arrives without its founding day (an old copy of the app
+// on another device can drop it), work it out the same way every time
+// instead of restarting the village today.
+const VILLAGE_LAUNCH = "2026-12-03";
+function foundingGuess(tasks, today) {
+  let first = null;
+  for (const t of tasks) { const b = bornOn(t); if (b && (!first || b < first)) first = b; }
+  if (!first) return today;
+  const f = first < VILLAGE_LAUNCH ? VILLAGE_LAUNCH : first;
+  return f > today ? today : f;
+}
+
 // ── OPENING A SAVE ─────────────────────────────────────────────────────────
 // Everything already in the save is KEPT as it is, including things this
 // version does not use. That is what makes going back to an old version
@@ -208,12 +227,19 @@ function openSave(raw, today) {
   const town0 = (d.town && typeof d.town === "object") ? d.town : {};
   const town = {
     ...town0,
-    founded: isDayKey(town0.founded) ? town0.founded : today,
+    founded: isDayKey(town0.founded) ? town0.founded : foundingGuess(tasks, today),
     pauses: Array.isArray(town0.pauses)
       ? town0.pauses.filter(p => p && isDayKey(p.from) && isDayKey(p.to)) : [],
     sessions: Array.isArray(town0.sessions) ? town0.sessions.filter(s => s && isDayKey(s.dk)) : [],
   };
   const settings = (d.settings && typeof d.settings === "object") ? d.settings : {};
+  // To-do pages and the board, in the same shape the old app kept them, so
+  // anything made there shows up here.
+  const k0 = (d.kanban && typeof d.kanban === "object") ? d.kanban : {};
+  const kanban = { ...k0 };
+  BOARD_COLS.forEach(c => { if (!Array.isArray(kanban[c.id])) kanban[c.id] = []; });
+  const lists = (Array.isArray(d.lists) ? d.lists : []).filter(l => l && typeof l === "object")
+    .map(l => ({ ...l, items: Array.isArray(l.items) ? l.items.map(it => ({ ...it, children: Array.isArray(it.children) ? it.children : [] })) : [] }));
   return {
     ...d,
     // The server refuses any save without these two, so they always exist.
@@ -222,12 +248,23 @@ function openSave(raw, today) {
     tasks,
     town,
     settings,
+    kanban,
+    lists,
   };
 }
 const dayStartOf = (data) => {
   const v = Number(data && data.settings && data.settings.dayStart);
   return Number.isFinite(v) && v >= 0 && v <= 6 ? v : DEFAULT_DAY_START;
 };
+
+// ── THE BOARD ──────────────────────────────────────────────────────────────
+const BOARD_COLS = [
+  { id: "todo",  name: "To do" },
+  { id: "doing", name: "Doing" },
+  { id: "today", name: "Today" },
+  { id: "done",  name: "Done" },
+];
+const LIST_COLORS = ["#f2a93b", "#6cc49a", "#8fa8e0", "#e2622a", "#c9a2f2", "#5ec2c9", "#d95a4a"];
 
 // ── PAUSE ──────────────────────────────────────────────────────────────────
 const PAUSE_MAX = 14, PAUSE_GAP = 2;
@@ -301,6 +338,8 @@ function ledger(data, today) {
     const paused = isPausedOn(data, dk);
     const past = dk < today;
     for (const t of tasks) {
+      const born0 = bornOn(t);
+      if (born0 && dk < born0) continue;       // before it was active: nothing counts
       const pay = xpFor(t.effort);
       let delta = 0;
       if (isWeekly(t)) {
@@ -317,12 +356,12 @@ function ledger(data, today) {
           const born = bornOn(t);
           if (!born || weekStart(dk) >= weekStart(born)) {
             const short = Math.max(0, weeklyTarget(t) - weekReps(t, dk));
-            delta -= short * pay;
+            delta -= Math.ceil(short * pay * MISS_COST);
           }
         }
       } else if (isDueOn(t, dk)) {
         if (isDoneOn(t, dk)) delta += pay;
-        else if (past && !paused) delta -= pay;
+        else if (past && !paused) delta -= Math.ceil(pay * MISS_COST);
       } else if (!t.vice && getReps(t, dk) >= targetOf(t)) {
         delta += pay;          // done on a day off still counts
       }
@@ -389,7 +428,7 @@ const clamp = (v) => Math.max(0, Math.min(100, v));
 function happinessOf(v, built) {
   const needs = NEEDS.filter(n => built.has(n.home));
   const base = needs.length ? needs.reduce((s, n) => s + v.needs[n.id], 0) / needs.length : 60;
-  return Math.round(clamp(base - (v.sick ? SICK_HIT : 0)));
+  return Math.round(clamp(base - (v.sick ? SICK_HIT : 0) + (v.pride || 0)));
 }
 function villageHappiness(vs, built) {
   if (!vs.length) return 0;
@@ -398,7 +437,7 @@ function villageHappiness(vs, built) {
 function newVillager(serial, dk) {
   const needs = {}; NEEDS.forEach(n => needs[n.id] = START_NEED);
   return { id: "v" + serial, name: NAMES[serial % NAMES.length] + (serial >= NAMES.length ? " " + (Math.floor(serial / NAMES.length) + 1) : ""),
-    serial, needs, sick: false, since: dk };
+    serial, needs, sick: false, since: dk, pride: 0, log: [] };
 }
 
 function simulate(data, today, led) {
@@ -409,11 +448,17 @@ function simulate(data, today, led) {
   let vs = [];
   for (let i = 0; i < START_POP; i++) vs.push(newVillager(serial++, founded));
   const events = [];
-  const nights = [];             // { dk, happy, pop }
+  const nights = [];             // one entry per night: what happened, building by building
   let moveClock = 0;
+  const keepers = (data.town.keepers && typeof data.town.keepers === "object") ? data.town.keepers : {};
+  const keeperOf = (bid) => { const k = keepers[bid]; return k ? k.id : null; };
+  const keepSince = (bid) => { const k = keepers[bid]; return k ? k.from : null; };
   const nightOf = (dk) => {
     const lv = (L.byDay[dk] || L.byDay[today]);
-    if (isPausedOn(data, dk)) { nights.push({ dk, happy: villageHappiness(vs, built), pop: vs.length, paused: true }); return; }
+    if (isPausedOn(data, dk)) { nights.push({ dk, happy: villageHappiness(vs, built), pop: vs.length, paused: true, shops: {} }); return; }
+    const shops = {};
+    const got = {};                 // villager id -> list of what they got tonight
+    const note = (v, txt) => { (got[v.id] = got[v.id] || []).push(txt); };
 
     // 1. every need falls (only for buildings that had something due)
     const open = {};
@@ -423,7 +468,7 @@ function simulate(data, today, led) {
       for (const n of NEEDS) {
         if (!built.has(n.home)) continue;
         if (open[n.home] === null) continue;
-        needs[n.id] = clamp(needs[n.id] - NEED_DECAY);
+        needs[n.id] = clamp(needs[n.id] - n.decay);
       }
       if (built.has("ramen") && needs.fed < 30) needs.healthy = clamp(needs.healthy - HUNGRY_HIT);
       if (built.has("inn") && needs.rested < 30) needs.healthy = clamp(needs.healthy - HUNGRY_HIT);
@@ -432,18 +477,23 @@ function simulate(data, today, led) {
 
     // 2. each open building serves the villagers who need it most
     for (const b of BUILDINGS) {
-      if (!b.need || open[b.id] == null || open[b.id] <= 0) continue;
+      if (!b.need || !built.has(b.id)) continue;
       const blv = lv.levels[b.id];
-      const seats = Math.round(SERVES[blv - 1] * open[b.id]);
-      if (seats <= 0) continue;
+      const o = open[b.id];
+      const seats = o == null ? 0 : Math.round(SERVES[blv] * o);
+      shops[b.id] = { open: o, level: blv, seats, served: [] };
+      if (o == null || o <= 0 || seats <= 0) continue;
       const order = [...vs].sort((a, c) =>
         (b.id === "clinic" ? (c.sick - a.sick) : 0) || (a.needs[b.need] - c.needs[b.need]) || (a.serial - c.serial));
       const served = new Set(order.slice(0, seats).map(v => v.id));
       vs = vs.map(v => {
         if (!served.has(v.id)) return v;
-        const needs = { ...v.needs, [b.need]: clamp(v.needs[b.need] + RESTORE[blv - 1]) };
+        const needs = { ...v.needs, [b.need]: clamp(v.needs[b.need] + RESTORE[blv]) };
+        shops[b.id].served.push(v.name);
+        note(v, `${b.name}: +${RESTORE[blv]} ${NEEDS.find(n => n.id === b.need).name}`);
         if (b.id === "clinic" && v.sick) {
           events.push({ dk, kind: "healed", name: v.name });
+          note(v, "Healed at the Clinic");
           return { ...v, needs, sick: false };
         }
         return { ...v, needs };
@@ -455,6 +505,7 @@ function simulate(data, today, led) {
       if (v.sick) {
         if (!built.has("clinic") && roll(dk + v.id + "heal") < SELF_HEAL) {
           events.push({ dk, kind: "healed", name: v.name });
+          note(v, "Got better on their own");
           return { ...v, sick: false };
         }
         return v;
@@ -462,14 +513,31 @@ function simulate(data, today, led) {
       const p = built.has("clinic") || built.has("ramen") || built.has("inn") ? sickChance(v.needs.healthy) : 0;
       if (p > 0 && roll(dk + v.id + "sick") < p) {
         events.push({ dk, kind: "sick", name: v.name });
+        note(v, `Fell sick (${Math.round(p * 100)}% chance, Healthy was ${Math.round(v.needs.healthy)})`);
         return { ...v, sick: true };
       }
       return v;
     });
 
+    // shopkeepers: proud when their shop was fully open, glum when it was shut
+    vs = vs.map(v => {
+      const shop = Object.keys(keepers).find(bid => keeperOf(bid) === v.id && (!keepSince(bid) || dk >= keepSince(bid)));
+      if (!shop || !shops[shop] || shops[shop].open == null) return { ...v, pride: 0 };
+      const o = shops[shop].open;
+      const pride = o >= 1 ? KEEPER_BONUS : o <= 0 ? -KEEPER_BONUS : 0;
+      if (pride) note(v, pride > 0 ? `Proud: their ${buildingById(shop).name} was open` : `Upset: their ${buildingById(shop).name} was closed`);
+      return { ...v, pride };
+    });
+    // a short diary per villager: the last two weeks
+    vs = vs.map(v => {
+      const items = got[v.id] || [];
+      const entry = { dk, items, sick: v.sick };
+      return { ...v, log: [...(v.log || []).slice(-13), entry] };
+    });
+
     // 4. moving in and out
     const happy = villageHappiness(vs, built);
-    const homes = HOMES[lv.hallLv - 1];
+    const homes = HOMES[lv.hallLv];
     if (vs.length > homes) {
       const gone = [...vs].sort((a, c) => happinessOf(a, built) - happinessOf(c, built))[0];
       vs = vs.filter(v => v !== gone);
@@ -494,11 +562,12 @@ function simulate(data, today, led) {
         }
       }
     }
-    nights.push({ dk, happy: villageHappiness(vs, built), pop: vs.length });
+    nights.push({ dk, happy: villageHappiness(vs, built), pop: vs.length, shops,
+      needAvg: Object.fromEntries(NEEDS.map(n => [n.id, vs.length ? Math.round(vs.reduce((a, v) => a + v.needs[n.id], 0) / vs.length) : 0])) });
   };
   for (let dk = founded; dk < today; dk = addDays(dk, 1)) nightOf(dk);
 
-  const homes = HOMES[L.hallLv - 1];
+  const homes = HOMES[L.hallLv];
   return {
     villagers: vs.map(v => ({ ...v, happy: happinessOf(v, built) })),
     happy: villageHappiness(vs, built),
@@ -643,6 +712,11 @@ function Icon({ name, size = 22, color = "currentColor", stroke = 1.8 }) {
     back: <><path d="M15 5 8 12l7 7" {...p}/></>,
     next: <><path d="m9 5 7 7-7 7" {...p}/></>,
     plus: <><path d="M12 5v14M5 12h14" {...p}/></>,
+    bulb: <><path d="M9 18h6M10 21h4" {...p}/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z" {...p}/></>,
+    tasks: <><path d="M9 6h11M9 12h11M9 18h11" {...p}/><path d="m3.5 6 1.2 1.2L7 5M3.5 12l1.2 1.2L7 11" {...p}/><circle cx="5" cy="18" r="1.3" {...p}/></>,
+    grip: <><circle cx="9" cy="7" r="1" fill={color}/><circle cx="15" cy="7" r="1" fill={color}/><circle cx="9" cy="12" r="1" fill={color}/><circle cx="15" cy="12" r="1" fill={color}/><circle cx="9" cy="17" r="1" fill={color}/><circle cx="15" cy="17" r="1" fill={color}/></>,
+    play: <><path d="M8 5.5v13l10.5-6.5z" {...p}/></>,
+    trash: <><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13" {...p}/></>,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{ display: "block", flexShrink: 0 }}>{paths[name]}</svg>;
 }
@@ -664,15 +738,20 @@ function VillagerFace({ v, size = 36 }) {
 // Tries the new picture for this exact level first (e.g. clinic-4.png), then
 // older pictures, then draws a simple stand-in. Upload a file to public/ with
 // the right name and it shows up, no code change needed.
+// Level 0 (run-down) uses its own picture once you've made one; until then
+// it borrows level 1 and the app makes it look faded and worn.
 function artCandidates(id, lv) {
   const b = buildingById(id);
   const out = [];
   for (const name of b.art) {
     out.push(`/${name}-${lv}.png`);
-    for (let l = lv - 1; l >= 1; l--) out.push(`/${name}-${l}.png`);
+    for (let l = lv - 1; l >= 0; l--) out.push(`/${name}-${l}.png`);
+    if (lv === 0) out.push(`/${name}-1.png`);
   }
   return out;
 }
+const RUIN_FILTER = "grayscale(0.55) sepia(0.35) brightness(0.72) contrast(0.95)";
+const isBorrowedRuin = (src, lv) => lv === 0 && !/-0\.png$/.test(src);
 const artMissing = new Set();
 function BuildingArt({ id, lv, size = 120, dim }) {
   const list = useMemo(() => artCandidates(id, lv).filter(u => !artMissing.has(u)), [id, lv]);
@@ -700,7 +779,8 @@ function BuildingArt({ id, lv, size = 120, dim }) {
     <img src={list[i]} alt={b.name} width={size} height={size} draggable={false}
       onError={() => { artMissing.add(list[i]); setI(i + 1); }}
       style={{ width: size, height: size, objectFit: "contain", imageRendering: "pixelated",
-        opacity: dim ? 0.45 : 1, display: "block", userSelect: "none" }}/>
+        opacity: dim ? 0.45 : 1, display: "block", userSelect: "none",
+        filter: isBorrowedRuin(list[i], lv) ? RUIN_FILTER : "none" }}/>
   );
 }
 function shadeHex(hex, pct) {
@@ -711,7 +791,7 @@ function shadeHex(hex, pct) {
 
 // ── A ROUND TAP BUTTON FOR ONE HABIT ───────────────────────────────────────
 // White and ticked when done; a ring that fills as you go for multi-tap ones.
-function Tick({ t, dk, onTap, size = 46 }) {
+function Tick({ t, dk, onTap, size = 46, still }) {
   const reps = getReps(t, dk);
   const target = t.vice ? 1 : isWeekly(t) ? weeklyTarget(t) : targetOf(t);
   const done = isWeekly(t) ? weekReps(t, dk) >= target : isDoneOn(t, dk);
@@ -720,8 +800,8 @@ function Tick({ t, dk, onTap, size = 46 }) {
   const frac = t.vice ? 0 : Math.min(1, shown / target);
   const r = size / 2 - 2, c = 2 * Math.PI * r, h = size / 2;
   return (
-    <button onClick={onTap} aria-label={`Log ${t.name}`} style={{ width: size, height: size, flexShrink: 0,
-      background: "transparent", border: "none", padding: 0, cursor: "pointer" }}>
+    <button onClick={onTap} aria-label={still ? undefined : `Log ${t.name}`} tabIndex={still ? -1 : 0} style={{ width: size, height: size, flexShrink: 0,
+      background: "transparent", border: "none", padding: 0, cursor: "pointer", pointerEvents: still ? "none" : "auto", display: "block" }}>
       <svg width={size} height={size} style={{ display: "block" }}>
         <circle cx={h} cy={h} r={r} fill={slipped ? BAD : done ? SOLID : "rgba(244,239,230,0.07)"}
           stroke={done || slipped ? "none" : "rgba(244,239,230,0.16)"} strokeWidth="1.5"/>
@@ -740,7 +820,7 @@ function Tick({ t, dk, onTap, size = 46 }) {
 }
 
 // One habit as a row. Tap the circle to log; tap the words to edit.
-function HabitRow({ t, dk, onTap, onEdit, showHome }) {
+function HabitRow({ t, dk, onTap, onEdit, showHome, last }) {
   const b = buildingById(t.home);
   const due = isWeekly(t) || isDueOn(t, dk);
   const done = isWeekly(t) ? weekReps(t, dk) >= weeklyTarget(t) : isDoneOn(t, dk) && !t.vice;
@@ -752,14 +832,120 @@ function HabitRow({ t, dk, onTap, onEdit, showHome }) {
   bits.push(EFFORT_NAMES[t.effort], `${xpFor(t.effort)} XP`);
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 14, padding: "13px 0",
-      borderBottom: `1px solid ${HAIR}`, opacity: due ? 1 : 0.5 }}>
+      borderBottom: last ? "none" : `1px solid ${HAIR}`, opacity: due ? 1 : 0.5 }}>
       <div onClick={onEdit} style={{ flex: 1, minWidth: 0, cursor: "pointer" }}>
         <div style={{ fontFamily: DISPLAY, fontSize: 21, fontWeight: 600, letterSpacing: 0.5, textTransform: "uppercase",
           color: done ? FAINT : SOLID, textDecorationLine: done ? "line-through" : "none", textDecorationThickness: 1.5,
           whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", lineHeight: 1.15 }}>{t.name}</div>
         <div style={{ ...T.label, fontSize: 9.5, marginTop: 5 }}>{bits.join(" · ")}</div>
       </div>
-      <Tick t={t} dk={dk} onTap={onTap}/>
+      <HoldTick t={t} dk={dk} onDone={onTap}/>
+    </div>
+  );
+}
+
+// ── HAPTICS ────────────────────────────────────────────────────────────────
+// Android buzzes with vibrate(). iPhone web apps can't call vibrate, but
+// iOS gives a small tick when a hidden "switch" checkbox flips, so we flip
+// one. If neither works nothing happens, which is fine.
+function haptic(ms = 12) {
+  try { if (navigator.vibrate) { navigator.vibrate(ms); return; } } catch {}
+  try {
+    let lab = document.getElementById("v-haptic");
+    if (!lab) {
+      lab = document.createElement("label");
+      lab.id = "v-haptic";
+      lab.style.cssText = "position:fixed;left:-100px;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none";
+      const inp = document.createElement("input");
+      inp.type = "checkbox"; inp.setAttribute("switch", "");
+      lab.appendChild(inp);
+      document.body.appendChild(lab);
+    }
+    lab.click();
+  } catch {}
+}
+
+// ── HOLD TO LOG ────────────────────────────────────────────────────────────
+// Press and hold the circle: a ring fills, then it buzzes, flashes and
+// logs. Letting go early does nothing, so a stray touch while scrolling
+// never ticks anything off.
+const HOLD_MS = 420;
+function HoldTick({ t, dk, onDone, size = 48 }) {
+  const [p, setP] = useState(0);         // 0..1 while holding
+  const [flash, setFlash] = useState(0);
+  const raf = useRef(0), start = useRef(0), fired = useRef(false);
+  const stop = () => { cancelAnimationFrame(raf.current); raf.current = 0; setP(0); };
+  const down = (e) => {
+    e.preventDefault();
+    fired.current = false;
+    start.current = performance.now();
+    const step = (now) => {
+      const f = Math.min(1, (now - start.current) / HOLD_MS);
+      setP(f);
+      if (f >= 1) {
+        fired.current = true; raf.current = 0; setP(0);
+        haptic(18); setFlash(Date.now()); onDone();
+        return;
+      }
+      raf.current = requestAnimationFrame(step);
+    };
+    raf.current = requestAnimationFrame(step);
+  };
+  useEffect(() => () => cancelAnimationFrame(raf.current), []);
+  useEffect(() => { if (!flash) return; const x = setTimeout(() => setFlash(0), 450); return () => clearTimeout(x); }, [flash]);
+  const h = size / 2, r = h + 1, c = 2 * Math.PI * r;
+  return (
+    <div style={{ position: "relative", width: size, height: size, flexShrink: 0, touchAction: "none",
+      WebkitUserSelect: "none", userSelect: "none", WebkitTouchCallout: "none" }}
+      onPointerDown={down} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop} onContextMenu={e => e.preventDefault()}
+      role="button" aria-label={`Log ${t.name}`}>
+      <div style={{ transform: `scale(${1 - p * 0.08})`, transition: p ? "none" : "transform .15s" }}>
+        <Tick t={t} dk={dk} onTap={() => {}} size={size} still/>
+      </div>
+      <svg width={size + 8} height={size + 8} style={{ position: "absolute", left: -4, top: -4, pointerEvents: "none" }}>
+        {p > 0 && <circle cx={h + 4} cy={h + 4} r={r} fill="none" stroke={ACCENT} strokeWidth="3"
+          strokeDasharray={`${c * p} ${c}`} transform={`rotate(-90 ${h + 4} ${h + 4})`} strokeLinecap="round"/>}
+      </svg>
+      {flash > 0 && <div key={flash} style={{ position: "absolute", inset: -10, borderRadius: "50%", pointerEvents: "none",
+        border: `2px solid ${ACCENT}`, animation: "vflash .45s ease-out forwards" }}/>}
+    </div>
+  );
+}
+if (typeof document !== "undefined" && !document.getElementById("v-anim")) {
+  const st = document.createElement("style");
+  st.id = "v-anim";
+  st.textContent = "@keyframes vflash{0%{opacity:1;transform:scale(.8)}100%{opacity:0;transform:scale(1.5)}}"
+    + "@keyframes vpop{0%{opacity:0;transform:translateY(8px)}100%{opacity:1;transform:none}}";
+  document.head.appendChild(st);
+}
+
+// ── ARE YOU SURE? ──────────────────────────────────────────────────────────
+function Confirm({ title, body, yes = "Delete", onYes, onNo, danger = true }) {
+  return (
+    <div onClick={onNo} style={{ position: "fixed", inset: 0, zIndex: 95, background: "rgba(5,5,4,0.7)",
+      display: "flex", alignItems: "center", justifyContent: "center", padding: 28 }}>
+      <div onClick={e => e.stopPropagation()} style={{ width: "100%", maxWidth: 340, background: BG_UP, borderRadius: 22,
+        border: `1px solid ${HAIR}`, padding: "22px 20px 18px", textAlign: "center", animation: "vpop .18s ease-out" }}>
+        <div style={T.h2}>{title}</div>
+        {body && <div style={{ ...T.body, marginTop: 10 }}>{body}</div>}
+        <div style={{ display: "flex", gap: 10, marginTop: 20 }}>
+          <button onClick={onNo} style={{ ...BTN.quiet, flex: 1 }}>Cancel</button>
+          <button onClick={onYes} style={{ ...BTN.quiet, flex: 1, background: danger ? BAD : SOLID, borderColor: danger ? BAD : SOLID, color: danger ? "#fff" : BG }}>{yes}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── A NUMBER TILE (the look of the happiness box, reused) ───────────────────
+function NumTile({ label, value, color = SOLID, bar, sub, onClick }) {
+  return (
+    <div onClick={onClick} style={{ background: BG_UP, border: `1px solid ${HAIR}`, borderRadius: 16, padding: "11px 12px 12px",
+      cursor: onClick ? "pointer" : "default", minWidth: 0 }}>
+      <div style={{ ...T.label, fontSize: 9 }}>{label}</div>
+      <div style={{ ...T.big(26, color), marginTop: 5 }}>{value}</div>
+      {bar != null && <div style={{ marginTop: 7 }}><Bar pct={bar} color={color} h={4}/></div>}
+      {sub && <div style={{ ...T.label, fontSize: 8.5, marginTop: 6 }}>{sub}</div>}
     </div>
   );
 }
@@ -891,92 +1077,126 @@ function useSave() {
 //  buildings, trees and villagers are sorted front-to-back every frame so
 //  whatever is nearer the bottom of the screen is drawn on top.
 // ═══════════════════════════════════════════════════════════════════════════
-const GRID = 26;                    // tiles along each side
+const GRID = 34;                    // tiles along each side
 const TW2 = 32, TH2 = 16;           // half a tile, in pixels
-const PLOT = 4;                     // every building sits on 4 x 4 tiles
-// Each building's plot (its top corner, in tiles). The door is on the
+const PLOT = 5;                     // every building sits on 5 x 5 tiles, room to grow
+// Each building's plot (its top corner, in tiles), spread out in a ring round
+// the square so a level 5 never crowds its neighbour. The door is on the
 // front-left face, so the path leaves from the tile just outside it.
 const MAP_PLOTS = {
-  hall:    { c: 4,  r: 4  },
-  inn:     { c: 12, r: 3  },
-  ramen:   { c: 3,  r: 12 },
-  dojo:    { c: 11, r: 11 },
-  library: { c: 19, r: 10 },
-  clinic:  { c: 10, r: 19 },
-  bath:    { c: 18, r: 18 },
+  hall:    { c: 6,  r: 6  },
+  inn:     { c: 14, r: 3  },
+  dojo:    { c: 3,  r: 14 },
+  library: { c: 22, r: 9  },
+  ramen:   { c: 9,  r: 22 },
+  bath:    { c: 24, r: 18 },
+  clinic:  { c: 18, r: 24 },
 };
-const HUB = { c: 9, r: 9 };          // the little square every path meets at
-const doorOf = (p) => ({ c: p.c + 1, r: p.r + PLOT });
+const HUB = { c: 16, r: 16 };        // the village square every path meets at
+const doorOf = (p) => ({ c: p.c + 2, r: p.r + PLOT });
 
-// Beyond the village field there's more land and forest, so wherever you
-// drag there is never empty space.
-const EXT = 8;
-// Grid corner (c, r) to world pixels.
-const WORLD_H = 2400;                 // tall, so you can zoom out on a phone
+// Beyond the village field the grass carries on into a treeline, so wherever
+// you drag there is never empty space.
+const EXT = 10;
+const WORLD_H = 2600;                 // tall, so you can zoom out on a phone
 const ORIGIN_X = (GRID + 2 * EXT) * TW2, ORIGIN_Y = WORLD_H / 2 - GRID * TH2;
 const wx = (c, r) => ORIGIN_X + (c - r) * TW2;
 const wy = (c, r) => ORIGIN_Y + (c + r) * TH2;
 const WORLD_W = (GRID + 2 * EXT) * TW2 * 2;
-// The part you're allowed to look at: all of it, since it's all forest.
 const VIEW_BOX = { x0: 0, x1: WORLD_W, y0: 0, y1: WORLD_H };
-const FOREST_FILL = "#4c8636";
+const FOREST_FILL = "#5b9440";
 
-// Small, repeatable randomness for placing trees, so the map is the same
-// every time you open it.
+// Small, repeatable randomness, so the map is the same every time you open it.
 function rnd(a, b, salt) { return roll(`${a},${b},${salt}`); }
 
-// Which tiles are taken by buildings.
 function footprintSet() {
   const s = new Set();
   for (const p of Object.values(MAP_PLOTS))
     for (let c = p.c; c < p.c + PLOT; c++) for (let r = p.r; r < p.r + PLOT; r++) s.add(c + "," + r);
   return s;
 }
-// Shortest walk on the grid from a to b, around the buildings.
-function walkPath(a, b, blocked) {
+// Tiles hidden behind a building's walls and roof, from where you look at
+// the map. Paths avoid them, so villagers don't vanish behind buildings.
+function hiddenSet() {
+  const s = new Set();
+  for (const p of Object.values(MAP_PLOTS)) {
+    const bx = wx(p.c + PLOT / 2, p.r + PLOT / 2), by = wy(p.c + PLOT, p.r + PLOT);
+    for (let c = p.c - 8; c < p.c + PLOT; c++) for (let r = p.r - 8; r < p.r + PLOT; r++) {
+      const X = wx(c + 0.5, r + 0.5), Y = wy(c + 0.5, r + 0.5);
+      if (Math.abs(X - bx) < 150 && Y < by - 10 && Y > by - 260) s.add(c + "," + r);
+    }
+  }
+  return s;
+}
+// Cheapest walk on the grid from a to b, around buildings, and avoiding tiles
+// you couldn't see someone walking on.
+function walkPath(a, b, blocked, hidden) {
   const key = (c, r) => c + "," + r;
-  const prev = new Map([[key(a.c, a.r), null]]);
-  const q = [a];
-  while (q.length) {
-    const t = q.shift();
+  const dist = new Map([[key(a.c, a.r), 0]]), prev = new Map();
+  const open = [{ ...a, d: 0 }];
+  while (open.length) {
+    open.sort((x, y) => x.d - y.d);
+    const t = open.shift();
     if (t.c === b.c && t.r === b.r) break;
     for (const [dc, dr] of [[1,0],[-1,0],[0,1],[0,-1]]) {
       const n = { c: t.c + dc, r: t.r + dr };
-      const k = key(n.c, n.r);
       if (n.c < 2 || n.r < 2 || n.c >= GRID - 2 || n.r >= GRID - 2) continue;
-      if (blocked.has(k) || prev.has(k)) continue;
-      prev.set(k, t); q.push(n);
+      const k = key(n.c, n.r);
+      if (blocked.has(k)) continue;
+      const nd = t.d + 1 + (hidden.has(k) ? 12 : 0);
+      if (dist.has(k) && dist.get(k) <= nd) continue;
+      dist.set(k, nd); prev.set(k, t); open.push({ ...n, d: nd });
     }
   }
   const out = [];
-  for (let t = b; t; t = prev.get(key(t.c, t.r))) out.unshift(t);
+  for (let t = b; t; t = prev.get(key(t.c, t.r))) { out.unshift({ c: t.c, r: t.r }); if (t.c === a.c && t.r === a.r) break; }
   return out[0] && out[0].c === a.c && out[0].r === a.r ? out : [a, b];
 }
 
-// The fixed layout: paths, and where the trees and rocks go.
+// The fixed layout: paths, and the few trees inside the village.
 const MAP_LAYOUT = (() => {
-  const blocked = footprintSet();
+  const blocked = footprintSet(), hidden = hiddenSet();
   const routes = {};
   const pathSet = new Set();
+  for (let c = HUB.c - 1; c <= HUB.c + 1; c++) for (let r = HUB.r - 1; r <= HUB.r + 1; r++) pathSet.add(c + "," + r);
   for (const [id, p] of Object.entries(MAP_PLOTS)) {
-    routes[id] = walkPath(doorOf(p), HUB, blocked);
+    routes[id] = walkPath(doorOf(p), HUB, blocked, hidden);
     routes[id].forEach(t => pathSet.add(t.c + "," + t.r));
   }
-  for (let c = HUB.c - 1; c <= HUB.c + 1; c++) for (let r = HUB.r - 1; r <= HUB.r + 1; r++) pathSet.add(c + "," + r);
   const props = [];
-  const near = (c, r) => { for (let dc = -1; dc <= 1; dc++) for (let dr = -1; dr <= 1; dr++) { const k = (c + dc) + "," + (r + dr); if (blocked.has(k) || pathSet.has(k)) return true; } return false; };
+  const near = (c, r, d = 1) => { for (let dc = -d; dc <= d; dc++) for (let dr = -d; dr <= d; dr++) { const k = (c + dc) + "," + (r + dr); if (blocked.has(k) || pathSet.has(k)) return true; } return false; };
   for (let c = 0; c < GRID; c++) for (let r = 0; r < GRID; r++) {
     const edge = Math.min(c, r, GRID - 1 - c, GRID - 1 - r);
     const k = rnd(c, r, "prop");
-    if (blocked.has(c + "," + r) || pathSet.has(c + "," + r)) continue;
-    if (edge <= 1 && k < 0.55) props.push({ c, r, kind: rnd(c, r, "t") < 0.7 ? "tree-1" : "tree-2" });
-    else if (edge === 2 && k < 0.22) props.push({ c, r, kind: rnd(c, r, "t") < 0.6 ? "tree-1" : "bush" });
-    else if (edge > 2 && !near(c, r) && k < 0.045) props.push({ c, r, kind: ["bush", "rock", "tree-2", "bush"][Math.floor(rnd(c, r, "k") * 4)] });
+    if (near(c, r, edge <= 1 ? 0 : 1)) continue;
+    if (hidden.has(c + "," + r) && edge > 1) continue;
+    const pick = rnd(c, r, "t");
+    if (edge <= 1 && k < 0.07) props.push({ c, r, kind: pick < 0.3 ? "tree-2" : pick < 0.7 ? "tree-1" : "bush" });
+    else if (edge > 1 && k < 0.012) props.push({ c, r, kind: pick < 0.25 ? "tree-2" : pick < 0.6 ? "bush" : pick < 0.8 ? "tree-1" : "rock" });
   }
-  // lanterns at the corners of the square
-  props.push({ c: HUB.c - 2, r: HUB.r - 2, kind: "lantern" }, { c: HUB.c + 2, r: HUB.r + 2, kind: "lantern" });
-  return { routes, pathSet, props, blocked };
+  // lanterns round the square
+  props.push({ c: HUB.c - 2, r: HUB.r - 2, kind: "lantern" }, { c: HUB.c + 2, r: HUB.r + 2, kind: "lantern" },
+    { c: HUB.c + 2, r: HUB.r - 2, kind: "lantern" }, { c: HUB.c - 2, r: HUB.r + 2, kind: "lantern" });
+  return { routes, pathSet, props, blocked, hidden };
 })();
+
+// Little pixel flowers dotted on the grass, drawn straight onto the ground.
+const FLOWER_COLORS = ["#f7c6d9", "#ffffff", "#ffd75e", "#c9a2f2", "#ff8f8f", "#9fd3ff"];
+function drawFlowers(x, X, Y, c, r) {
+  const n = 2 + Math.floor(rnd(c, r, "fn") * 4);
+  const col = FLOWER_COLORS[Math.floor(rnd(c, r, "fc") * FLOWER_COLORS.length)];
+  for (let i = 0; i < n; i++) {
+    const fx = Math.round(X + (rnd(c, r, "fx" + i) - 0.5) * 34), fy = Math.round(Y + 16 + (rnd(c, r, "fy" + i) - 0.5) * 16);
+    x.fillStyle = "#3f7a2c"; x.fillRect(fx, fy + 2, 1, 2);
+    x.fillStyle = col; x.fillRect(fx - 1, fy, 3, 2); x.fillRect(fx, fy - 1, 1, 4);
+    x.fillStyle = "#ffe9a0"; x.fillRect(fx, fy, 1, 1);
+  }
+}
+function drawTuft(x, X, Y, c, r) {
+  const fx = Math.round(X + (rnd(c, r, "tx") - 0.5) * 30), fy = Math.round(Y + 16 + (rnd(c, r, "ty") - 0.5) * 12);
+  x.fillStyle = "rgba(40,90,30,0.55)";
+  x.fillRect(fx, fy - 3, 1, 4); x.fillRect(fx + 2, fy - 4, 1, 5); x.fillRect(fx + 4, fy - 2, 1, 3);
+}
 
 // ── IMAGES ─────────────────────────────────────────────────────────────────
 // Loaded once and kept. For each one we also measure where the picture
@@ -1018,6 +1238,27 @@ function buildingImg(id, lv, onLoad) {
     if (!e.bad) return null;          // still loading: wait for it
   }
   return null;
+}
+
+// A faded, worn copy of a picture, for a run-down building that doesn't have
+// its own level 0 art yet. Made once per picture and kept.
+function ruinCopy(e) {
+  if (e.ruin) return e.ruin;
+  try {
+    const cv = document.createElement("canvas");
+    cv.width = e.img.width; cv.height = e.img.height;
+    const x = cv.getContext("2d"); x.drawImage(e.img, 0, 0);
+    const im = x.getImageData(0, 0, cv.width, cv.height), d = im.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const g = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+      d[i] = (d[i] * 0.45 + (g * 1.07) * 0.55) * 0.74;
+      d[i + 1] = (d[i + 1] * 0.45 + (g * 0.98) * 0.55) * 0.72;
+      d[i + 2] = (d[i + 2] * 0.45 + (g * 0.85) * 0.55) * 0.68;
+    }
+    x.putImageData(im, 0, 0);
+    e.ruin = cv;
+  } catch { e.ruin = e.img; }
+  return e.ruin;
 }
 
 const DIRS = { "1,0": "south-east", "-1,0": "north-west", "0,1": "south-west", "0,-1": "north-east" };
@@ -1074,7 +1315,7 @@ function VillageCanvas({ data, sim, dk, onOpen, height }) {
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
       if (!view.current.ready) {
-        const z = Math.min(1.1, r.width / (GRID * TW2 * 2 * 0.45));
+        const z = Math.min(1.1, r.width / (GRID * TW2 * 2 * 0.5));
         view.current = { z, x: r.width / 2 - wx(GRID / 2, GRID / 2) * z, y: r.height / 2 - wy(GRID / 2, GRID / 2) * z, ready: true };
       }
       clampView();
@@ -1091,7 +1332,7 @@ function VillageCanvas({ data, sim, dk, onOpen, height }) {
       x.fillStyle = FOREST_FILL; x.fillRect(0, 0, WORLD_W, WORLD_H);
       const t1 = IMG.get("/grass-1.png"), t2 = IMG.get("/grass-2.png"), tp = IMG.get("/path.png");
       const inField = (c, r) => c >= 0 && r >= 0 && c < GRID && r < GRID;
-      // tiles, back to front: the field, plus a ring of plain grass round it
+      // grass tiles, back to front, over the field and well beyond it
       for (let s = -2 * EXT; s < 2 * (GRID + EXT) - 1; s++) {
         for (let c = -EXT; c < GRID + EXT; c++) {
           const r = s - c; if (r < -EXT || r >= GRID + EXT) continue;
@@ -1105,14 +1346,23 @@ function VillageCanvas({ data, sim, dk, onOpen, height }) {
           }
         }
       }
-      // shade everything outside the field a little, so the village stands out
+      // flowers and tufts on the grass (not on paths or under buildings)
+      for (let c = -EXT; c < GRID + EXT; c++) for (let r = -EXT; r < GRID + EXT; r++) {
+        const k = c + "," + r;
+        if (MAP_LAYOUT.pathSet.has(k) || MAP_LAYOUT.blocked.has(k)) continue;
+        const X = wx(c, r), Y = wy(c, r);
+        const q = rnd(c, r, "fl");
+        if (q < 0.16) drawFlowers(x, X, Y, c, r);
+        else if (q < 0.4) drawTuft(x, X, Y, c, r);
+      }
+      // a soft edge round the village field
       x.save();
       x.beginPath();
       x.rect(0, 0, WORLD_W, WORLD_H);
       x.moveTo(wx(0, 0), wy(0, 0)); x.lineTo(wx(0, GRID), wy(0, GRID)); x.lineTo(wx(GRID, GRID), wy(GRID, GRID)); x.lineTo(wx(GRID, 0), wy(GRID, 0)); x.closePath();
-      x.fillStyle = "rgba(20,40,14,0.22)"; x.fill("evenodd");
+      x.fillStyle = "rgba(20,40,14,0.10)"; x.fill("evenodd");
       x.restore();
-      // the forest outside the field, thick, drawn once
+      // the treeline: sparse near the village, thicker far away
       const trees = [IMG.get("/tree-1.png"), IMG.get("/tree-2.png"), IMG.get("/bush.png"), IMG.get("/rock.png")];
       const R = GRID + 2 * EXT + 30;
       for (let s = -2 * R; s < 2 * R; s++) {
@@ -1121,13 +1371,14 @@ function VillageCanvas({ data, sim, dk, onOpen, height }) {
           if (inField(c, r)) continue;
           const X = wx(c + 0.5, r + 0.5), Y = wy(c + 0.5, r + 0.5);
           if (X < -60 || X > WORLD_W + 60 || Y < -20 || Y > WORLD_H + 140) continue;
-          if (c >= -EXT && r >= -EXT && c < GRID + EXT && r < GRID + EXT && Math.min(c, r) > -3 && Math.max(c, r) < GRID + 2 && rnd(c, r, "gap") < 0.5) continue;
-          const k = rnd(c, r, "forest");
-          if (k > 0.62) continue;
+          const dist = Math.max(-c, -r, c - GRID + 1, r - GRID + 1, 0);
+          const density = Math.min(0.32, Math.max(0.02, (dist - 4) * 0.03));
+          if (rnd(c, r, "forest") > density) continue;
           const pick = rnd(c, r, "kind");
-          const e = pick < 0.78 ? trees[0] : pick < 0.86 ? trees[1] : pick < 0.95 ? trees[2] : trees[3];
+          const e = pick < 0.22 ? trees[1] : pick < 0.62 ? trees[0] : pick < 0.88 ? trees[2] : trees[3];
           if (!e || !e.ok || !e.box) continue;
-          const sc = (pick < 0.86 ? 1.15 : 0.85) * (0.9 + rnd(c, r, "sz") * 0.25);
+          const isTree = e === trees[0] || e === trees[1];
+          const sc = (isTree ? 1.15 : 0.85) * (0.85 + rnd(c, r, "sz") * 0.3);
           const bx = (e.box.l + e.box.r) / 2, by = e.box.b;
           x.drawImage(e.img, X - bx * sc + (rnd(c, r, "jx") - 0.5) * 14, Y + 4 - by * sc, e.img.width * sc, e.img.height * sc);
         }
@@ -1155,39 +1406,65 @@ function VillageCanvas({ data, sim, dk, onOpen, height }) {
       for (const b of BUILDINGS) {
         const p = MAP_PLOTS[b.id];
         const lv = b.id === "hall" ? S.ledger.hallLv : S.ledger.levels[b.id];
-        const e = buildingImg(b.id, lv, () => {});
-        const baseX = wx(p.c + PLOT / 2, p.r + PLOT / 2), baseY = wy(p.c + PLOT, p.r + PLOT) - 6;
         const empty = b.need && !S.built.has(b.id);
+        const e = empty ? null : buildingImg(b.id, lv, () => {});
+        const baseX = wx(p.c + PLOT / 2, p.r + PLOT / 2), baseY = wy(p.c + PLOT, p.r + PLOT) - 8;
         items.push({ depth: p.c + p.r + PLOT * 2 - 0.5, draw: () => {
-          if (e && e.box) {
+          if (empty) {
+            // an empty plot, waiting to be built
+            const q = (c, r) => [wx(c, r), wy(c, r)];
+            const pts = [q(p.c + 0.6, p.r + 0.6), q(p.c + PLOT - 0.6, p.r + 0.6), q(p.c + PLOT - 0.6, p.r + PLOT - 0.6), q(p.c + 0.6, p.r + PLOT - 0.6)];
+            ctx.fillStyle = "rgba(150,112,70,0.55)";
+            ctx.beginPath(); pts.forEach(([X, Y], i) => i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y)); ctx.closePath(); ctx.fill();
+            ctx.setLineDash([6, 5]); ctx.strokeStyle = "rgba(255,240,210,0.65)"; ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]);
+            // a little wooden sign
+            const sx = baseX, sy = baseY - 40;
+            ctx.fillStyle = "#5a3d22"; ctx.fillRect(sx - 2, sy, 4, 26);
+            ctx.fillStyle = "#a8774a"; roundRect(ctx, sx - 18, sy - 14, 36, 20, 3); ctx.fill();
+            ctx.fillStyle = "#5a3d22"; ctx.font = "900 16px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+            ctx.fillText("+", sx, sy - 3.5); ctx.textAlign = "left";
+            newHits.push({ id: b.id, x0: pts[3][0], x1: pts[1][0], y0: pts[0][1] - 40, y1: pts[2][1], d: p.c + p.r });
+          } else if (e && e.box) {
             const bx = (e.box.l + e.box.r) / 2, by = e.box.b;
             const dx = baseX - bx, dy = baseY - by;
-            ctx.globalAlpha = empty ? 0.45 : 1;
-            ctx.drawImage(e.img, dx, dy);
-            ctx.globalAlpha = 1;
+            const ruin = lv === 0 && !/-0\.png$/.test(e.img.src);
+            ctx.drawImage(ruin ? ruinCopy(e) : e.img, dx, dy);
             newHits.push({ id: b.id, x0: dx + e.box.l, x1: dx + e.box.r, y0: dy + e.box.t, y1: dy + e.box.b, d: p.c + p.r });
           } else {
-            ctx.fillStyle = "rgba(0,0,0,0.25)";
-            ctx.beginPath(); ctx.moveTo(wx(p.c, p.r), wy(p.c, p.r)); ctx.lineTo(wx(p.c + PLOT, p.r), wy(p.c + PLOT, p.r));
-            ctx.lineTo(wx(p.c + PLOT, p.r + PLOT), wy(p.c + PLOT, p.r + PLOT)); ctx.lineTo(wx(p.c, p.r + PLOT), wy(p.c, p.r + PLOT)); ctx.fill();
             newHits.push({ id: b.id, x0: baseX - 64, x1: baseX + 64, y0: baseY - 100, y1: baseY, d: p.c + p.r });
           }
           // name tag: drawn last, so trees and roofs never hide it
           labels.push(() => {
-          const tn = tonightOf(D, b.id, DK, lv);
-          const label = empty ? `${b.name} · build` : `${b.name} · ${lv}`;
-          // the tag stays readable however far out you zoom
-          const k = Math.max(1, Math.min(2.2, 0.8 / view.current.z));
-          ctx.save(); ctx.translate(baseX, baseY + 4); ctx.scale(k, k);
-          ctx.font = "800 13px ui-sans-serif, -apple-system, system-ui, sans-serif";
-          const tw = ctx.measureText(label).width + 24;
-          ctx.fillStyle = "rgba(15,14,12,0.8)";
-          roundRect(ctx, -tw / 2, 0, tw, 22, 11); ctx.fill();
-          ctx.fillStyle = tn ? STATE_COLOR[tn.state] : ACCENT;
-          ctx.beginPath(); ctx.arc(-tw / 2 + 11, 11, 4, 0, 7); ctx.fill();
-          ctx.fillStyle = "#f4efe6"; ctx.textBaseline = "middle";
-          ctx.fillText(label, -tw / 2 + 19, 11.5);
-          ctx.restore();
+            const tn = tonightOf(D, b.id, DK, lv);
+            const left = b.need && !empty ? leftToday(D, b.id, DK) : 0;
+            const k = Math.max(1, Math.min(2.2, 0.8 / view.current.z));
+            ctx.save(); ctx.translate(baseX, baseY + 6); ctx.scale(k, k);
+            ctx.textBaseline = "middle";
+            ctx.font = "600 13px Oswald, 'Arial Narrow', ui-sans-serif, sans-serif";
+            const name = (empty ? `Build ${b.name}` : b.name).toUpperCase();
+            const nw = ctx.measureText(name).width;
+            ctx.font = "700 10px 'JetBrains Mono', ui-monospace, monospace";
+            const lvTxt = empty ? "" : `LVL ${lv}`;
+            const lw = lvTxt ? ctx.measureText(lvTxt).width + 12 : 0;
+            const badge = left > 0 ? 18 : 0;
+            const tw = 20 + nw + lw + badge + (badge ? 4 : 0);
+            ctx.fillStyle = "rgba(15,14,12,0.82)";
+            roundRect(ctx, -tw / 2, 0, tw, 22, 11); ctx.fill();
+            ctx.fillStyle = tn ? STATE_COLOR[tn.state] : ACCENT;
+            ctx.beginPath(); ctx.arc(-tw / 2 + 10, 11, 3.5, 0, 7); ctx.fill();
+            ctx.fillStyle = "#f4efe6"; ctx.font = "600 13px Oswald, 'Arial Narrow', ui-sans-serif, sans-serif";
+            ctx.fillText(name, -tw / 2 + 18, 11.5);
+            if (lvTxt) {
+              ctx.fillStyle = "rgba(244,239,230,0.55)"; ctx.font = "700 10px 'JetBrains Mono', ui-monospace, monospace";
+              ctx.fillText(lvTxt, -tw / 2 + 18 + nw + 8, 11.5);
+            }
+            if (badge) {
+              const cx = tw / 2 - 12;
+              ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.arc(cx, 11, 8, 0, 7); ctx.fill();
+              ctx.fillStyle = "#1a1206"; ctx.font = "800 10px 'JetBrains Mono', ui-monospace, monospace"; ctx.textAlign = "center";
+              ctx.fillText(String(left), cx, 11.5); ctx.textAlign = "left";
+            }
+            ctx.restore();
           });
         } });
       }
@@ -1331,31 +1608,38 @@ function roundRect(ctx, x, y, w, h, r) {
 // ═══════════════════════════════════════════════════════════════════════════
 //  THE VILLAGE
 // ═══════════════════════════════════════════════════════════════════════════
+// What a building will do tonight, given what you've done today so far.
 function tonightOf(data, id, dk, lv) {
   const b = buildingById(id);
   if (!b.need) return null;
   const built = data.tasks.some(t => !t.archived && t.home === id);
-  if (!built) return { state: "empty", text: "No habits yet" };
+  if (!built) return { state: "empty", text: "Not built yet. Give it a habit to build it." };
   const o = openness(data, id, dk);
-  if (o === null) return { state: "rest", text: "Rest day: nothing due" };
-  const seats = Math.round(SERVES[lv - 1] * o);
-  if (o <= 0) return { state: "closed", text: "Closed so far. Do its habits today to open it tonight.", seats: 0 };
+  if (o === null) return { state: "rest", text: `Day off: no habits due here today, so ${needName(b.need)} won't drop tonight.` };
+  const seats = Math.round(SERVES[lv] * o);
+  if (o <= 0) return { state: "closed", seats: 0, text: `Closed so far. Do its habits today and tonight it looks after up to ${SERVES[lv]} villagers.` };
   return { state: o >= 1 ? "open" : "half", seats,
-    text: `${o >= 1 ? "Open tonight" : "Partly open so far"}: serves ${seats}, +${RESTORE[lv - 1]} ${NEEDS.find(n => n.id === b.need).name} each` };
+    text: o >= 1 ? `Fully open tonight: ${seats} villager${seats === 1 ? "" : "s"} get +${RESTORE[lv]} ${needName(b.need)}.`
+      : `Partly open: ${seats} of ${SERVES[lv]} villagers get +${RESTORE[lv]} ${needName(b.need)}. Finish its habits to open fully.` };
 }
+const needName = (id) => (NEEDS.find(n => n.id === id) || { name: id }).name;
 const STATE_COLOR = { open: GOOD, half: ACCENT, closed: BAD, rest: FAINT, empty: FAINT };
+// How many of a building's habits are still to do today.
+function leftToday(data, id, dk) {
+  return data.tasks.filter(t => !t.archived && t.home === id && !t.vice && !isWeekly(t) && isDueOn(t, dk) && !isDoneOn(t, dk)).length;
+}
+const glass = { background: "rgba(12,12,10,0.62)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)",
+  border: "1px solid rgba(244,239,230,0.12)" };
 
-function VillageScreen({ data, sim, dk, today, onOpen, onSettings, status }) {
+function VillageScreen({ data, sim, today, onOpen, onSettings, onHelp, onVillager, onSick, status, update }) {
   const pause = activePause(data, today);
-  const recent = sim.events.slice(-8).reverse();
   const isNew = data.town.founded === today;
-  const glass = { background: "rgba(12,12,10,0.62)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)",
-    border: "1px solid rgba(244,239,230,0.12)" };
+  const nights = sim.nights.filter(n => !n.paused).slice(-7).reverse();
   return (
     <div style={{ padding: "0 16px 30px" }}>
       {/* THE MAP, edge to edge, with the numbers floating on it */}
       <div style={{ margin: "0 -16px", position: "relative" }}>
-        <VillageCanvas data={data} sim={sim} dk={today} onOpen={onOpen}
+        <VillageCanvas data={data} sim={sim} dk={today} onOpen={onOpen} update={update}
           height="max(420px, calc(100dvh - 150px - env(safe-area-inset-top, 0px)))"/>
         <div style={{ position: "absolute", top: 12, left: 12, right: 12, display: "flex", alignItems: "flex-start", gap: 8, pointerEvents: "none" }}>
           <div style={{ ...glass, borderRadius: 16, padding: "9px 14px 10px", pointerEvents: "auto" }}>
@@ -1363,19 +1647,22 @@ function VillageScreen({ data, sim, dk, today, onOpen, onSettings, status }) {
             <div style={{ ...T.h2, fontSize: 21, marginTop: 2, color: needColor(sim.happy) }}>{moodWord(sim.happy)}</div>
           </div>
           <div style={{ flex: 1 }}/>
-          <div style={{ ...glass, borderRadius: 999, padding: "0 4px 0 12px", height: 44, display: "flex", alignItems: "center", gap: 6, pointerEvents: "auto" }}>
+          <div style={{ ...glass, borderRadius: 999, padding: "0 4px 0 12px", height: 44, display: "flex", alignItems: "center", gap: 2, pointerEvents: "auto" }}>
             <SaveDot status={status}/>
+            <button onClick={onHelp} aria-label="How it works" style={{ width: 40, height: 40, marginLeft: 6, background: "transparent", border: "none", color: ACCENT, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <Icon name="bulb" size={21}/>
+            </button>
             <button onClick={onSettings} aria-label="Settings" style={{ width: 40, height: 40, background: "transparent", border: "none", color: SOLID, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
               <Icon name="settings" size={21}/>
             </button>
           </div>
         </div>
-        <div style={{ position: "absolute", left: 12, right: 12, bottom: 12, ...glass, borderRadius: 18, display: "flex", pointerEvents: "none" }}>
-          <HudStat label="Happiness" value={sim.happy} color={needColor(sim.happy)} bar={sim.happy}/>
+        <div style={{ position: "absolute", left: 12, right: 12, bottom: 12, ...glass, borderRadius: 18, display: "flex" }}>
+          <HudStat label="Happiness" value={sim.happy} color={needColor(sim.happy)} bar={sim.happy} onClick={onHelp}/>
           <div style={{ width: 1, background: HAIR, margin: "10px 0" }}/>
-          <HudStat label="Villagers" value={`${sim.pop}/${sim.homes}`} note={sim.pop >= sim.homes ? "full" : "homes"}/>
+          <HudStat label="Villagers" value={`${sim.pop}/${sim.homes}`} note={sim.pop >= sim.homes ? "full" : "homes"} onClick={() => onOpen("hall")}/>
           <div style={{ width: 1, background: HAIR, margin: "10px 0" }}/>
-          <HudStat label="Sick" value={sim.sick} color={sim.sick ? BAD : SOLID} note={sim.sick ? "clinic heals" : "all well"}/>
+          <HudStat label="Sick" value={sim.sick} color={sim.sick ? BAD : SOLID} note="tap" onClick={onSick}/>
         </div>
         {pause && (
           <div style={{ position: "absolute", left: "50%", top: 70, transform: "translateX(-50%)", ...glass, borderRadius: 999,
@@ -1390,71 +1677,86 @@ function VillageScreen({ data, sim, dk, today, onOpen, onSettings, status }) {
         <div style={{ ...CARD, marginTop: 14 }}>
           <div style={T.h2}>Day one</div>
           <div style={{ ...T.body, marginTop: 6 }}>
-            Three villagers just moved in. Every night at {fmtHour(dayStartOf(data))}, each building serves them based on the habits you did that day. Do your habits and they thrive. Skip them and they get hungry, tired and sick.
+            Three villagers just moved in. Every night at {fmtHour(dayStartOf(data))} the village settles up: each building looks after villagers based on the habits you did that day. Tap the light bulb for how it all works.
           </div>
         </div>
       )}
 
-      <div style={{ ...T.label, margin: "22px 0 8px" }}>What they need</div>
-      <div style={CARD}>
+      <div style={{ ...T.label, margin: "22px 0 10px" }}>How the village is doing</div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
         {NEEDS.map(n => {
-          const b = buildingById(n.home);
           const built = sim.built.has(n.home);
           const v = sim.needAvg[n.id];
-          return (
-            <div key={n.id} onClick={() => onOpen(n.home)} style={{ display: "flex", alignItems: "center", gap: 12, padding: "9px 0", cursor: "pointer" }}>
-              <div style={{ width: 74, fontFamily: FONT, fontSize: 14, fontWeight: 750, color: SOLID }}>{n.name}</div>
-              <div style={{ flex: 1 }}>
-                {built ? <Bar pct={v} color={needColor(v)} h={8}/> : <div style={T.small}>Add a habit to the {b.name}</div>}
-              </div>
-              <div style={{ width: 70, textAlign: "right", ...T.small, color: b.color }}>{b.name}</div>
-            </div>
-          );
+          return <NumTile key={n.id} label={n.name} value={built ? v : "-"} color={built ? needColor(v) : FAINT} bar={built ? v : 0}
+            sub={built ? buildingById(n.home).name : "Not built"} onClick={() => onOpen(n.home)}/>;
         })}
       </div>
 
-      <div style={{ ...T.label, margin: "22px 0 8px" }}>Villagers</div>
-      <div style={CARD}>
-        {sim.villagers.map(v => {
+      <div style={{ ...T.label, margin: "24px 0 8px" }}>Villagers · tap one</div>
+      <div style={{ ...CARD, padding: "4px 14px" }}>
+        {sim.villagers.map((v, i) => {
           const low = NEEDS.filter(n => sim.built.has(n.home)).sort((a, b) => v.needs[a.id] - v.needs[b.id])[0];
+          const job = keeperJob(data, v.id);
           return (
-            <div key={v.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "9px 0", borderBottom: `1px solid ${HAIR}` }}>
-              <VillagerFace v={v} size={38}/>
+            <div key={v.id} onClick={() => onVillager(v.id)} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 0",
+              borderBottom: i === sim.villagers.length - 1 ? "none" : `1px solid ${HAIR}`, cursor: "pointer" }}>
+              <VillagerFace v={v} size={40}/>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontFamily: FONT, fontSize: 14.5, fontWeight: 750, color: SOLID }}>
-                  {v.name}{v.sick && <span style={{ color: BAD, fontSize: 12, marginLeft: 6 }}>sick</span>}
+                <div style={{ fontFamily: DISPLAY, fontSize: 18, fontWeight: 600, letterSpacing: 0.4, textTransform: "uppercase", color: SOLID }}>
+                  {v.name}{v.sick && <span style={{ ...T.label, color: BAD, marginLeft: 8 }}>sick</span>}
                 </div>
-                <div style={T.small}>{low && v.needs[low.id] < 50 ? `Wants: ${low.name.toLowerCase()}` : "Doing fine"}</div>
+                <div style={{ ...T.label, fontSize: 9, marginTop: 3 }}>
+                  {job ? `Runs the ${buildingById(job).name} · ` : ""}{low && v.needs[low.id] < 50 ? `Needs ${low.name.toLowerCase()}` : "Doing fine"}
+                </div>
               </div>
-              <div style={{ width: 70 }}><Bar pct={v.happy} color={needColor(v.happy)}/></div>
-              <div style={{ width: 26, textAlign: "right", ...T.small, color: SOLID }}>{v.happy}</div>
+              <div style={T.big(22, needColor(v.happy))}>{v.happy}</div>
             </div>
           );
         })}
       </div>
 
-      {recent.length > 0 && (
+      {nights.length > 0 && (
         <>
-          <div style={{ ...T.label, margin: "22px 0 8px" }}>Lately</div>
-          <div style={CARD}>
-            {recent.map((e, i) => (
-              <div key={i} style={{ ...T.body, padding: "5px 0" }}>
-                <span style={{ ...T.small, display: "inline-block", width: 92 }}>{prettyDay(e.dk)}</span>
-                {e.kind === "arrived" && <><b style={{ color: GOOD }}>{e.name}</b> moved in</>}
-                {e.kind === "left" && <><b style={{ color: BAD }}>{e.name}</b> moved out ({e.why})</>}
-                {e.kind === "sick" && <><b style={{ color: BAD }}>{e.name}</b> got sick</>}
-                {e.kind === "healed" && <><b style={{ color: GOOD }}>{e.name}</b> got better</>}
-              </div>
-            ))}
+          <div style={{ ...T.label, margin: "24px 0 8px" }}>Last nights</div>
+          <div style={{ ...CARD, padding: "4px 14px" }}>
+            {nights.map((n, i) => {
+              const evs = sim.events.filter(e => e.dk === n.dk);
+              const shops = Object.entries(n.shops || {});
+              return (
+                <div key={n.dk} style={{ padding: "11px 0", borderBottom: i === nights.length - 1 ? "none" : `1px solid ${HAIR}` }}>
+                  <div style={{ display: "flex", alignItems: "baseline" }}>
+                    <div style={{ ...T.label, color: SOLID, flex: 1 }}>{prettyDay(n.dk)}</div>
+                    <div style={T.label}>Happiness {n.happy}</div>
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 8 }}>
+                    {shops.map(([bid, s]) => (
+                      <span key={bid} style={{ ...T.label, fontSize: 8.5, borderRadius: 999, padding: "4px 8px",
+                        color: s.open == null ? FAINT : s.open >= 1 ? GOOD : s.open > 0 ? ACCENT : BAD,
+                        background: "rgba(244,239,230,0.05)" }}>
+                        {buildingById(bid).name} · {s.open == null ? "day off" : s.open <= 0 ? "closed" : `helped ${s.served.length}`}
+                      </span>
+                    ))}
+                  </div>
+                  {evs.map((e, j) => (
+                    <div key={j} style={{ ...T.body, fontSize: 13, marginTop: 6 }}>
+                      {e.kind === "arrived" && <><b style={{ color: GOOD }}>{e.name}</b> moved in</>}
+                      {e.kind === "left" && <><b style={{ color: BAD }}>{e.name}</b> moved out ({e.why})</>}
+                      {e.kind === "sick" && <><b style={{ color: BAD }}>{e.name}</b> got sick</>}
+                      {e.kind === "healed" && <><b style={{ color: GOOD }}>{e.name}</b> got better</>}
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
           </div>
         </>
       )}
     </div>
   );
 }
-function HudStat({ label, value, color = SOLID, bar, note }) {
+function HudStat({ label, value, color = SOLID, bar, note, onClick }) {
   return (
-    <div style={{ flex: 1, padding: "10px 12px 11px", minWidth: 0 }}>
+    <div onClick={onClick} style={{ flex: 1, padding: "10px 12px 11px", minWidth: 0, cursor: onClick ? "pointer" : "default" }}>
       <div style={{ ...T.label, fontSize: 9 }}>{label}</div>
       <div style={{ display: "flex", alignItems: "baseline", gap: 6, marginTop: 4 }}>
         <div style={T.big(26, color)}>{value}</div>
@@ -1484,6 +1786,10 @@ function SaveDot({ status }) {
   );
 }
 const fmtHour = (h) => h === 0 ? "midnight" : `${h}am`;
+const keeperJob = (data, vid) => {
+  const k = data.town.keepers || {};
+  return Object.keys(k).find(b => k[b] && k[b].id === vid) || null;
+};
 
 // ── ONE BUILDING ───────────────────────────────────────────────────────────
 function BuildingSheet({ data, sim, id, dk, onClose, onTap, onEdit, onNew }) {
@@ -1494,39 +1800,284 @@ function BuildingSheet({ data, sim, id, dk, onClose, onTap, onEdit, onNew }) {
   const [peek, setPeek] = useState(null);
   const habits = data.tasks.filter(t => !t.archived && t.home === id);
   const tn = tonightOf(data, id, dk, bd.lv);
+  const last = sim.nights.filter(n => n.shops && n.shops[id]).slice(-1)[0];
+  const keeper = (data.town.keepers || {})[id];
+  const kv = keeper && sim.villagers.find(v => v.id === keeper.id);
+  const need = b.need ? NEEDS.find(n => n.id === b.need) : null;
+  const shown = peek == null ? bd.lv : peek;
   return (
     <Sheet title={b.name} onClose={onClose} full>
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", marginTop: 4 }}>
-        <BuildingArt id={id} lv={peek || bd.lv} size={210} dim={!!peek && peek > bd.lv}/>
-        {peek && peek > bd.lv && <div style={{ ...T.small, marginTop: 4 }}>Level {peek}: locked</div>}
+        <BuildingArt id={id} lv={shown} size={210} dim={shown > bd.lv}/>
+        <div style={{ ...T.label, marginTop: 4, color: shown > bd.lv ? FAINT : ACCENT }}>
+          Level {shown} · {LEVEL_NAMES[shown]}{shown > bd.lv ? " · locked" : ""}
+        </div>
         <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
-          {[1,2,3,4,5].map(l => (
+          {[0,1,2,3,4,5].map(l => (
             <button key={l} onClick={() => setPeek(l === bd.lv ? null : l)}
-              style={{ ...BTN.chip((peek || bd.lv) === l, b.color), padding: "6px 11px", opacity: l > bd.lv ? 0.6 : 1 }}>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>{l > bd.lv && <Icon name="lock" size={12}/>}{l}</span>
+              style={{ width: 40, height: 40, borderRadius: 20, border: "none", cursor: "pointer", fontFamily: MONO, fontSize: 12, fontWeight: 700,
+                background: shown === l ? SOLID : l === bd.lv ? "rgba(242,169,59,0.25)" : "rgba(244,239,230,0.07)",
+                color: shown === l ? BG : l > bd.lv ? FAINT : SOLID, display: "flex", alignItems: "center", justifyContent: "center" }}>
+              {l > bd.lv ? <Icon name="lock" size={13}/> : l}
             </button>
           ))}
         </div>
       </div>
-      <div style={{ ...CARD, marginTop: 16 }}>
+
+      {/* WHAT IT DOES, in words */}
+      <div style={{ ...CARD, marginTop: 18 }}>
+        <div style={T.label}>What it does</div>
+        <div style={{ ...T.body, color: SOLID, marginTop: 8 }}>
+          {isHall
+            ? <>The Town Hall decides how many villagers can live here. It grows from the XP of <b>every</b> habit you do, in any building. More homes means more villagers, but every one of them needs looking after.</>
+            : <>The {b.name} looks after <b style={{ color: b.color }}>{need.name}</b>. Every night, if you did its habits that day, it opens and tops up {need.name} for some villagers, neediest first. If you skip them it stays shut, and everyone's {need.name} keeps dropping (about {need.decay} a night).</>}
+        </div>
+        <div style={{ ...T.body, marginTop: 8 }}>{b.blurb}</div>
+      </div>
+
+      <div style={{ ...CARD, marginTop: 10 }}>
         <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between" }}>
           <div style={T.h2}>Level {bd.lv}{bd.to == null ? " · max" : ""}</div>
-          <div style={T.small}>{xp} XP</div>
+          <div style={T.label}>{xp} XP</div>
         </div>
         <div style={{ margin: "10px 0 8px" }}><Bar pct={bd.pct} color={b.color} h={8}/></div>
-        <div style={T.small}>{bd.to == null ? "Fully built." : `${bd.need} XP to level ${bd.lv + 1}`}</div>
-        <div style={{ ...T.body, marginTop: 10 }}>
-          {isHall
-            ? <>Homes: <b style={{ color: SOLID }}>{HOMES[bd.lv - 1]}</b>{bd.lv < 5 && <> (level {bd.lv + 1}: {HOMES[bd.lv]})</>}. Grows from the XP of every habit you have.</>
-            : <>Serves <b style={{ color: SOLID }}>{SERVES[bd.lv - 1]}</b> villagers a night, <b style={{ color: SOLID }}>+{RESTORE[bd.lv - 1]}</b> each{bd.lv < 5 && <> (level {bd.lv + 1}: {SERVES[bd.lv]}, +{RESTORE[bd.lv]})</>}.</>}
-        </div>
-        {tn && <div style={{ ...T.body, marginTop: 8, color: STATE_COLOR[tn.state] }}>● {tn.text}</div>}
+        <div style={T.label}>{bd.to == null ? "Fully built." : `${bd.need} XP to level ${bd.lv + 1}`} · missed habits take XP back</div>
+        {tn && <div style={{ ...T.body, marginTop: 12, color: STATE_COLOR[tn.state] }}>● {tn.text}</div>}
       </div>
-      <div style={{ ...T.body, margin: "14px 2px 6px" }}>{b.blurb}</div>
-      <div style={{ ...T.label, margin: "16px 0 4px" }}>Habits here</div>
+
+      {/* EVERY LEVEL, side by side */}
+      <div style={{ ...T.label, margin: "20px 0 8px" }}>Every level</div>
+      <div style={{ ...CARD, padding: "6px 14px" }}>
+        {[0,1,2,3,4,5].map(l => (
+          <div key={l} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 0",
+            borderBottom: l === 5 ? "none" : `1px solid ${HAIR}`, opacity: l > bd.lv ? 0.55 : 1 }}>
+            <div style={{ width: 28, height: 28, borderRadius: 14, background: l === bd.lv ? ACCENT : "rgba(244,239,230,0.08)",
+              color: l === bd.lv ? BG : SOLID, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: MONO, fontSize: 12, fontWeight: 700 }}>{l}</div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontFamily: DISPLAY, fontSize: 15, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.4 }}>{LEVEL_NAMES[l]}</div>
+              <div style={{ ...T.label, fontSize: 9, marginTop: 2 }}>{(isHall ? HALL_XP : BUILD_XP)[l]} XP</div>
+            </div>
+            <div style={{ textAlign: "right", ...T.body, fontSize: 13, color: SOLID }}>
+              {isHall ? `${HOMES[l]} homes` : `${SERVES[l]} villager${SERVES[l] === 1 ? "" : "s"} · +${RESTORE[l]} each`}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {!isHall && last && last.shops[id] && (
+        <>
+          <div style={{ ...T.label, margin: "20px 0 8px" }}>Last night ({prettyDay(last.dk)})</div>
+          <div style={CARD}>
+            <div style={T.body}>
+              {last.shops[id].open == null ? `Day off. Nothing was due here, so nobody's ${need.name} dropped.`
+                : last.shops[id].open <= 0 ? "Closed. Nobody was looked after."
+                : <>Looked after: <b style={{ color: SOLID }}>{last.shops[id].served.join(", ")}</b> (+{RESTORE[last.shops[id].level]} {need.name} each).</>}
+            </div>
+          </div>
+        </>
+      )}
+
+      {!isHall && (
+        <>
+          <div style={{ ...T.label, margin: "20px 0 8px" }}>Shopkeeper</div>
+          <div style={{ ...CARD, display: "flex", alignItems: "center", gap: 12 }}>
+            {kv ? <>
+              <VillagerFace v={kv} size={40}/>
+              <div style={{ flex: 1, ...T.body }}><b style={{ color: SOLID }}>{kv.name}</b> runs it. Proud (+{KEEPER_BONUS} happiness) after nights it's fully open, upset (−{KEEPER_BONUS}) after nights it's closed.</div>
+            </> : <div style={{ ...T.body, flex: 1 }}>Nobody runs it yet. Tap a villager on the Village page to give them the job.</div>}
+          </div>
+        </>
+      )}
+
+      <div style={{ ...T.label, margin: "20px 0 4px" }}>Habits here</div>
       {habits.length === 0 && <div style={{ ...T.body, padding: "10px 0" }}>None yet.</div>}
-      {habits.map(t => <HabitRow key={t.id} t={t} dk={dk} onTap={() => onTap(t.id)} onEdit={() => onEdit(t.id)}/>)}
-      <button onClick={() => onNew(id)} style={{ ...BTN.ghost, width: "100%", marginTop: 14 }}>+ Add a habit here</button>
+      {habits.map((t, i) => <HabitRow key={t.id} t={t} dk={dk} last={i === habits.length - 1} onTap={() => onTap(t.id)} onEdit={() => onEdit(t.id)}/>)}
+      <button onClick={() => onNew(id)} style={{ ...BTN.outline, width: "100%", marginTop: 16 }}>Add a habit here</button>
+    </Sheet>
+  );
+}
+
+// ── ONE VILLAGER ───────────────────────────────────────────────────────────
+function VillagerSheet({ data, sim, id, today, update, onClose }) {
+  const v = sim.villagers.find(x => x.id === id);
+  if (!v) return null;
+  const job = keeperJob(data, v.id);
+  const setJob = (bid) => update(d => {
+    const k = { ...(d.town.keepers || {}) };
+    Object.keys(k).forEach(b => { if (k[b] && k[b].id === v.id) delete k[b]; });
+    if (bid) k[bid] = { id: v.id, from: today };
+    return { ...d, town: { ...d.town, keepers: k } };
+  });
+  const log = [...(v.log || [])].reverse();
+  return (
+    <Sheet title={v.name} onClose={onClose} full>
+      <div style={{ display: "flex", alignItems: "center", gap: 18, marginTop: 6 }}>
+        <div style={{ width: 110, height: 110, borderRadius: 24, background: "radial-gradient(circle at 50% 60%, #3a3a2e, #1a1915)", display: "flex",
+          alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 }}>
+          <div style={{ width: 128, height: 128, backgroundImage: `url(/villager-${(v.serial % 4) + 1}-walk-south.png)`,
+            backgroundSize: "768px 128px", backgroundPosition: "0 0", imageRendering: "pixelated", backgroundRepeat: "no-repeat",
+            filter: v.sick ? "saturate(0.3) brightness(0.85)" : "none" }}/>
+        </div>
+        <div style={{ flex: 1 }}>
+          <div style={T.label}>Happiness</div>
+          <div style={T.big(48, needColor(v.happy))}>{v.happy}</div>
+          <div style={{ ...T.label, marginTop: 6, color: v.sick ? BAD : FAINT }}>
+            {v.sick ? "Sick" : moodWord(v.happy)} · here since {prettyDay(v.since)}
+          </div>
+        </div>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginTop: 18 }}>
+        {NEEDS.map(n => {
+          const built = sim.built.has(n.home);
+          const val = Math.round(v.needs[n.id]);
+          return <NumTile key={n.id} label={n.name} value={built ? val : "-"} color={built ? needColor(val) : FAINT} bar={built ? val : 0} sub={built ? null : "not built"}/>;
+        })}
+      </div>
+      <div style={{ ...T.label, fontSize: 9, marginTop: 10, lineHeight: 1.7 }}>
+        Happiness = the average of the built needs{v.sick ? `, minus ${SICK_HIT} for being sick` : ""}{v.pride ? `, ${v.pride > 0 ? "plus" : "minus"} ${Math.abs(v.pride)} from their shop` : ""}.
+      </div>
+
+      <div style={{ ...T.label, margin: "22px 0 10px" }}>Job</div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+        <button onClick={() => setJob(null)} style={BTN.chip(!job, SOLID)}>None</button>
+        {BUILDINGS.filter(b => b.need).map(b => {
+          const taken = (data.town.keepers || {})[b.id];
+          const other = taken && taken.id !== v.id ? sim.villagers.find(x => x.id === taken.id) : null;
+          return <button key={b.id} onClick={() => setJob(b.id)} style={BTN.chip(job === b.id, b.color)}>{b.name}{other ? ` (${other.name})` : ""}</button>;
+        })}
+      </div>
+      <div style={{ ...T.label, fontSize: 9, marginTop: 8, lineHeight: 1.7 }}>A shopkeeper is happier (+{KEEPER_BONUS}) after nights their shop is fully open, and unhappier (−{KEEPER_BONUS}) after nights it's closed. One per building; picking a taken one swaps them in.</div>
+
+      <div style={{ ...T.label, margin: "22px 0 8px" }}>Diary</div>
+      <div style={{ ...CARD, padding: "4px 14px" }}>
+        {log.length === 0 && <div style={{ ...T.body, padding: "10px 0" }}>Nothing yet. Check back after a night.</div>}
+        {log.map((e, i) => (
+          <div key={e.dk} style={{ padding: "10px 0", borderBottom: i === log.length - 1 ? "none" : `1px solid ${HAIR}` }}>
+            <div style={{ ...T.label, color: SOLID }}>{prettyDay(e.dk)}</div>
+            {e.items.length === 0 && <div style={{ ...T.body, fontSize: 13, marginTop: 4 }}>Nobody looked after them.</div>}
+            {e.items.map((x, j) => <div key={j} style={{ ...T.body, fontSize: 13, marginTop: 4 }}>{x}</div>)}
+          </div>
+        ))}
+      </div>
+    </Sheet>
+  );
+}
+
+// ── WHO'S SICK ─────────────────────────────────────────────────────────────
+function SickSheet({ sim, onClose, onVillager }) {
+  const sick = sim.villagers.filter(v => v.sick);
+  const risk = sim.villagers.filter(v => !v.sick && sickChance(v.needs.healthy) > 0);
+  const clinicBuilt = sim.built.has("clinic");
+  return (
+    <Sheet title="Sickness" onClose={onClose}>
+      <div style={{ ...T.label, margin: "4px 0 8px" }}>Sick now</div>
+      <div style={{ ...CARD, padding: "4px 14px" }}>
+        {sick.length === 0 && <div style={{ ...T.body, padding: "10px 0" }}>Nobody. Everyone's well.</div>}
+        {sick.map(v => (
+          <div key={v.id} onClick={() => onVillager(v.id)} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 0", cursor: "pointer" }}>
+            <VillagerFace v={v} size={36}/>
+            <div style={{ flex: 1, fontFamily: DISPLAY, fontSize: 17, fontWeight: 600, textTransform: "uppercase" }}>{v.name}</div>
+            <div style={{ ...T.label, color: BAD }}>−{SICK_HIT} happy</div>
+          </div>
+        ))}
+      </div>
+      <div style={{ ...T.label, margin: "20px 0 8px" }}>At risk tonight</div>
+      <div style={{ ...CARD, padding: "4px 14px" }}>
+        {risk.length === 0 && <div style={{ ...T.body, padding: "10px 0" }}>Nobody. Everyone's Healthy is 50 or more.</div>}
+        {risk.map(v => (
+          <div key={v.id} onClick={() => onVillager(v.id)} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 0", cursor: "pointer" }}>
+            <VillagerFace v={v} size={36}/>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontFamily: DISPLAY, fontSize: 17, fontWeight: 600, textTransform: "uppercase" }}>{v.name}</div>
+              <div style={{ ...T.label, fontSize: 9 }}>Healthy {Math.round(v.needs.healthy)}</div>
+            </div>
+            <div style={T.big(22, BAD)}>{Math.round(sickChance(v.needs.healthy) * 100)}%</div>
+          </div>
+        ))}
+      </div>
+      <div style={{ ...T.label, margin: "20px 0 8px" }}>How it works</div>
+      <div style={CARD}>
+        <div style={T.body}>Each night, anyone whose <b style={{ color: SOLID }}>Healthy</b> is low rolls the dice:</div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, margin: "12px 0" }}>
+          <NumTile label="Under 50" value="33%" color={ACCENT}/>
+          <NumTile label="Under 30" value="45%" color={BAD}/>
+          <NumTile label="Under 15" value="60%" color={BAD}/>
+        </div>
+        <div style={T.body}>Healthy drops a little every night, and faster when someone is hungry (Fed under 30) or worn out (Rested under 30). Being sick costs {SICK_HIT} happiness.</div>
+        <div style={{ ...T.body, marginTop: 8 }}>{clinicBuilt
+          ? "The Clinic treats the sick first. A sick villager it looks after is cured that night."
+          : `You have no Clinic yet, so the sick have to get better on their own: a ${Math.round(SELF_HEAL * 100)}% chance each night. Give the Clinic a habit to build it.`}</div>
+      </div>
+    </Sheet>
+  );
+}
+
+// ── HOW IT ALL WORKS ───────────────────────────────────────────────────────
+function HelpSheet({ data, onClose }) {
+  const ds = fmtHour(dayStartOf(data));
+  const H = ({ children }) => <div style={{ ...T.h2, margin: "26px 0 6px" }}>{children}</div>;
+  const P = ({ children }) => <div style={{ ...T.body, marginTop: 8 }}>{children}</div>;
+  return (
+    <Sheet title="How it works" onClose={onClose} full>
+      <P>Your habits keep a little village alive. Do them and its people eat, sleep, stay healthy and are happy. Skip them and the village slowly falls apart.</P>
+
+      <H>The night</H>
+      <P>Once a night, at {ds} (change it in Settings), the village settles up for the day that just ended. Each building checks whether you did its habits that day, then looks after villagers. "Last nights" on the Village page shows exactly what happened.</P>
+
+      <H>Buildings and needs</H>
+      <P>Each building looks after one need, and every habit lives in one building.</P>
+      <div style={{ ...CARD, padding: "4px 14px", marginTop: 10 }}>
+        {BUILDINGS.map((b, i) => (
+          <div key={b.id} style={{ display: "flex", gap: 10, padding: "9px 0", borderBottom: i === BUILDINGS.length - 1 ? "none" : `1px solid ${HAIR}` }}>
+            <div style={{ width: 96, fontFamily: DISPLAY, fontSize: 15, fontWeight: 600, textTransform: "uppercase", color: b.color }}>{b.name}</div>
+            <div style={{ ...T.body, fontSize: 13, flex: 1 }}>{b.need ? <>{needName(b.need)}. Drops about {NEEDS.find(n => n.id === b.need).decay} a night.</> : "Homes. Grows from all your XP."}</div>
+          </div>
+        ))}
+      </div>
+      <P>Every need runs from 0 to 100. A villager's happiness is the average of their needs. Food runs out fastest, health slowest.</P>
+
+      <H>Open, partly open, closed</H>
+      <P><b style={{ color: GOOD }}>All of a building's habits done that day:</b> fully open that night. It looks after as many villagers as its level allows, neediest first.</P>
+      <P><b style={{ color: ACCENT }}>Some done:</b> partly open. Half the habits means half the villagers.</P>
+      <P><b style={{ color: BAD }}>None done:</b> closed. Nobody gets looked after and the need keeps dropping.</P>
+      <P><b style={{ color: SOLID }}>Nothing due there that day</b> (say your Ramen habits are weekdays only and it's Saturday): a day off. That need doesn't drop that night, so nobody starves because you planned a rest day.</P>
+
+      <H>Levels</H>
+      <P>Doing a habit gives its building XP (2 to 10, by effort). Missing one takes half of that back. XP moves the building between level 0 and 5. Higher levels look after more villagers, and each gets more:</P>
+      <div style={{ ...CARD, padding: "4px 14px", marginTop: 10 }}>
+        {[0,1,2,3,4,5].map(l => (
+          <div key={l} style={{ display: "flex", padding: "8px 0", borderBottom: l === 5 ? "none" : `1px solid ${HAIR}`, ...T.body, fontSize: 13 }}>
+            <div style={{ width: 118, color: SOLID }}>{l} · {LEVEL_NAMES[l]}</div>
+            <div style={{ flex: 1 }}>{BUILD_XP[l]} XP</div>
+            <div>{SERVES[l]} × +{RESTORE[l]}</div>
+          </div>
+        ))}
+      </div>
+      <P>Level 0 is "run-down": a building whose XP has fallen to almost nothing. It still works, barely. Keep missing its habits and that's where it ends up.</P>
+      <P>The Town Hall adds up the XP of every building and sets how many homes there are ({HOMES.join(", ")} by level).</P>
+
+      <H>Villagers come and go</H>
+      <P>Happiness 80 or more with a free home: someone moves in every few days. 40 to 79: nothing changes. Under 40: the unhappiest villager moves out every few days, and faster the lower it gets (every night under 20). Nobody ever dies, and the last villager never leaves.</P>
+
+      <H>Sickness</H>
+      <P>Each night anyone with low Healthy rolls the dice: 33% under 50, 45% under 30, 60% under 15. Hunger (Fed under 30) and tiredness (Rested under 30) drag Healthy down faster. Being sick costs {SICK_HIT} happiness. The Clinic treats the sick first and cures them. With no Clinic, the sick get better on their own only {Math.round(SELF_HEAL * 100)}% of nights.</P>
+
+      <H>A lopsided village</H>
+      <P>A building only counts once it has a habit. Leave the Clinic empty and Healthy isn't part of anyone's happiness, but nobody can be treated, so sickness lingers. Put every habit in one building and only that need gets looked after. A balanced village is the strongest.</P>
+
+      <H>Shopkeepers</H>
+      <P>Tap a villager to give them a job running a building. They're proud (+{KEEPER_BONUS} happiness) after nights their shop is fully open and upset (−{KEEPER_BONUS}) after nights it's closed. One keeper per building.</P>
+
+      <H>Training</H>
+      <P>Time a habit on the Train tab and it earns double XP that day. The timer keeps going if you lock your phone or close the app, because it remembers when you started. Sounds and buzzes can't play while the phone is locked. If an interval timer runs out while the app is closed, the session is saved the next time you open it.</P>
+
+      <H>Pausing</H>
+      <P>Going on vacation? Pause the village in Settings for up to 14 days. Nothing changes while it's paused and missed habits cost nothing, but logging still earns XP. After a pause you wait 2 days before starting another.</P>
+
+      <H>Starting a habit fresh</H>
+      <P>Open a habit and tap "Start fresh" to count it from today. Earlier days stop counting as missed and its success rate starts over. Your past logs are kept.</P>
+      <div style={{ height: 24 }}/>
     </Sheet>
   );
 }
@@ -1594,13 +2145,19 @@ function TodayScreen({ data, today, dk, setDk, onTap, onEdit, onNew }) {
       {BUILDINGS.map(b => {
         const list = due.filter(t => t.home === b.id);
         if (!list.length) return null;
+        const left = list.filter(t => !isWeekly(t) && !t.vice && !isDoneOn(t, dk)).length;
         return (
-          <div key={b.id} style={{ marginTop: 22 }}>
-            <div style={{ ...T.label, color: b.color }}>{b.name}</div>
-            {list.map(t => <HabitRow key={t.id} t={t} dk={dk} onTap={() => onTap(t.id, dk)} onEdit={() => onEdit(t.id)}/>)}
+          <div key={b.id} style={{ marginTop: 30, background: "rgba(244,239,230,0.025)", border: `1px solid ${HAIR}`,
+            borderRadius: 20, padding: "14px 16px 4px", borderTop: `2px solid ${b.color}` }}>
+            <div style={{ display: "flex", alignItems: "baseline" }}>
+              <div style={{ ...T.label, color: b.color, flex: 1 }}>{b.name}</div>
+              <div style={{ ...T.label, fontSize: 9 }}>{left ? `${left} left` : "all done"}</div>
+            </div>
+            {list.map((t, i) => <HabitRow key={t.id} t={t} dk={dk} last={i === list.length - 1} onTap={() => onTap(t.id, dk)} onEdit={() => onEdit(t.id)}/>)}
           </div>
         );
       })}
+      {due.length > 0 && <div style={{ ...T.label, fontSize: 9, textAlign: "center", marginTop: 14 }}>Hold a circle to log it</div>}
       {live.length === 0 && (
         <div style={{ textAlign: "center", padding: "50px 10px 10px" }}>
           <div style={T.h1}>No habits yet</div>
@@ -1759,19 +2316,26 @@ function NewHabitFlow({ home, onSave, onClose }) {
   );
 }
 
+// A labelled section of the edit page. Kept outside the editor so typing in
+// it never resets the text box.
+function Row({ label, children }) {
+  return (
+    <div style={{ padding: "16px 0", borderBottom: `1px solid ${HAIR}` }}>
+      <div style={{ ...T.label, marginBottom: 12 }}>{label}</div>{children}
+    </div>
+  );
+}
+
 // ── EDITING A HABIT: everything on one page, like a settings screen ─────────
 function HabitEditor({ data, id, home, onSave, onDelete, onClose }) {
   const orig = id ? data.tasks.find(t => t.id === id) : null;
   const [f, setF] = useState(() => orig ? { ...orig } : blankHabit(home));
   const [sure, setSure] = useState(false);
+  const [resetAsk, setResetAsk] = useState(false);
   if (!orig) return <NewHabitFlow home={home} onSave={onSave} onClose={onClose}/>;
+  const today = todayKey(dayStartOf(data));
   const set = (k, v) => setF(x => ({ ...x, [k]: v }));
   const days = Array.isArray(f.days) && f.days.length ? f.days : [0,1,2,3,4,5,6];
-  const Row = ({ label, children }) => (
-    <div style={{ padding: "16px 0", borderBottom: `1px solid ${HAIR}` }}>
-      <div style={{ ...T.label, marginBottom: 12 }}>{label}</div>{children}
-    </div>
-  );
   return (
     <Sheet title="Edit habit" onClose={onClose} full>
       <Row label="Name">
@@ -1789,11 +2353,23 @@ function HabitEditor({ data, id, home, onSave, onDelete, onClose }) {
           {!f.vice && f.freq !== "weekly" && <Stepper label="Taps to finish" value={f.targetReps || 1} min={1} max={20} onChange={v => set("targetReps", v)}/>}
         </div>
       </Row>
+      <Row label="Counting since">
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div style={{ flex: 1, fontFamily: DISPLAY, fontSize: 20, fontWeight: 600, textTransform: "uppercase" }}>{bornOn(f) ? prettyDay(bornOn(f)) : "Always"}</div>
+          <button onClick={() => setResetAsk(true)} style={{ ...BTN.quiet, padding: "10px 14px" }}>Start fresh</button>
+        </div>
+        <div style={{ ...T.label, fontSize: 9, marginTop: 8, lineHeight: 1.6 }}>Days before this don't count as missed, and its success rate starts here.</div>
+      </Row>
+      <HabitHistory t={f} today={today}/>
       <button onClick={() => f.name.trim() && onSave({ ...f, name: f.name.trim(), days })} style={{ ...BTN.solid, width: "100%", marginTop: 22 }}>Save</button>
-      <button onClick={() => sure ? onDelete(orig.id) : setSure(true)}
-        style={{ ...BTN.quiet, width: "100%", marginTop: 10, color: BAD }}>
-        {sure ? "Tap again to delete it and its history" : "Delete habit"}
-      </button>
+      <button onClick={() => setSure(true)} style={{ ...BTN.quiet, width: "100%", marginTop: 10, color: BAD }}>Delete habit</button>
+      {sure && <Confirm title="Delete this habit?" body={`"${orig.name}" and all of its history will be gone for good.`}
+        onYes={() => { setSure(false); onDelete(orig.id); }} onNo={() => setSure(false)}/>}
+      {resetAsk && (
+        <Confirm title="Start fresh?" danger={false} yes="Today"
+          body={`"${orig.name}" will count from today. Earlier days won't count as missed anymore. Your past logs are kept.`}
+          onYes={() => { setResetAsk(false); set("activeFrom", today); }} onNo={() => setResetAsk(false)}/>
+      )}
     </Sheet>
   );
 }
@@ -1857,6 +2433,323 @@ function SettingsSheet({ data, today, update, onClose }) {
     </Sheet>
   );
 }
+
+// ── ONE HABIT'S HISTORY: a month of circles and its success rate ───────────
+function HabitHistory({ t, today }) {
+  const [month, setMonth] = useState(today.slice(0, 7));
+  const [y, m] = month.split("-").map(Number);
+  const first = `${month}-01`;
+  const lead = (dayOfWeek(first) + 6) % 7;
+  const count = new Date(y, m, 0).getDate();
+  const shift = (n) => { const d = new Date(y, m - 1 + n, 1); setMonth(`${d.getFullYear()}-${pad2(d.getMonth() + 1)}`); };
+  // success rate since it became active
+  const born = bornOn(t) || today;
+  let due = 0, done = 0, streak = 0, best = 0, run = 0;
+  for (let d = born; d <= today; d = addDays(d, 1)) {
+    if (isWeekly(t)) continue;
+    if (!isDueOn(t, d)) continue;
+    if (d === today && !isDoneOn(t, d)) continue;    // today isn't over yet
+    due++;
+    if (isDoneOn(t, d)) { done++; run++; best = Math.max(best, run); } else run = 0;
+  }
+  streak = run;
+  const rate = due ? Math.round((done / due) * 100) : null;
+  const cells = [];
+  for (let i = 0; i < lead; i++) cells.push(null);
+  for (let d = 1; d <= count; d++) cells.push(`${month}-${pad2(d)}`);
+  return (
+    <div style={{ padding: "16px 0", borderBottom: `1px solid ${HAIR}` }}>
+      <div style={{ ...T.label, marginBottom: 12 }}>History</div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginBottom: 14 }}>
+        <NumTile label="Success" value={rate == null ? "-" : `${rate}%`} color={rate == null ? FAINT : rate >= 80 ? GOOD : rate >= 50 ? ACCENT : BAD} bar={rate || 0}/>
+        <NumTile label="Streak" value={streak}/>
+        <NumTile label="Best" value={best}/>
+      </div>
+      <div style={{ display: "flex", alignItems: "center", marginBottom: 8 }}>
+        <button onClick={() => shift(-1)} aria-label="Previous month" style={{ background: "none", border: "none", color: DIM, padding: 6, cursor: "pointer" }}><Icon name="back" size={18}/></button>
+        <div style={{ flex: 1, textAlign: "center", ...T.label, color: SOLID }}>{MONTHS[m - 1]} {y}</div>
+        <button onClick={() => shift(1)} aria-label="Next month" style={{ background: "none", border: "none", color: DIM, padding: 6, cursor: "pointer" }}><Icon name="next" size={18}/></button>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 6 }}>
+        {cells.map((d, i) => {
+          if (!d) return <div key={i}/>;
+          const isDue = isDueOn(t, d), ok = isDoneOn(t, d) && (getReps(t, d) > 0 || t.vice);
+          const past = d < today, before = d < born;
+          const bg = before || d > today ? "transparent" : ok ? SOLID : isDue && past ? "rgba(239,106,85,0.35)" : "rgba(244,239,230,0.06)";
+          return (
+            <div key={d} style={{ aspectRatio: "1 / 1", borderRadius: "50%", background: bg, display: "flex", alignItems: "center", justifyContent: "center",
+              fontFamily: MONO, fontSize: 10, fontWeight: 700, color: ok && !before ? BG : before ? "rgba(244,239,230,0.18)" : FAINT,
+              outline: d === today ? `1.5px solid ${ACCENT}` : "none" }}>{Number(d.slice(8))}</div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+// ═══════════════════════════════════════════════════════════════════════════
+//  TASKS  (one-off to-dos, separate from habits)
+//  Two halves, as in the old app:
+//   · Board: cards that move To do → Doing → Today → Done.
+//   · Lists: pages of bullets and sub-bullets, any of which can be sent to
+//     the board.
+//  Same data as the old app kept, so nothing made there is lost.
+// ═══════════════════════════════════════════════════════════════════════════
+const uid = (p) => p + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
+
+function TasksScreen({ data, update }) {
+  const [view, setView] = useState(() => { try { return localStorage.getItem("life-rpg-tasks-view") || "board"; } catch { return "board"; } });
+  useEffect(() => { try { localStorage.setItem("life-rpg-tasks-view", view); } catch {} }, [view]);
+  return (
+    <div style={{ padding: "0 18px 40px" }}>
+      <div style={{ padding: "22px 0 14px" }}>
+        <div style={T.label}>One-off things to get done</div>
+        <div style={{ ...T.h1, fontSize: 34, marginTop: 6 }}>Tasks</div>
+      </div>
+      <div style={{ display: "flex", background: "rgba(244,239,230,0.07)", borderRadius: 999, padding: 3, marginBottom: 18 }}>
+        {[["board", "Board"], ["lists", "Lists"]].map(([k, l]) => (
+          <button key={k} onClick={() => setView(k)} style={{ flex: 1, border: "none", borderRadius: 999, padding: "11px 0", cursor: "pointer",
+            fontFamily: MONO, fontSize: 11.5, fontWeight: 700, letterSpacing: 1.2, textTransform: "uppercase",
+            background: view === k ? SOLID : "transparent", color: view === k ? BG : DIM }}>{l}</button>
+        ))}
+      </div>
+      {view === "board" ? <Board data={data} update={update}/> : <Lists data={data} update={update}/>}
+    </div>
+  );
+}
+
+// ── THE BOARD ──────────────────────────────────────────────────────────────
+function Board({ data, update }) {
+  const [col, setCol] = useState("todo");
+  const [text, setText] = useState("");
+  const [menu, setMenu] = useState(null);          // a card's options
+  const k = data.kanban;
+  const add = () => {
+    const t = text.trim(); if (!t) return;
+    update(d => ({ ...d, kanban: { ...d.kanban, [col === "done" ? "todo" : col]: [...d.kanban[col === "done" ? "todo" : col], { id: uid("k"), text: t }] } }));
+    setText("");
+  };
+  const move = (from, id, to) => update(d => {
+    const card = d.kanban[from].find(c => c.id === id); if (!card) return d;
+    return { ...d, kanban: { ...d.kanban, [from]: d.kanban[from].filter(c => c.id !== id), [to]: [...d.kanban[to], card] } };
+  });
+  const remove = (from, id) => update(d => ({ ...d, kanban: { ...d.kanban, [from]: d.kanban[from].filter(c => c.id !== id) } }));
+  const toList = (from, card, listId) => update(d => ({ ...d,
+    kanban: { ...d.kanban, [from]: d.kanban[from].filter(c => c.id !== card.id) },
+    lists: d.lists.map(l => l.id !== listId ? l : { ...l, items: [...l.items, { id: uid("i"), text: card.text, done: false, children: [] }] }) }));
+  const cards = k[col] || [];
+  return (
+    <div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6 }}>
+        {BOARD_COLS.map(c => (
+          <button key={c.id} onClick={() => setCol(c.id)} style={{ border: `1.5px solid ${col === c.id ? SOLID : HAIR}`, borderRadius: 16,
+            background: col === c.id ? "rgba(244,239,230,0.08)" : "transparent", padding: "10px 0 9px", cursor: "pointer", color: SOLID }}>
+            <div style={T.big(24, col === c.id ? SOLID : DIM)}>{(k[c.id] || []).length}</div>
+            <div style={{ ...T.label, fontSize: 9, marginTop: 5, color: col === c.id ? SOLID : FAINT }}>{c.name}</div>
+          </button>
+        ))}
+      </div>
+      {col !== "done" && (
+        <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
+          <input value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === "Enter" && add()}
+            placeholder={`Add to ${BOARD_COLS.find(c => c.id === col).name.toLowerCase()}`}
+            style={{ flex: 1, minWidth: 0, background: BG_UP, border: `1px solid ${HAIR}`, borderRadius: 14, padding: "13px 14px",
+              color: SOLID, fontFamily: FONT, fontSize: 15, outline: "none" }}/>
+          <button onClick={add} aria-label="Add" style={{ width: 48, borderRadius: 14, border: "none", background: SOLID, color: BG, cursor: "pointer",
+            display: "flex", alignItems: "center", justifyContent: "center" }}><Icon name="plus" size={20} stroke={2.4}/></button>
+        </div>
+      )}
+      <div style={{ marginTop: 12 }}>
+        {cards.length === 0 && <div style={{ ...T.label, textAlign: "center", padding: "30px 0", lineHeight: 1.7 }}>{col === "done" ? "Nothing finished yet" : "Nothing here"}</div>}
+        {cards.map((c, i) => {
+          const idx = BOARD_COLS.findIndex(x => x.id === col);
+          const next = BOARD_COLS[idx + 1];
+          return (
+            <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "13px 0", borderBottom: i === cards.length - 1 ? "none" : `1px solid ${HAIR}` }}>
+              <button onClick={() => move(col, c.id, col === "done" ? "todo" : "done")} aria-label={col === "done" ? "Not done" : "Done"}
+                style={{ width: 30, height: 30, borderRadius: 15, flexShrink: 0, cursor: "pointer", padding: 0,
+                  border: col === "done" ? "none" : `1.5px solid rgba(244,239,230,0.3)`, background: col === "done" ? SOLID : "transparent",
+                  display: "flex", alignItems: "center", justifyContent: "center", color: BG }}>
+                {col === "done" && <svg width="14" height="14" viewBox="0 0 14 14"><path d="m2.5 7.5 3 3 6-7" fill="none" stroke={BG} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/></svg>}
+              </button>
+              <div onClick={() => setMenu({ col, card: c })} style={{ flex: 1, minWidth: 0, cursor: "pointer", fontFamily: FONT, fontSize: 15.5, fontWeight: 600,
+                color: col === "done" ? FAINT : SOLID, textDecorationLine: col === "done" ? "line-through" : "none", wordBreak: "break-word" }}>{c.text}</div>
+              {next && next.id !== "done" && (
+                <button onClick={() => move(col, c.id, next.id)} style={{ ...BTN.quiet, padding: "7px 11px", fontSize: 10 }}>{next.name} ›</button>
+              )}
+            </div>
+          );
+        })}
+        {col === "done" && cards.length > 0 && (
+          <button onClick={() => update(d => ({ ...d, kanban: { ...d.kanban, done: [] } }))} style={{ ...BTN.quiet, width: "100%", marginTop: 16 }}>Clear done</button>
+        )}
+      </div>
+      {menu && (
+        <Sheet title="Task" onClose={() => setMenu(null)}>
+          <CardEditor card={menu.card} onSave={(t) => { update(d => ({ ...d, kanban: { ...d.kanban, [menu.col]: d.kanban[menu.col].map(x => x.id === menu.card.id ? { ...x, text: t } : x) } })); }}/>
+          <div style={{ ...T.label, margin: "18px 0 8px" }}>Move to</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {BOARD_COLS.filter(c => c.id !== menu.col).map(c => (
+              <button key={c.id} onClick={() => { move(menu.col, menu.card.id, c.id); setMenu(null); }} style={BTN.chip(false)}>{c.name}</button>
+            ))}
+          </div>
+          {data.lists.length > 0 && (
+            <>
+              <div style={{ ...T.label, margin: "18px 0 8px" }}>Move into a list</div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {data.lists.map(l => <button key={l.id} onClick={() => { toList(menu.col, menu.card, l.id); setMenu(null); }} style={BTN.chip(false, l.color)}>{l.name}</button>)}
+              </div>
+            </>
+          )}
+          <button onClick={() => { remove(menu.col, menu.card.id); setMenu(null); }} style={{ ...BTN.quiet, width: "100%", marginTop: 22, color: BAD }}>Delete task</button>
+        </Sheet>
+      )}
+    </div>
+  );
+}
+function CardEditor({ card, onSave }) {
+  const [t, setT] = useState(card.text);
+  return (
+    <textarea value={t} onChange={e => setT(e.target.value)} onBlur={() => t.trim() && t !== card.text && onSave(t.trim())} rows={2}
+      style={{ width: "100%", boxSizing: "border-box", background: BG_UP, border: `1px solid ${HAIR}`, borderRadius: 14, padding: "13px 14px",
+        color: SOLID, fontFamily: FONT, fontSize: 16, outline: "none", resize: "none" }}/>
+  );
+}
+
+// ── LISTS: pages of bullets and sub-bullets ─────────────────────────────────
+function Lists({ data, update }) {
+  const [open, setOpen] = useState(null);
+  const [name, setName] = useState("");
+  const add = () => {
+    const n = name.trim(); if (!n) return;
+    update(d => ({ ...d, lists: [...d.lists, { id: uid("l"), name: n, color: LIST_COLORS[d.lists.length % LIST_COLORS.length], items: [] }] }));
+    setName("");
+  };
+  const list = open && data.lists.find(l => l.id === open);
+  if (list) return <ListPage list={list} data={data} update={update} onBack={() => setOpen(null)}/>;
+  return (
+    <div>
+      {data.lists.length === 0 && <div style={{ ...T.label, textAlign: "center", padding: "24px 0", lineHeight: 1.8 }}>Make a page for anything: a trip, a project, groceries.<br/>Each page holds bullets and sub-bullets.</div>}
+      {data.lists.map((l, i) => {
+        const all = l.items.reduce((s, it) => s + 1 + it.children.length, 0);
+        const done = l.items.reduce((s, it) => s + (it.done ? 1 : 0) + it.children.filter(c => c.done).length, 0);
+        return (
+          <div key={l.id} onClick={() => setOpen(l.id)} style={{ display: "flex", alignItems: "center", gap: 14, padding: "15px 0",
+            borderBottom: i === data.lists.length - 1 ? "none" : `1px solid ${HAIR}`, cursor: "pointer" }}>
+            <div style={{ width: 10, height: 34, borderRadius: 5, background: l.color, flexShrink: 0 }}/>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontFamily: DISPLAY, fontSize: 21, fontWeight: 600, letterSpacing: 0.5, textTransform: "uppercase", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{l.name}</div>
+              <div style={{ ...T.label, fontSize: 9, marginTop: 4 }}>{done}/{all} done</div>
+            </div>
+            <Icon name="next" size={18} color={FAINT}/>
+          </div>
+        );
+      })}
+      <div style={{ display: "flex", gap: 8, marginTop: 18 }}>
+        <input value={name} onChange={e => setName(e.target.value)} onKeyDown={e => e.key === "Enter" && add()} placeholder="New page"
+          style={{ flex: 1, minWidth: 0, background: BG_UP, border: `1px solid ${HAIR}`, borderRadius: 14, padding: "13px 14px", color: SOLID, fontFamily: FONT, fontSize: 15, outline: "none" }}/>
+        <button onClick={add} aria-label="Add page" style={{ width: 48, borderRadius: 14, border: "none", background: SOLID, color: BG, cursor: "pointer",
+          display: "flex", alignItems: "center", justifyContent: "center" }}><Icon name="plus" size={20} stroke={2.4}/></button>
+      </div>
+    </div>
+  );
+}
+
+function ListPage({ list, update, onBack }) {
+  const [text, setText] = useState("");
+  const [subFor, setSubFor] = useState(null);
+  const [subText, setSubText] = useState("");
+  const [edit, setEdit] = useState(null);            // { id, parent, text }
+  const [ask, setAsk] = useState(false);
+  const mut = (fn) => update(d => ({ ...d, lists: d.lists.map(l => l.id === list.id ? fn(l) : l) }));
+  const addItem = () => { const t = text.trim(); if (!t) return; mut(l => ({ ...l, items: [...l.items, { id: uid("i"), text: t, done: false, children: [] }] })); setText(""); };
+  const addSub = (pid) => { const t = subText.trim(); if (!t) return;
+    mut(l => ({ ...l, items: l.items.map(it => it.id !== pid ? it : { ...it, collapsed: false, children: [...it.children, { id: uid("i"), text: t, done: false }] }) }));
+    setSubText(""); };
+  const toggle = (id, pid) => { haptic(8); mut(l => ({ ...l, items: l.items.map(it => pid
+    ? (it.id !== pid ? it : { ...it, children: it.children.map(c => c.id === id ? { ...c, done: !c.done } : c) })
+    : (it.id === id ? { ...it, done: !it.done } : it)) })); };
+  const del = (id, pid) => mut(l => ({ ...l, items: pid ? l.items.map(it => it.id !== pid ? it : { ...it, children: it.children.filter(c => c.id !== id) }) : l.items.filter(it => it.id !== id) }));
+  const save = () => { if (!edit) return; const t = edit.text.trim(); setEdit(null); if (!t) return;
+    if (edit.kind === "page") { mut(l => ({ ...l, name: t })); return; }
+    mut(l => ({ ...l, items: l.items.map(it => edit.parent ? (it.id !== edit.parent ? it : { ...it, children: it.children.map(c => c.id === edit.id ? { ...c, text: t } : c) }) : (it.id === edit.id ? { ...it, text: t } : it)) })); };
+  const toBoard = (id, pid) => update(d => {
+    const l = d.lists.find(x => x.id === list.id); if (!l) return d;
+    let texts = [];
+    if (pid) { const p = l.items.find(i => i.id === pid); const c = p && p.children.find(c => c.id === id); if (c) texts = [c.text]; }
+    else { const it = l.items.find(i => i.id === id); if (it) texts = [it.text, ...it.children.map(c => c.text)]; }
+    const items = pid ? l.items.map(it => it.id !== pid ? it : { ...it, children: it.children.filter(c => c.id !== id) }) : l.items.filter(it => it.id !== id);
+    return { ...d, lists: d.lists.map(x => x.id === list.id ? { ...x, items } : x), kanban: { ...d.kanban, todo: [...d.kanban.todo, ...texts.map(t => ({ id: uid("k"), text: t }))] } };
+  });
+  const circle = ({ on, small, onClick }) => (
+    <button onClick={onClick} style={{ width: small ? 22 : 28, height: small ? 22 : 28, borderRadius: "50%", flexShrink: 0, padding: 0, cursor: "pointer",
+      border: on ? "none" : `1.5px solid ${list.color}`, background: on ? list.color : "transparent", display: "flex", alignItems: "center", justifyContent: "center" }}>
+      {on && <svg width="12" height="12" viewBox="0 0 14 14"><path d="m2.5 7.5 3 3 6-7" fill="none" stroke={BG} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"/></svg>}
+    </button>
+  );
+  const text_ = ({ it, pid, small }) => edit && edit.id === it.id && edit.parent === pid
+    ? <input autoFocus value={edit.text} onChange={e => setEdit({ ...edit, text: e.target.value })} onBlur={save} onKeyDown={e => e.key === "Enter" && save()}
+        style={{ flex: 1, minWidth: 0, background: BG_UP, border: `1px solid ${HAIR}`, borderRadius: 10, padding: "8px 10px", color: SOLID, fontFamily: FONT, fontSize: small ? 14 : 15.5, outline: "none" }}/>
+    : <div onClick={() => setEdit({ id: it.id, parent: pid, text: it.text })} style={{ flex: 1, minWidth: 0, fontFamily: FONT, fontSize: small ? 14 : 15.5, fontWeight: small ? 500 : 600,
+        color: it.done ? FAINT : small ? DIM : SOLID, textDecorationLine: it.done ? "line-through" : "none", wordBreak: "break-word", cursor: "text" }}>{it.text}</div>;
+  const mini = ({ icon, label, onClick }) => (
+    <button onClick={onClick} aria-label={label} style={{ width: 30, height: 30, background: "transparent", border: "none", color: FAINT, cursor: "pointer", padding: 0, flexShrink: 0,
+      display: "flex", alignItems: "center", justifyContent: "center" }}><Icon name={icon} size={16}/></button>
+  );
+  return (
+    <div>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}>
+        <button onClick={onBack} aria-label="All pages" style={{ width: 40, height: 40, background: "transparent", border: "none", color: SOLID, cursor: "pointer", marginLeft: -8 }}><Icon name="back" size={22}/></button>
+        {edit && edit.kind === "page"
+          ? <input autoFocus value={edit.text} onChange={e => setEdit({ ...edit, text: e.target.value })} onBlur={save} onKeyDown={e => e.key === "Enter" && save()}
+              style={{ flex: 1, minWidth: 0, background: "transparent", border: "none", outline: "none", color: SOLID, fontFamily: DISPLAY, fontSize: 26, fontWeight: 700, textTransform: "uppercase" }}/>
+          : <div onClick={() => setEdit({ kind: "page", text: list.name })} style={{ flex: 1, minWidth: 0, fontFamily: DISPLAY, fontSize: 26, fontWeight: 700, textTransform: "uppercase", color: list.color, cursor: "text" }}>{list.name}</div>}
+        <button onClick={() => setAsk(true)} aria-label="Delete page" style={{ width: 40, height: 40, background: "transparent", border: "none", color: FAINT, cursor: "pointer" }}><Icon name="trash" size={19}/></button>
+      </div>
+      {list.items.map(it => (
+        <div key={it.id} style={{ borderBottom: `1px solid ${HAIR}`, padding: "6px 0" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 0" }}>
+            {circle({on: it.done, onClick: () => toggle(it.id, null)})}
+            {text_({ it, pid: null })}
+            {it.children.length > 0 && (
+              <button onClick={() => mut(l => ({ ...l, items: l.items.map(x => x.id === it.id ? { ...x, collapsed: !x.collapsed } : x) }))}
+                style={{ ...T.label, fontSize: 9, background: "rgba(244,239,230,0.07)", border: "none", borderRadius: 999, padding: "5px 8px", cursor: "pointer", color: DIM }}>
+                {it.collapsed ? `+${it.children.length}` : "hide"}
+              </button>
+            )}
+            {mini({ icon: "plus", label: "Add sub-bullet", onClick: () => { setSubFor(subFor === it.id ? null : it.id); setSubText(""); } })}
+            {mini({ icon: "next", label: "Send to board", onClick: () => toBoard(it.id, null) })}
+            {mini({ icon: "close", label: "Delete", onClick: () => del(it.id, null) })}
+          </div>
+          {!it.collapsed && it.children.map(c => (
+            <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 0 6px 38px" }}>
+              {circle({small: true, on: c.done, onClick: () => toggle(c.id, it.id)})}
+              {text_({ it: c, pid: it.id, small: true })}
+              {mini({ icon: "next", label: "Send to board", onClick: () => toBoard(c.id, it.id) })}
+              {mini({ icon: "close", label: "Delete", onClick: () => del(c.id, it.id) })}
+            </div>
+          ))}
+          {subFor === it.id && (
+            <div style={{ display: "flex", gap: 8, padding: "4px 0 8px 38px" }}>
+              <input autoFocus value={subText} onChange={e => setSubText(e.target.value)} onKeyDown={e => e.key === "Enter" && addSub(it.id)} placeholder="Sub-bullet"
+                style={{ flex: 1, minWidth: 0, background: BG_UP, border: `1px solid ${HAIR}`, borderRadius: 12, padding: "10px 12px", color: SOLID, fontFamily: FONT, fontSize: 14, outline: "none" }}/>
+              <button onClick={() => addSub(it.id)} style={{ ...BTN.quiet, padding: "0 14px" }}>Add</button>
+            </div>
+          )}
+        </div>
+      ))}
+      {list.items.length === 0 && <div style={{ ...T.label, textAlign: "center", padding: "20px 0" }}>No bullets yet</div>}
+      <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
+        <input value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === "Enter" && addItem()} placeholder="Add a bullet"
+          style={{ flex: 1, minWidth: 0, background: BG_UP, border: `1px solid ${HAIR}`, borderRadius: 14, padding: "13px 14px", color: SOLID, fontFamily: FONT, fontSize: 15, outline: "none" }}/>
+        <button onClick={addItem} aria-label="Add bullet" style={{ width: 48, borderRadius: 14, border: "none", background: list.color, color: BG, cursor: "pointer",
+          display: "flex", alignItems: "center", justifyContent: "center" }}><Icon name="plus" size={20} stroke={2.4}/></button>
+      </div>
+      <div style={{ ...T.label, fontSize: 9, textAlign: "center", marginTop: 12, lineHeight: 1.7 }}>Tap text to edit · + adds a sub-bullet · › sends it to the board</div>
+      {ask && <Confirm title="Delete this page?" body={`"${list.name}" and everything on it will be gone.`}
+        onYes={() => { setAsk(false); update(d => ({ ...d, lists: d.lists.filter(l => l.id !== list.id) })); onBack(); }} onNo={() => setAsk(false)}/>}
+    </div>
+  );
+}
 // ═══════════════════════════════════════════════════════════════════════════
 //  TRAINING  (a timer tied to a habit; finishing one doubles its XP today)
 //  The running timer is kept on the phone by its start time, so closing the
@@ -1901,7 +2794,9 @@ function TrainScreen({ data, today, update, toast }) {
   const habits = data.tasks.filter(t => !t.archived && !t.vice);
   const [tm, setTm] = useState(() => readTimer());
   const [pick, setPick] = useState(() => (readTimer() || {}).habit || null);
-  const [mode, setMode] = useState("up");
+  const [mode, setMode] = useState(() => { try { return localStorage.getItem("life-rpg-train-mode") || "up"; } catch { return "up"; } });
+  const [picking, setPicking] = useState(false);
+  useEffect(() => { try { localStorage.setItem("life-rpg-train-mode", mode); } catch {} }, [mode]);
   const [work, setWork] = useState(25), [rest, setRest] = useState(5), [rounds, setRounds] = useState(4);
   const [now, setNow] = useState(Date.now());
   const lastPhase = useRef(null);
@@ -1960,78 +2855,173 @@ function TrainScreen({ data, today, update, toast }) {
   const cancel = () => { writeTimer(null); setTm(null); lastPhase.current = null; };
 
   const habit = tm ? data.tasks.find(t => t.id === tm.habit) : null;
+  // ── RUNNING ──
   if (tm) {
     const color = ph.phase === "rest" ? "#8fa8e0" : ACCENT;
     const big = ph.phase === "up" ? fmtClock(el) : fmtClock(Math.ceil(ph.left));
+    const phaseLen = ph.phase === "work" ? tm.work * 60 : ph.phase === "rest" ? tm.rest * 60 : 0;
+    const frac = ph.phase === "up" ? (el % 60) / 60 : phaseLen ? 1 - ph.left / phaseLen : 1;
+    const R = 128, C = 2 * Math.PI * R;
+    const b = habit ? buildingById(habit.home) : null;
     return (
-      <div style={{ padding: "0 16px 30px", minHeight: "100%", display: "flex", flexDirection: "column" }}>
-        <div style={{ textAlign: "center", padding: "24px 0 0" }}>
-          <div style={T.label}>Training</div>
-          <div style={{ ...T.h1, marginTop: 6 }}>{habit ? habit.name : "Habit"}</div>
-          {habit && <div style={{ ...T.small, marginTop: 4, color: buildingById(habit.home).color }}>{buildingById(habit.home).name}</div>}
+      <div style={{ padding: "0 18px 30px", minHeight: "100%", display: "flex", flexDirection: "column" }}>
+        <div style={{ textAlign: "center", padding: "26px 0 0" }}>
+          <div style={{ ...T.label, color: b ? b.color : FAINT }}>{b ? b.name : "Training"} · double XP</div>
+          <div style={{ ...T.h1, fontSize: 34, marginTop: 8 }}>{habit ? habit.name : "Habit"}</div>
         </div>
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "30px 0" }}>
-          {ph.phase !== "up" && (
-            <div style={{ ...T.label, color, fontSize: 13, marginBottom: 10 }}>
-              {ph.phase === "work" ? "Work" : "Rest"} · round {ph.round} of {tm.rounds}
+        <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: "20px 0" }}>
+          <div style={{ position: "relative", width: 290, height: 290 }}>
+            <svg width="290" height="290" style={{ position: "absolute", inset: 0 }}>
+              <circle cx="145" cy="145" r={R} fill="none" stroke="rgba(244,239,230,0.07)" strokeWidth="10"/>
+              <circle cx="145" cy="145" r={R} fill="none" stroke={tm.runningSince ? color : FAINT} strokeWidth="10" strokeLinecap="round"
+                strokeDasharray={`${C * Math.max(0.002, frac)} ${C}`} transform="rotate(-90 145 145)" style={{ transition: "stroke-dasharray .25s linear" }}/>
+            </svg>
+            <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
+              <div style={{ ...T.label, color: tm.runningSince ? color : ACCENT }}>
+                {!tm.runningSince ? "Paused" : ph.phase === "up" ? "Counting up" : ph.phase === "work" ? (tm.rounds > 1 ? `Work · ${ph.round}/${tm.rounds}` : "Countdown") : `Rest · ${ph.round}/${tm.rounds}`}
+              </div>
+              <div style={{ ...T.big(68, tm.runningSince ? SOLID : FAINT), marginTop: 8 }}>{big}</div>
+              {ph.phase !== "up" && <div style={{ ...T.label, marginTop: 10 }}>worked {fmtClock(ph.workDone)}</div>}
             </div>
-          )}
-          <div style={{ ...T.big(84, tm.runningSince ? SOLID : FAINT), letterSpacing: -3 }}>{big}</div>
-          {ph.phase !== "up" && <div style={{ ...T.small, marginTop: 12 }}>Total work: {fmtClock(ph.workDone)}</div>}
-          {!tm.runningSince && <div style={{ ...T.small, marginTop: 12, color: ACCENT }}>Paused</div>}
+          </div>
         </div>
         <div style={{ display: "flex", gap: 10 }}>
-          <button onClick={pauseResume} style={{ ...BTN.ghost, flex: 1, padding: "16px 0" }}>{tm.runningSince ? "Pause" : "Resume"}</button>
-          <button onClick={() => finish(false)} style={{ ...BTN.solid, flex: 1.4, padding: "16px 0" }}>Finish</button>
+          <button onClick={pauseResume} style={{ ...BTN.outline, flex: 1 }}>{tm.runningSince ? "Pause" : "Resume"}</button>
+          <button onClick={() => finish(false)} style={{ ...BTN.outline, flex: 1, background: SOLID, color: BG }}>Finish</button>
         </div>
-        <button onClick={cancel} style={{ background: "none", border: "none", color: FAINT, fontFamily: FONT, fontSize: 13, marginTop: 14, cursor: "pointer" }}>
+        <button onClick={cancel} style={{ background: "none", border: "none", ...T.label, marginTop: 18, cursor: "pointer", padding: 8 }}>
           Throw this session away
         </button>
+        <div style={{ ...T.label, fontSize: 9, textAlign: "center", marginTop: 4, lineHeight: 1.7, opacity: 0.8 }}>Keeps counting if you lock your phone or close the app</div>
       </div>
     );
   }
 
+  // ── SETTING UP ──
   const todaySecs = (data.town.sessions || []).filter(s => s.dk === today).reduce((a, s) => a + s.sec, 0);
+  const chosen = data.tasks.find(t => t.id === pick);
+  const cb = chosen ? buildingById(chosen.home) : null;
+  const totalMin = mode === "intervals" ? rounds * work + (rounds - 1) * rest : mode === "down" ? work : null;
+  const startIt = () => {
+    if (!pick) { setPicking(true); return; }
+    if (mode === "down") { beep(660, 60); save({ habit: pick, mode: "intervals", work, rest: 0, rounds: 1, dk: today, acc: 0, runningSince: Date.now(), startedAt: Date.now() }); setNow(Date.now()); return; }
+    start();
+  };
   return (
-    <div style={{ padding: "0 16px 30px" }}>
-      <div style={{ padding: "18px 0 6px" }}>
-        <div style={T.label}>Training</div>
-        <div style={{ ...T.h1, marginTop: 4 }}>Put the phone down</div>
-        <div style={{ ...T.body, marginTop: 6 }}>Time a habit and it earns <b style={{ color: ACCENT }}>double XP</b> today. {todaySecs > 0 && `${fmtMin(todaySecs / 60)} trained today.`}</div>
+    <div style={{ padding: "0 18px 40px" }}>
+      <div style={{ padding: "22px 0 6px", display: "flex", alignItems: "flex-end" }}>
+        <div style={{ flex: 1 }}>
+          <div style={T.label}>Put the phone down</div>
+          <div style={{ ...T.h1, fontSize: 34, marginTop: 6 }}>Train</div>
+        </div>
+        <div style={{ textAlign: "right" }}>
+          <div style={T.big(30)}>{fmtMin(todaySecs / 60)}</div>
+          <div style={{ ...T.label, marginTop: 3 }}>today</div>
+        </div>
       </div>
+      <div style={{ ...T.label, fontSize: 9.5, lineHeight: 1.7, marginTop: 6 }}>A timed habit earns <span style={{ color: ACCENT }}>double XP</span> today.</div>
 
-      <div style={{ ...T.label, margin: "20px 0 8px" }}>1. Which habit?</div>
-      {habits.length === 0 && <div style={T.body}>Add a habit first.</div>}
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-        {habits.map(t => (
-          <button key={t.id} onClick={() => setPick(t.id)} style={BTN.chip(pick === t.id, buildingById(t.home).color)}>{t.name}</button>
+      {/* which habit: one big row, opens a clean picker */}
+      <button onClick={() => setPicking(true)} aria-label="Choose habit" style={{ width: "100%", marginTop: 22, background: "rgba(244,239,230,0.04)", border: `1px solid ${HAIR}`,
+        borderLeft: `3px solid ${cb ? cb.color : HAIR}`, borderRadius: 18, padding: "16px 16px", display: "flex", alignItems: "center", gap: 12, cursor: "pointer", textAlign: "left", color: SOLID }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ ...T.label, fontSize: 9, color: cb ? cb.color : FAINT }}>{cb ? cb.name : "Habit"}</div>
+          <div style={{ fontFamily: DISPLAY, fontSize: 24, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5, marginTop: 4,
+            color: chosen ? SOLID : FAINT, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{chosen ? chosen.name : "Choose a habit"}</div>
+        </div>
+        <Icon name="next" size={20} color={FAINT}/>
+      </button>
+
+      {/* what kind of timer */}
+      <div style={{ display: "flex", background: "rgba(244,239,230,0.07)", borderRadius: 999, padding: 3, marginTop: 14 }}>
+        {[["up", "Count up"], ["down", "Countdown"], ["intervals", "Intervals"]].map(([k, l]) => (
+          <button key={k} onClick={() => setMode(k)} style={{ flex: 1, border: "none", borderRadius: 999, padding: "11px 0", cursor: "pointer",
+            fontFamily: MONO, fontSize: 11, fontWeight: 700, letterSpacing: 1, textTransform: "uppercase",
+            background: mode === k ? SOLID : "transparent", color: mode === k ? BG : DIM }}>{l}</button>
         ))}
       </div>
 
-      <div style={{ ...T.label, margin: "22px 0 8px" }}>2. What kind of timer?</div>
-      <div style={{ display: "flex", gap: 8 }}>
-        <button onClick={() => setMode("up")} style={{ ...BTN.chip(mode === "up"), flex: 1, padding: "12px 0" }}>Count up</button>
-        <button onClick={() => setMode("intervals")} style={{ ...BTN.chip(mode === "intervals"), flex: 1, padding: "12px 0" }}>Countdown / intervals</button>
-      </div>
-      {mode === "up" && <div style={{ ...T.small, marginTop: 8 }}>Runs until you tap Finish.</div>}
-      {mode === "intervals" && (
-        <div style={{ ...CARD, marginTop: 12 }}>
-          <Stepper label="Work (minutes)" value={work} min={1} max={120} onChange={setWork}/>
-          <Stepper label="Rest (minutes)" value={rest} min={0} max={30} onChange={setRest}/>
-          <Stepper label="Rounds" value={rounds} min={1} max={20} onChange={setRounds}/>
-          <div style={{ ...T.small, marginTop: 10 }}>
-            {rounds === 1 ? `A single ${work}-minute countdown.` : `${rounds} × ${work} min with ${rest} min breaks. ${fmtMin(rounds * work + (rounds - 1) * rest)} in all.`} Only work time counts.
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", padding: "30px 0 8px", minHeight: 210 }}>
+        {mode === "up" && <>
+          <div style={T.big(76, FAINT)}>0:00</div>
+          <div style={{ ...T.label, marginTop: 14 }}>Runs until you tap finish</div>
+        </>}
+        {mode === "down" && <>
+          <BigDial value={work} onChange={setWork} min={1} max={180} unit="min"/>
+          <div style={{ display: "flex", gap: 6, marginTop: 18 }}>
+            {[10, 20, 30, 45, 60].map(m => <button key={m} onClick={() => setWork(m)} style={{ ...BTN.chip(work === m, SOLID), padding: "8px 12px" }}>{m}</button>)}
           </div>
-          <div style={{ display: "flex", gap: 6, marginTop: 12, flexWrap: "wrap" }}>
-            {[[25,5,4,"Focus 25/5"],[50,10,2,"Deep 50/10"],[1,1,10,"Sets 1/1 ×10"],[20,0,1,"20 min"]].map(([w,r,n,l]) => (
-              <button key={l} onClick={() => { setWork(w); setRest(r); setRounds(n); }} style={BTN.chip(false)}>{l}</button>
+        </>}
+        {mode === "intervals" && <>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, width: "100%" }}>
+            <SmallDial label="Work" value={work} onChange={setWork} min={1} max={120} unit="min"/>
+            <SmallDial label="Rest" value={rest} onChange={setRest} min={0} max={30} unit="min"/>
+            <SmallDial label="Rounds" value={rounds} onChange={setRounds} min={1} max={20} unit="×"/>
+          </div>
+          <div style={{ display: "flex", gap: 6, marginTop: 16, flexWrap: "wrap", justifyContent: "center" }}>
+            {[[25,5,4,"Focus"],[50,10,2,"Deep work"],[1,1,10,"Sets"]].map(([w,r,n,l]) => (
+              <button key={l} onClick={() => { setWork(w); setRest(r); setRounds(n); }} style={{ ...BTN.chip(work === w && rest === r && rounds === n, SOLID), padding: "8px 12px" }}>{l} {w}/{r}</button>
             ))}
           </div>
-        </div>
+        </>}
+        {totalMin != null && <div style={{ ...T.label, marginTop: 16 }}>{fmtMin(totalMin)} total{mode === "intervals" ? " · only work time counts" : ""}</div>}
+      </div>
+
+      <div style={{ display: "flex", justifyContent: "center", marginTop: 10 }}>
+        <button onClick={startIt} aria-label="Start" style={{ width: 96, height: 96, borderRadius: 48, border: "none", cursor: "pointer",
+          background: pick ? SOLID : "rgba(244,239,230,0.12)", color: pick ? BG : FAINT, display: "flex", alignItems: "center", justifyContent: "center",
+          boxShadow: pick ? "0 10px 40px rgba(244,239,230,0.12)" : "none" }}>
+          <Icon name="play" size={38} stroke={2.2}/>
+        </button>
+      </div>
+      <div style={{ ...T.label, textAlign: "center", marginTop: 12 }}>{pick ? "Start" : "Choose a habit first"}</div>
+
+      {picking && (
+        <Sheet title="Which habit?" onClose={() => setPicking(false)}>
+          {habits.length === 0 && <div style={{ ...T.body, padding: "10px 0" }}>Add a habit first.</div>}
+          {BUILDINGS.map(b => {
+            const list = habits.filter(t => t.home === b.id);
+            if (!list.length) return null;
+            return (
+              <div key={b.id} style={{ marginBottom: 14 }}>
+                <div style={{ ...T.label, color: b.color, margin: "8px 0 2px" }}>{b.name}</div>
+                {list.map(t => (
+                  <div key={t.id} onClick={() => { setPick(t.id); setPicking(false); }} style={{ display: "flex", alignItems: "center", padding: "13px 0",
+                    borderBottom: `1px solid ${HAIR}`, cursor: "pointer" }}>
+                    <div style={{ flex: 1, fontFamily: DISPLAY, fontSize: 20, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.4, color: pick === t.id ? ACCENT : SOLID }}>{t.name}</div>
+                    {pick === t.id && <svg width="16" height="16" viewBox="0 0 14 14"><path d="m2.5 7.5 3 3 6-7" fill="none" stroke={ACCENT} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/></svg>}
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+        </Sheet>
       )}
-      <button onClick={start} disabled={!pick} style={{ ...BTN.solid, width: "100%", marginTop: 22, padding: "17px 0", fontSize: 17, opacity: pick ? 1 : 0.4 }}>
-        Start
-      </button>
+    </div>
+  );
+}
+function BigDial({ value, onChange, min, max, unit }) {
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 18 }}>
+      <button onClick={() => onChange(Math.max(min, value - 5))} aria-label="Less" style={{ width: 52, height: 52, borderRadius: 26, border: `1px solid ${HAIR}`, background: "transparent", color: SOLID, fontSize: 24, cursor: "pointer" }}>−</button>
+      <div style={{ textAlign: "center", minWidth: 120 }}>
+        <div style={T.big(76)}>{value}</div>
+        <div style={{ ...T.label, marginTop: 4 }}>{unit}</div>
+      </div>
+      <button onClick={() => onChange(Math.min(max, value + 5))} aria-label="More" style={{ width: 52, height: 52, borderRadius: 26, border: `1px solid ${HAIR}`, background: "transparent", color: SOLID, fontSize: 24, cursor: "pointer" }}>+</button>
+    </div>
+  );
+}
+function SmallDial({ label, value, onChange, min, max, unit }) {
+  return (
+    <div style={{ background: BG_UP, border: `1px solid ${HAIR}`, borderRadius: 18, padding: "12px 6px", textAlign: "center" }}>
+      <div style={{ ...T.label, fontSize: 9 }}>{label}</div>
+      <div style={{ ...T.big(38), margin: "8px 0 2px" }}>{value}</div>
+      <div style={{ ...T.label, fontSize: 9 }}>{unit}</div>
+      <div style={{ display: "flex", justifyContent: "center", gap: 6, marginTop: 10 }}>
+        <button onClick={() => onChange(Math.max(min, value - 1))} aria-label={`Less ${label}`} style={{ width: 34, height: 34, borderRadius: 17, border: `1px solid ${HAIR}`, background: "transparent", color: SOLID, fontSize: 17, cursor: "pointer" }}>−</button>
+        <button onClick={() => onChange(Math.min(max, value + 1))} aria-label={`More ${label}`} style={{ width: 34, height: 34, borderRadius: 17, border: `1px solid ${HAIR}`, background: "transparent", color: SOLID, fontSize: 17, cursor: "pointer" }}>+</button>
+      </div>
     </div>
   );
 }
@@ -2179,6 +3169,18 @@ function CalendarScreen({ data, today, onPickDay }) {
           <div style={T.h2}>{prettyDay(sel)}</div>
           <div style={T.small}>{paused ? "Paused · " : ""}{mins > 0 ? `${fmtMin(mins)} trained` : ""}</div>
         </div>
+        {due.length > 0 && (() => {
+          const n = due.filter(t => isDoneOn(t, sel)).length, pct = Math.round((n / due.length) * 100);
+          return (
+            <div style={{ margin: "12px 0 4px" }}>
+              <div style={{ display: "flex", alignItems: "baseline", marginBottom: 7 }}>
+                <div style={{ ...T.big(24, pct >= 100 ? GOOD : SOLID) }}>{pct}%</div>
+                <div style={{ ...T.label, marginLeft: 8, flex: 1 }}>{n} of {due.length} done</div>
+              </div>
+              <Bar pct={pct} color={pct >= 100 ? GOOD : pct >= 50 ? ACCENT : BAD} h={6}/>
+            </div>
+          );
+        })()}
         {due.length === 0 && <div style={{ ...T.body, marginTop: 8 }}>Nothing was due.</div>}
         {due.map(t => (
           <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderBottom: `1px solid ${HAIR}` }}>
@@ -2200,6 +3202,7 @@ function CalendarScreen({ data, today, onPickDay }) {
 const TABS = [
   { id: "village", label: "Village", icon: "village" },
   { id: "today",   label: "Habits",  icon: "habits" },
+  { id: "tasks",   label: "Tasks",   icon: "tasks" },
   { id: "train",   label: "Train",   icon: "train" },
   { id: "stats",   label: "Time",    icon: "time" },
   { id: "calendar",label: "Calendar",icon: "calendar" },
@@ -2213,6 +3216,9 @@ export default function App() {
   const [open, setOpen] = useState(null);       // a building
   const [edit, setEdit] = useState(undefined);  // { id } or { home } for new
   const [settings, setSettings] = useState(false);
+  const [help, setHelp] = useState(false);
+  const [villager, setVillager] = useState(null);
+  const [sickOpen, setSickOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState(null);
 
   // Paint the whole page dark, so no strip of another color shows at the
@@ -2268,8 +3274,10 @@ export default function App() {
               Your last change didn't save. Tap to try again.
             </div>
           )}
-          {tab === "village" && <VillageScreen data={data} sim={sim} dk={today} today={today} status={status}
-            onOpen={setOpen} onSettings={() => setSettings(true)}/>}
+          {tab === "village" && <VillageScreen data={data} sim={sim} today={today} status={status} update={update}
+            onOpen={setOpen} onSettings={() => setSettings(true)} onHelp={() => setHelp(true)}
+            onVillager={setVillager} onSick={() => setSickOpen(true)}/>}
+          {tab === "tasks" && <TasksScreen data={data} update={update}/>}
           {tab === "today" && <TodayScreen data={data} today={today} dk={shownDay} setDk={setDk}
             onTap={tap} onEdit={(id) => setEdit({ id })} onNew={(home) => setEdit({ home })}/>}
           {tab === "train" && <TrainScreen data={data} today={today} update={update} toast={toast}/>}
@@ -2278,27 +3286,17 @@ export default function App() {
         </div>
       </div>
 
-      <nav style={{ flexShrink: 0, display: "flex", background: BG, borderTop: `1px solid ${HAIR}`,
-        paddingBottom: "env(safe-area-inset-bottom, 0px)" }}>
-        {TABS.map(t => {
-          const on = tab === t.id;
-          return (
-            <button key={t.id} onClick={() => { setTab(t.id); if (t.id === "today") setDk(null); }}
-              style={{ flex: 1, background: "transparent", border: "none", padding: "11px 0 9px", cursor: "pointer",
-                color: on ? SOLID : FAINT, fontFamily: FONT, position: "relative" }}>
-              {on && <div style={{ position: "absolute", top: 0, left: "50%", transform: "translateX(-50%)", width: 22, height: 2, borderRadius: 1, background: ACCENT }}/>}
-              <div style={{ display: "flex", justifyContent: "center" }}><Icon name={t.icon} size={22} stroke={on ? 2.1 : 1.7}/></div>
-              <div style={{ fontFamily: MONO, fontSize: 9, fontWeight: 700, letterSpacing: 1.1, textTransform: "uppercase", marginTop: 5 }}>{t.label}</div>
-            </button>
-          );
-        })}
-      </nav>
+      <TabBar tab={tab} order={data.settings.tabOrder} onPick={(id) => { setTab(id); if (id === "today") setDk(null); }}
+        onReorder={(order) => update(d => ({ ...d, settings: { ...d.settings, tabOrder: order } }))}/>
 
       {open && <BuildingSheet data={data} sim={sim} id={open} dk={today} onClose={() => setOpen(null)}
         onTap={(id) => tap(id, today)} onEdit={(id) => setEdit({ id })} onNew={(home) => setEdit({ home })}/>}
       {edit !== undefined && <HabitEditor data={data} id={edit.id} home={edit.home}
         onSave={saveHabit} onDelete={deleteHabit} onClose={() => setEdit(undefined)}/>}
       {settings && <SettingsSheet data={data} today={today} update={update} onClose={() => setSettings(false)}/>}
+      {help && <HelpSheet data={data} onClose={() => setHelp(false)}/>}
+      {sickOpen && <SickSheet sim={sim} onClose={() => setSickOpen(false)} onVillager={(id) => { setSickOpen(false); setVillager(id); }}/>}
+      {villager && <VillagerSheet data={data} sim={sim} id={villager} today={today} update={update} onClose={() => setVillager(null)}/>}
       {toastMsg && (
         <div style={{ position: "fixed", left: 16, right: 16, bottom: "calc(env(safe-area-inset-bottom, 0px) + 76px)", zIndex: 90,
           display: "flex", justifyContent: "center", pointerEvents: "none" }}>
@@ -2314,5 +3312,60 @@ function Center({ children }) {
     <div style={{ position: "fixed", inset: 0, background: BG, display: "flex", alignItems: "center", justifyContent: "center", padding: 30 }}>
       <div style={{ maxWidth: 380, textAlign: "center" }}>{children}</div>
     </div>
+  );
+}
+
+// ── THE TAB BAR ────────────────────────────────────────────────────────────
+// Tap to switch. Press and hold one to pick it up, slide it along, let go
+// to drop it in its new place. The order is saved with everything else.
+function orderedTabs(order) {
+  const ids = Array.isArray(order) ? order.filter(id => TABS.some(t => t.id === id)) : [];
+  TABS.forEach(t => { if (!ids.includes(t.id)) ids.push(t.id); });
+  return ids.map(id => TABS.find(t => t.id === id));
+}
+function TabBar({ tab, order, onPick, onReorder }) {
+  const [tabs, setTabs] = useState(() => orderedTabs(order));
+  const [drag, setDrag] = useState(null);          // id being moved
+  const timer = useRef(0), startX = useRef(0), moved = useRef(false), bar = useRef(null);
+  useEffect(() => { if (!drag) setTabs(orderedTabs(order)); }, [order, drag]);
+  const down = (id, e) => {
+    startX.current = e.clientX; moved.current = false;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => { setDrag(id); haptic(15); }, 450);
+  };
+  const move = (e) => {
+    if (!drag) { if (Math.abs(e.clientX - startX.current) > 10) clearTimeout(timer.current); return; }
+    moved.current = true;
+    const r = bar.current.getBoundingClientRect();
+    const i = Math.max(0, Math.min(tabs.length - 1, Math.floor(((e.clientX - r.left) / r.width) * tabs.length)));
+    const from = tabs.findIndex(t => t.id === drag);
+    if (i !== from) { const n = [...tabs]; const [x] = n.splice(from, 1); n.splice(i, 0, x); setTabs(n); haptic(6); }
+  };
+  const justDragged = useRef(false);
+  const up = () => {
+    clearTimeout(timer.current);
+    if (drag) { onReorder(tabs.map(t => t.id)); setDrag(null); justDragged.current = true; }
+  };
+  return (
+    <nav ref={bar} onPointerMove={move} onPointerLeave={() => clearTimeout(timer.current)}
+      style={{ flexShrink: 0, display: "flex", background: BG, borderTop: `1px solid ${HAIR}`, paddingBottom: "env(safe-area-inset-bottom, 0px)",
+        touchAction: drag ? "none" : "auto", position: "relative" }}>
+      {drag && <div style={{ position: "absolute", top: -26, left: 0, right: 0, textAlign: "center", ...T.label, fontSize: 9, color: ACCENT, pointerEvents: "none" }}>Slide to move · let go to drop</div>}
+      {tabs.map(t => {
+        const on = tab === t.id, lifted = drag === t.id;
+        return (
+          <button key={t.id} onPointerDown={(e) => down(t.id, e)} onPointerUp={up} onContextMenu={e => e.preventDefault()}
+            onClick={() => { if (justDragged.current) { justDragged.current = false; return; } onPick(t.id); }}
+            style={{ flex: 1, background: lifted ? "rgba(244,239,230,0.08)" : "transparent", border: "none", padding: "11px 0 9px", cursor: "pointer",
+              color: on || lifted ? SOLID : FAINT, fontFamily: FONT, position: "relative", borderRadius: 14,
+              transform: lifted ? "translateY(-6px) scale(1.08)" : "none", transition: "transform .15s",
+              WebkitUserSelect: "none", userSelect: "none", WebkitTouchCallout: "none", touchAction: "manipulation" }}>
+            {on && !drag && <div style={{ position: "absolute", top: 0, left: "50%", transform: "translateX(-50%)", width: 22, height: 2, borderRadius: 1, background: ACCENT }}/>}
+            <div style={{ display: "flex", justifyContent: "center" }}><Icon name={t.icon} size={22} stroke={on ? 2.1 : 1.7}/></div>
+            <div style={{ fontFamily: MONO, fontSize: 8.5, fontWeight: 700, letterSpacing: 1, textTransform: "uppercase", marginTop: 5 }}>{t.label}</div>
+          </button>
+        );
+      })}
+    </nav>
   );
 }
