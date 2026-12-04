@@ -56,7 +56,7 @@ const isDayKey = (k) => typeof k === "string" && /^\d{4}-\d{2}-\d{2}$/.test(k);
 // first, then the older art as a stand-in until the new pictures exist.
 const BUILDINGS = [
   { id:"hall",    name:"Town Hall",  need:null,      art:["hall","tower"],    color:"#e0b25a",
-    blurb:"Any habit can live here. Every habit's XP, in any building, helps it grow." },
+    blurb:"Holds no habits itself. Every habit you do, in every building, helps it grow." },
   { id:"ramen",   name:"Ramen Shop", need:"fed",     art:["ramen"],           color:"#e2622a",
     blurb:"Habits about food: eating well, cooking, drinking water." },
   { id:"inn",     name:"Inn",        need:"rested",  art:["inn"],             color:"#d9a066",
@@ -2122,7 +2122,7 @@ function BuildingSheet({ data, sim, id, dk, onClose, onTap, onEdit, onNew }) {
         <div style={T.label}>What it does</div>
         <div style={{ ...T.body, color: SOLID, marginTop: 8 }}>
           {isHall
-            ? <>The Town Hall decides how many villagers can live here. It grows from the XP of <b>every</b> habit you do, in any building. More homes means more villagers, but every one of them needs looking after.</>
+            ? <>The Town Hall decides how many villagers can live here. It doesn't hold habits of its own: it grows from the XP of <b>every</b> habit you do, in every building. More homes means more villagers, but every one of them needs looking after.</>
             : <>The {b.name} looks after your villagers' <NeedWord id={need.id}/> bar (0 to 100 points). Every night that bar drops about {need.decay} points. On days you do the {b.name}'s habits, it adds <b style={{ color: GOOD }}>+{RESTORE[bd.lv]} points</b> to the {SERVES[bd.lv] === 1 ? "villager" : `${SERVES[bd.lv]} villagers`} who need it most. Skip them and nobody gets those points.</>}
         </div>
         <div style={{ ...T.body, marginTop: 8 }}>{b.blurb}</div>
@@ -2182,10 +2182,12 @@ function BuildingSheet({ data, sim, id, dk, onClose, onTap, onEdit, onNew }) {
         </>
       )}
 
-      <div style={{ ...T.label, margin: "20px 0 4px" }}>Habits here</div>
-      {habits.length === 0 && <div style={{ ...T.body, padding: "10px 0" }}>None yet.</div>}
-      {habits.map((t, i) => <HabitRow key={t.id} t={t} dk={dk} last={i === habits.length - 1} onTap={() => onTap(t.id)} onEdit={() => onEdit(t.id)}/>)}
-      <button onClick={() => onNew(id)} style={{ ...BTN.outline, width: "100%", marginTop: 16 }}>Add a habit here</button>
+      {!isHall && <>
+        <div style={{ ...T.label, margin: "20px 0 4px" }}>Habits here</div>
+        {habits.length === 0 && <div style={{ ...T.body, padding: "10px 0" }}>None yet.</div>}
+        {habits.map((t, i) => <HabitRow key={t.id} t={t} dk={dk} last={i === habits.length - 1} onTap={() => onTap(t.id)} onEdit={() => onEdit(t.id)}/>)}
+        <button onClick={() => onNew(id)} style={{ ...BTN.outline, width: "100%", marginTop: 16 }}>Add a habit here</button>
+      </>}
     </Sheet>
   );
 }
@@ -2620,10 +2622,13 @@ function EffortCircles({ value, onChange }) {
     </div>
   );
 }
+// The six buildings a habit can live in. The Town Hall isn't one: it grows
+// from everyone's XP and doesn't look after any need itself.
+const HOME_CHOICES = BUILDINGS.filter(b => b.need);
 function BuildingPicker({ value, onChange }) {
   return (
     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
-      {BUILDINGS.map(b => {
+      {HOME_CHOICES.map(b => {
         const on = value === b.id;
         return (
           <button key={b.id} onClick={() => onChange(b.id)} style={{ background: on ? "rgba(244,239,230,0.08)" : "transparent",
@@ -2649,7 +2654,7 @@ function OftenPicker({ f, set }) {
     </div>
   );
 }
-const blankHabit = (home) => ({ name: "", home: home || null, effort: 3, days: [0,1,2,3,4,5,6], targetReps: 1,
+const blankHabit = (home) => ({ name: "", home: home && home !== "hall" ? home : null, effort: 3, days: [0,1,2,3,4,5,6], targetReps: 1,
   freq: "daily", weeklyTarget: 3, vice: false });
 
 // ── NEW HABIT: one question per screen ─────────────────────────────────────
@@ -2697,7 +2702,7 @@ function NewHabitFlow({ home, onSave, onClose }) {
   const s = steps[step];
   function next() {
     if (!s.ok) return;
-    if (step === 0 && !f.home) set("home", guessHome({ name: f.name }));
+    if (step === 0 && !f.home) { const g = guessHome({ name: f.name }); if (g !== "hall") set("home", g); }
     if (step < steps.length - 1) setStep(step + 1);
     else onSave({ ...f, name: f.name.trim(), days });
   }
@@ -2774,7 +2779,9 @@ function HabitEditor({ data, id, home, onSave, onDelete, onClose }) {
         <div style={{ ...T.label, fontSize: 9, marginTop: 8, lineHeight: 1.6 }}>Days before this don't count as missed, and its success rate starts here.</div>
       </Row>
       <HabitHistory t={f} today={today}/>
-      <button onClick={() => f.name.trim() && onSave({ ...f, name: f.name.trim(), days })} style={{ ...BTN.solid, width: "100%", marginTop: 22 }}>Save</button>
+      {f.home === "hall" && <div style={{ ...T.body, color: ACCENT, marginTop: 14 }}>Pick a building for this habit. The Town Hall no longer holds habits.</div>}
+      <button onClick={() => f.name.trim() && f.home !== "hall" && onSave({ ...f, name: f.name.trim(), days })}
+        style={{ ...BTN.solid, width: "100%", marginTop: 22, opacity: f.home === "hall" ? 0.4 : 1 }}>Save</button>
       <button onClick={() => setSure(true)} style={{ ...BTN.quiet, width: "100%", marginTop: 10, color: BAD }}>Delete habit</button>
       {sure && <Confirm title="Delete this habit?" body={`"${orig.name}" and all of its history will be gone for good.`}
         onYes={() => { setSure(false); onDelete(orig.id); }} onNo={() => setSure(false)}/>}
@@ -2899,6 +2906,29 @@ function HabitHistory({ t, today }) {
         })}
       </div>
     </div>
+  );
+}
+
+// ── HABITS THAT NEED A NEW HOME ────────────────────────────────────────────
+// Shown once when some habits still live in the Town Hall (or never got a
+// building): pick one for each and they start helping villagers.
+function RehomeSheet({ data, update, onClose }) {
+  const list = data.tasks.filter(t => !t.archived && t.home === "hall");
+  if (!list.length) return null;
+  const set = (id, home) => update(d => ({ ...d, tasks: d.tasks.map(t => t.id === id ? { ...t, home } : t) }));
+  return (
+    <Sheet title="Give these a building" onClose={onClose}>
+      <div style={{ ...T.body, marginBottom: 8 }}>The Town Hall doesn't hold habits anymore, since it can't help your villagers. Pick a building for each of these. Their history and XP come with them.</div>
+      {list.map(t => (
+        <div key={t.id} style={{ padding: "14px 0", borderBottom: `1px solid ${HAIR}` }}>
+          <div style={{ fontFamily: DISPLAY, fontSize: 20, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 10 }}>{t.name}</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {HOME_CHOICES.map(b => <button key={b.id} onClick={() => set(t.id, b.id)} style={BTN.chip(false, b.color)}>{b.name}</button>)}
+          </div>
+        </div>
+      ))}
+      <button onClick={onClose} style={{ ...BTN.quiet, width: "100%", marginTop: 18 }}>Later</button>
+    </Sheet>
   );
 }
 // ═══════════════════════════════════════════════════════════════════════════
@@ -3687,6 +3717,7 @@ export default function App() {
   const [help, setHelp] = useState(false);
   const [villager, setVillager] = useState(null);
   const [sickOpen, setSickOpen] = useState(false);
+  const [rehomeLater, setRehomeLater] = useState(false);
   const [toastMsg, setToastMsg] = useState(null);
 
   // Paint the whole page dark, so no strip of another color shows at the
@@ -3697,6 +3728,12 @@ export default function App() {
       document.body.style.background = BG;
       document.body.style.overscrollBehavior = "none";
       document.documentElement.style.overscrollBehavior = "none";
+      // iPhone home-screen apps with a see-through status bar report a
+      // window that's shorter than the screen by the status bar's height,
+      // and leave that strip at the bottom unused. Making the page itself
+      // that much taller makes iOS hand the app the whole screen.
+      document.documentElement.style.minHeight = "calc(100% + env(safe-area-inset-top, 0px))";
+      document.body.style.minHeight = "100%";
       let m = document.querySelector('meta[name="theme-color"]');
       if (!m) { m = document.createElement("meta"); m.name = "theme-color"; document.head.appendChild(m); }
       m.content = BG;
@@ -3770,6 +3807,9 @@ export default function App() {
         onSave={saveHabit} onDelete={deleteHabit} onClose={() => setEdit(undefined)}/>}
       {settings && <SettingsSheet data={data} today={today} update={update} onClose={() => setSettings(false)}/>}
       {help && <HelpSheet data={data} onClose={() => setHelp(false)}/>}
+      {!rehomeLater && !edit && data.tasks.some(t => !t.archived && t.home === "hall") && (
+        <RehomeSheet data={data} update={update} onClose={() => setRehomeLater(true)}/>
+      )}
       {sickOpen && <SickSheet sim={sim} onClose={() => setSickOpen(false)} onVillager={(id) => { setSickOpen(false); setVillager(id); }}/>}
       {villager && <VillagerSheet data={data} sim={sim} id={villager} today={today} update={update} onClose={() => setVillager(null)}/>}
       {toastMsg && (
