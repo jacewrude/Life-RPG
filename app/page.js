@@ -62,7 +62,7 @@ const BUILDINGS = [
   { id:"inn",     name:"Inn",        need:"rested",  art:["inn"],             color:"#d9a066",
     blurb:"Habits about rest: sleep, winding down, no screens in bed." },
   { id:"clinic",  name:"Clinic",     need:"healthy", art:["clinic"],          color:"#6cc49a",
-    blurb:"Habits about health: vitamins, stretching, doctor stuff. It also heals sick villagers." },
+    blurb:"Habits about health: vitamins, stretching, doctor stuff. It also helps sick villagers get better a little faster." },
   { id:"dojo",    name:"Dojo",       need:"fit",     art:["dojo"],            color:"#d95a4a",
     blurb:"Habits about exercise: lifting, running, anything physical." },
   { id:"library", name:"Library",    need:"learning",art:["library","academy"],color:"#8fa8e0",
@@ -77,12 +77,12 @@ const buildingById = (id) => BUILDINGS.find(b => b.id === id) || BUILDINGS[0];
 // (health mostly falls when people are hungry or tired).
 const NEEDS = [
   // full = what 100 means, empty = what 0 means. color matches its building.
-  { id:"fed",      name:"Hunger",    home:"ramen",   decay: 8, color:"#e2622a", full:"full belly",    empty:"starving" },
-  { id:"rested",   name:"Sleep",     home:"inn",     decay: 7, color:"#d9a066", full:"well rested",   empty:"exhausted" },
-  { id:"healthy",  name:"Health",    home:"clinic",  decay: 3, color:"#6cc49a", full:"in great shape",empty:"very unwell" },
-  { id:"fit",      name:"Exercise",  home:"dojo",    decay: 5, color:"#d95a4a", full:"strong",        empty:"out of shape" },
-  { id:"learning", name:"Education", home:"library", decay: 4, color:"#8fa8e0", full:"sharp",         empty:"bored stiff" },
-  { id:"fun",      name:"Peace",     home:"bath",    decay: 6, color:"#5ec2c9", full:"calm, happy and whole", empty:"stressed and empty",
+  { id:"fed",      name:"Hunger",    home:"ramen",   decay: 10, color:"#e2622a", full:"full belly",    empty:"starving" },
+  { id:"rested",   name:"Sleep",     home:"inn",     decay: 10, color:"#d9a066", full:"well rested",   empty:"exhausted" },
+  { id:"healthy",  name:"Health",    home:"clinic",  decay: 10, color:"#6cc49a", full:"in great shape",empty:"very unwell" },
+  { id:"fit",      name:"Exercise",  home:"dojo",    decay: 10, color:"#d95a4a", full:"strong",        empty:"out of shape" },
+  { id:"learning", name:"Education", home:"library", decay: 10, color:"#8fa8e0", full:"sharp",         empty:"bored stiff" },
+  { id:"fun",      name:"Peace",     home:"bath",    decay: 10, color:"#5ec2c9", full:"calm, happy and whole", empty:"stressed and empty",
     about:"Their all-round wellbeing: fun, joy, calm, and time with the people they love." },
 ];
 
@@ -96,25 +96,46 @@ const xpFor = (effort) => 2 * Math.max(1, Math.min(5, Math.round(Number(effort))
 const MAX_LV   = 5;
 const BUILD_XP = [0, 20, 60, 200, 500, 1000];      // XP needed to reach each level
 const HALL_XP  = [0, 50, 150, 500, 1200, 2500];    // Town Hall counts ALL your XP
-const SERVES   = [1, 2, 4, 6, 9, 12];             // villagers it can look after a night
-const RESTORE  = [10, 15, 20, 25, 30, 40];        // how much each of them gains
+// How the nightly maths works, in one line:
+//   every bar changes by  GAIN[level] x (share of the building's XP you did) − DECAY
+// Do half a building's habits (by XP) at level 0 and its bar holds steady.
+// Do them all and it climbs. Do none and it drops 10. Higher levels give
+// more, so a built-up village forgives the odd slip.
+const DECAY    = 10;                              // every bar drops this much a night
+const GAIN     = [20, 22, 24, 26, 28, 30];        // what a building adds when ALL its habits are done
+const SICK_DRAIN = 5;                             // a sick villager loses this much more, on every bar
 const HOMES    = [3, 4, 6, 8, 11, 15];            // homes, by Town Hall level
 const LEVEL_NAMES = ["Run-down", "Humble", "Growing", "Busy", "Thriving", "Legendary"];
-const MISS_COST = 0.5;       // a missed habit takes back half what doing it pays
+const MISS_COST = 1;         // a missed habit takes back exactly what doing it pays
 const KEEPER_BONUS = 10;     // a shopkeeper's happiness when their shop is fully open (or minus, when closed)
-const HUNGRY_HIT   = 8;      // extra Health lost for each of Fed / Rested under 30
-const SICK_HIT     = 25;     // happiness lost while sick
-const SELF_HEAL    = 0.25;   // nightly chance to recover with no Clinic
+
 const START_POP    = 3;
 const START_NEED   = 70;
 
-// Getting sick: a rule with a dice roll. The lower your Health, the worse
-// the odds, every night.
-function sickChance(health) {
-  if (health < 15) return 0.60;
-  if (health < 30) return 0.45;
-  if (health < 50) return 0.33;
+// Getting sick depends on how happy a villager is overall: the lower their
+// happiness, the higher the nightly chance. Getting better depends on the
+// same happiness (so every habit helps), with a small extra from the Clinic.
+// Sick villagers lose SICK_DRAIN on every bar, which is less than what a
+// fully-done building adds (+10 or more), so doing all your habits always
+// wins: their bars still climb while they're sick.
+const SICK_ODDS = [[15, 0.50], [30, 0.32], [45, 0.18], [60, 0.08]];   // [happiness under, chance]
+function sickChance(happy) {
+  for (const [under, p] of SICK_ODDS) if (happy < under) return p;
   return 0;
+}
+// Getting better: a base chance, plus how happy they are, plus how much of
+// ALL your habits you did that day (by XP), plus a small Clinic bonus.
+// A full day of habits alone is worth +40%, so a good day really heals.
+const HEAL_BASE = 0.10, HEAL_HAPPY = 0.30, HEAL_DAY = 0.40, HEAL_CLINIC = 0.15;
+function recoverChance(happy, healthy, clinicBuilt, dayShare = 0) {
+  const clinic = clinicBuilt ? HEAL_CLINIC * (healthy / 100) : 0;
+  return Math.min(0.9, HEAL_BASE + HEAL_HAPPY * (happy / 100) + HEAL_DAY * (dayShare || 0) + clinic);
+}
+// How much of all your habits (by XP) you did on a day, across every building.
+function wholeDay(shops) {
+  let due = 0, done = 0;
+  for (const k in shops) { due += shops[k].due || 0; done += shops[k].done || 0; }
+  return due ? done / due : null;
 }
 // Moving in and out, by village happiness.  every = one villager every N days.
 function moveRule(happy) {
@@ -301,6 +322,21 @@ function coinsOf(data, led) {
   return Math.max(0, led.earned - spent);
 }
 
+// ── STARTING OVER ──────────────────────────────────────────────────────────
+// Restart: the village begins again today (level 0 everywhere, new
+// villagers, no coins), but every habit and its history stays.
+function restartVillage(data, today) {
+  return { ...data,
+    town: { ...data.town, founded: today, xpFrom: today, keepers: {}, decor: decorOf(data).filter(d => d.free) },
+    settings: { ...data.settings, lastReport: today } };
+}
+// Clear history: every habit stays, but its logs are wiped and it counts
+// from today. Since the village is built from that history, it restarts too.
+function clearHabitHistory(data, today) {
+  const r = restartVillage(data, today);
+  return { ...r, tasks: r.tasks.map(t => ({ ...t, completions: {}, activeFrom: today })) };
+}
+
 // ── PAUSE ──────────────────────────────────────────────────────────────────
 const PAUSE_MAX = 14, PAUSE_GAP = 2;
 function isPausedOn(data, dk) {
@@ -375,6 +411,7 @@ function ledger(data, today) {
     for (const t of tasks) {
       const born0 = bornOn(t);
       if (born0 && dk < born0) continue;       // before it was active: nothing counts
+      if (data.town.xpFrom && dk < data.town.xpFrom) continue;   // before a village restart
       const pay = xpFor(t.effort);
       let delta = 0;
       if (isWeekly(t)) {
@@ -418,20 +455,26 @@ function ledger(data, today) {
 // How open each building is on a day: the share of its habits due that day
 // that you did. null means none were due: a rest day for that building, and
 // its need is left alone that night.
-function openness(data, buildingId, dk) {
-  let due = 0, done = 0;
+// How much of a building's work you did on a day, weighted by XP: a 10 XP
+// habit done and a 6 + 8 XP pair missed is 10 of 24, not 1 of 3.
+function dayWork(data, buildingId, dk) {
+  let due = 0, done = 0, n = 0, nd = 0;
   for (const t of data.tasks) {
     if (t.home !== buildingId || t.archived) continue;
+    const pay = xpFor(t.effort);
     if (isWeekly(t)) {
-      if (getReps(t, dk) > 0) { due++; done++; }
+      if (getReps(t, dk) > 0) { due += pay; done += pay; n++; nd++; }
       continue;
     }
     if (!isDueOn(t, dk)) continue;
-    due++;
-    if (isDoneOn(t, dk)) done++;
+    due += pay; n++;
+    if (isDoneOn(t, dk)) { done += pay; nd++; }
   }
-  return due === 0 ? null : done / due;
+  return { due, done, n, nd, share: due === 0 ? null : done / due };
 }
+function openness(data, buildingId, dk) { return dayWork(data, buildingId, dk).share; }
+// What a building does to its bar tonight, for a given level and share.
+const barChange = (lv, share) => share == null ? 0 : Math.round(GAIN[lv] * share) - DECAY;
 // A building counts toward the village only once it has a habit in it.
 function builtSet(data) {
   const s = new Set();
@@ -481,11 +524,11 @@ function happinessParts(v, built) {
   let sum = 0, w = 0;
   for (const n of needs) { const k = n.id === v.fav ? 2 : 1; sum += v.needs[n.id] * k; w += k; }
   const base = w ? sum / w : 60;
-  return { base, sick: v.sick ? -SICK_HIT : 0, pride: v.pride || 0, friends: v.friendBonus || 0, birthday: v.bdayBonus || 0 };
+  return { base, pride: v.pride || 0, friends: v.friendBonus || 0, birthday: v.bdayBonus || 0 };
 }
 function happinessOf(v, built) {
   const p = happinessParts(v, built);
-  return Math.round(clamp(p.base + p.sick + p.pride + p.friends + p.birthday));
+  return Math.round(clamp(p.base + p.pride + p.friends + p.birthday));
 }
 function villageHappiness(vs, built) {
   if (!vs.length) return 0;
@@ -531,60 +574,49 @@ function simulate(data, today, led) {
     const got = {};                 // villager id -> list of what they got tonight
     const note = (v, txt) => { (got[v.id] = got[v.id] || []).push(txt); };
 
-    // 1. every need falls (only for buildings that had something due)
+    // 1. each building changes its bar for every villager, by how much of
+    //    its work you did (nothing due that day: no change at all)
     const open = {};
-    for (const b of BUILDINGS) if (b.need) open[b.id] = built.has(b.id) ? openness(data, b.id, dk) : null;
+    for (const b of BUILDINGS) {
+      if (!b.need || !built.has(b.id)) continue;
+      const w = dayWork(data, b.id, dk);
+      const blv = lv.levels[b.id];
+      open[b.id] = w.share;
+      shops[b.id] = { open: w.share, level: blv, gain: w.share == null ? 0 : Math.round(GAIN[blv] * w.share),
+        net: barChange(blv, w.share), done: w.done, due: w.due, n: w.n, nd: w.nd };
+    }
     vs = vs.map(v => {
       const needs = { ...v.needs };
       for (const n of NEEDS) {
-        if (!built.has(n.home)) continue;
-        if (open[n.home] === null) continue;
-        needs[n.id] = clamp(needs[n.id] - n.decay);
+        const sh = shops[n.home];
+        if (!sh) continue;
+        if (sh.open != null) {
+          needs[n.id] = clamp(needs[n.id] + sh.net);
+          note(v, `${n.name} ${sh.net >= 0 ? "+" : "−"}${Math.abs(sh.net)} (${buildingById(n.home).name}: ${sh.nd} of ${sh.n} habits)`);
+        }
+        if (v.sick) needs[n.id] = clamp(needs[n.id] - SICK_DRAIN);
       }
-      if (built.has("ramen") && needs.fed < 30) needs.healthy = clamp(needs.healthy - HUNGRY_HIT);
-      if (built.has("inn") && needs.rested < 30) needs.healthy = clamp(needs.healthy - HUNGRY_HIT);
+      if (v.sick) note(v, `Sick: every bar −${SICK_DRAIN} more`);
       return { ...v, needs };
     });
 
-    // 2. each open building serves the villagers who need it most
-    for (const b of BUILDINGS) {
-      if (!b.need || !built.has(b.id)) continue;
-      const blv = lv.levels[b.id];
-      const o = open[b.id];
-      const seats = o == null ? 0 : Math.round(SERVES[blv] * o);
-      shops[b.id] = { open: o, level: blv, seats, served: [] };
-      if (o == null || o <= 0 || seats <= 0) continue;
-      const order = [...vs].sort((a, c) =>
-        (b.id === "clinic" ? (c.sick - a.sick) : 0) || (a.needs[b.need] - c.needs[b.need]) || (a.serial - c.serial));
-      const served = new Set(order.slice(0, seats).map(v => v.id));
-      vs = vs.map(v => {
-        if (!served.has(v.id)) return v;
-        const needs = { ...v.needs, [b.need]: clamp(v.needs[b.need] + RESTORE[blv]) };
-        shops[b.id].served.push(v.name);
-        note(v, `${b.name}: +${RESTORE[blv]} ${NEEDS.find(n => n.id === b.need).name} points`);
-        if (b.id === "clinic" && v.sick) {
-          events.push({ dk, kind: "healed", name: v.name });
-          note(v, "Healed at the Clinic");
-          return { ...v, needs, sick: false };
-        }
-        return { ...v, needs };
-      });
-    }
-
-    // 3. sickness: rule plus dice
+    // 2. sickness: the unhappier someone is, the likelier they fall ill;
+    //    the healthier they are, the faster they get better
     vs = vs.map(v => {
       if (v.sick) {
-        if (!built.has("clinic") && roll(dk + v.id + "heal") < SELF_HEAL) {
+        const p = recoverChance(happinessOf(v, built), v.needs.healthy, built.has("clinic"), wholeDay(shops));
+        if (roll(dk + v.id + "heal") < p) {
           events.push({ dk, kind: "healed", name: v.name });
-          note(v, "Got better on their own");
+          note(v, "Got better");
           return { ...v, sick: false };
         }
         return v;
       }
-      const p = built.has("clinic") || built.has("ramen") || built.has("inn") ? sickChance(v.needs.healthy) : 0;
+      const h = happinessOf(v, built);
+      const p = built.size ? sickChance(h) : 0;
       if (p > 0 && roll(dk + v.id + "sick") < p) {
         events.push({ dk, kind: "sick", name: v.name });
-        note(v, `Fell sick (${Math.round(p * 100)}% chance, Health was ${Math.round(v.needs.healthy)}/100)`);
+        note(v, `Fell sick (${Math.round(p * 100)}% chance at happiness ${h})`);
         return { ...v, sick: true };
       }
       return v;
@@ -715,7 +747,7 @@ function villagerQuote(sim, night) {
   const fr = evs.find(e => e.kind === "friends");
   if (fr) return { name: fr.name, text: `${fr.other} and I have been spending a lot of time together lately.` };
   const sick = sim.villagers.find(v => v.sick);
-  if (sick) return { name: sick.name, text: "I don't feel so good. Is the Clinic open tonight?" };
+  if (sick) return { name: sick.name, text: "I don't feel so good. A good day in the village would help." };
   const shut = Object.entries(night.shops || {}).filter(([, x]) => x.open != null && x.open <= 0);
   if (shut.length) {
     const [bid] = shut[Math.floor(roll(night.dk + "shut") * shut.length)];
@@ -888,6 +920,7 @@ function Icon({ name, size = 22, color = "currentColor", stroke = 1.8 }) {
     back: <><path d="M15 5 8 12l7 7" {...p}/></>,
     next: <><path d="m9 5 7 7-7 7" {...p}/></>,
     plus: <><path d="M12 5v14M5 12h14" {...p}/></>,
+    news: <><path d="M5 4h11a2 2 0 0 1 2 2v13a1 1 0 0 0 1 1H6a2 2 0 0 1-2-2V5a1 1 0 0 1 1-1z" {...p}/><path d="M18 9h2v9a2 2 0 0 1-2 2M8 8h6M8 12h6M8 16h4" {...p}/></>,
     bulb: <><path d="M9 18h6M10 21h4" {...p}/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z" {...p}/></>,
     tasks: <><path d="M9 6h11M9 12h11M9 18h11" {...p}/><path d="m3.5 6 1.2 1.2L7 5M3.5 12l1.2 1.2L7 11" {...p}/><circle cx="5" cy="18" r="1.3" {...p}/></>,
     grip: <><circle cx="9" cy="7" r="1" fill={color}/><circle cx="15" cy="7" r="1" fill={color}/><circle cx="9" cy="12" r="1" fill={color}/><circle cx="15" cy="12" r="1" fill={color}/><circle cx="9" cy="17" r="1" fill={color}/><circle cx="15" cy="17" r="1" fill={color}/></>,
@@ -2013,11 +2046,14 @@ function tonightOf(data, id, dk, lv) {
   if (!built) return { state: "empty", text: "Not built yet. Give it a habit to build it." };
   const o = openness(data, id, dk);
   if (o === null) return { state: "rest", text: `Day off: no habits due here today, so ${needName(b.need)} won't drop tonight.` };
-  const seats = Math.round(SERVES[lv] * o);
-  if (o <= 0) return { state: "closed", seats: 0, text: `Nothing done here yet today. Do its habits and tonight it helps up to ${SERVES[lv]} villager${SERVES[lv] === 1 ? "" : "s"}.` };
-  return { state: o >= 1 ? "open" : "half", seats,
-    text: o >= 1 ? `All habits done: tonight ${seats} villager${seats === 1 ? "" : "s"} get +${RESTORE[lv]} ${needName(b.need)} points.`
-      : `Some habits done: tonight ${seats} of ${SERVES[lv]} villagers get +${RESTORE[lv]} ${needName(b.need)} points. Finish the rest to help everyone it can.` };
+  const net = barChange(lv, o);
+  const pct = Math.round(o * 100);
+  const nm = needName(b.need);
+  const sign = (x) => x > 0 ? `+${x}` : x < 0 ? `−${-x}` : "±0";
+  if (o <= 0) return { state: "closed", net, text: `Nothing done here yet today. Right now every villager's ${nm} goes ${sign(net)} tonight. Do all its habits and it's ${sign(barChange(lv, 1))}.` };
+  return { state: o >= 1 ? "open" : net >= 0 ? "half" : "closed", net,
+    text: o >= 1 ? `All done. Tonight every villager's ${nm} goes ${sign(net)}.`
+      : `${pct}% done (by XP). Tonight every villager's ${nm} goes ${sign(net)}. Do all of it and it's ${sign(barChange(lv, 1))}.` };
 }
 const needName = (id) => (NEEDS.find(n => n.id === id) || { name: id }).name;
 const STATE_COLOR = { open: GOOD, half: ACCENT, closed: BAD, rest: FAINT, empty: FAINT };
@@ -2028,7 +2064,7 @@ function leftToday(data, id, dk) {
 const glass = { background: "rgba(12,12,10,0.62)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)",
   border: "1px solid rgba(244,239,230,0.12)" };
 
-function VillageScreen({ data, sim, today, onOpen, onSettings, onHelp, onVillager, onSick, status, update }) {
+function VillageScreen({ data, sim, today, onOpen, onSettings, onHelp, onReport, onVillager, onSick, status, update }) {
   const pause = activePause(data, today);
   const isNew = data.town.founded === today;
   const [needOpen, setNeedOpen] = useState(null);
@@ -2043,7 +2079,7 @@ function VillageScreen({ data, sim, today, onOpen, onSettings, onHelp, onVillage
     update(d => ({ ...d, town: { ...d.town, decor: [...decorOf(d), { id: uid("d"), kind: item, c, r }] } }));
     haptic(14); setMode(null);
   };
-  const nights = sim.nights.filter(n => !n.paused).slice(-7).reverse();
+  const [info, setInfo] = useState(false);
   return (
     <div style={{ padding: "0 16px 30px" }}>
       {/* THE MAP, edge to edge, with the numbers floating on it */}
@@ -2052,8 +2088,8 @@ function VillageScreen({ data, sim, today, onOpen, onSettings, onHelp, onVillage
           mode={mode} onPlace={place} onPickDecor={setSell}
           height="max(420px, calc(100dvh - 150px - env(safe-area-inset-top, 0px)))"/>
         <div style={{ position: "absolute", top: 12, left: 12, right: 12, display: "flex", alignItems: "flex-start", gap: 8, pointerEvents: "none" }}>
-          <div style={{ ...glass, borderRadius: 16, padding: "8px 12px 9px", pointerEvents: "auto", flexShrink: 0 }}>
-            <div style={{ ...T.label, fontSize: 9.5 }}>Your village</div>
+          <div onClick={() => setInfo(true)} style={{ ...glass, borderRadius: 16, padding: "8px 12px 9px", pointerEvents: "auto", flexShrink: 0, cursor: "pointer" }}>
+            <div style={{ ...T.label, fontSize: 9.5 }}>Your village ›</div>
             <div style={{ ...T.h2, fontSize: 19, marginTop: 2, color: needColor(sim.happy), whiteSpace: "nowrap" }}>{moodWord(sim.happy)}</div>
           </div>
           <div style={{ flex: 1 }}/>
@@ -2062,7 +2098,10 @@ function VillageScreen({ data, sim, today, onOpen, onSettings, onHelp, onVillage
             <button onClick={() => setShop(true)} aria-label="Shop" style={{ height: 40, marginLeft: 6, padding: "0 6px", background: "transparent", border: "none", color: SOLID, cursor: "pointer", display: "flex", alignItems: "center", gap: 5 }}>
               <Icon name="bag" size={20}/><span style={{ ...T.label, color: ACCENT, fontSize: 10 }}>{coins}</span>
             </button>
-            <button onClick={onHelp} aria-label="How it works" style={{ width: 40, height: 40, marginLeft: 6, background: "transparent", border: "none", color: ACCENT, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <button onClick={onReport} aria-label="Last night's summary" style={{ width: 40, height: 40, marginLeft: 6, background: "transparent", border: "none", color: SOLID, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <Icon name="news" size={21}/>
+            </button>
+            <button onClick={onHelp} aria-label="How it works" style={{ width: 40, height: 40, background: "transparent", border: "none", color: ACCENT, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
               <Icon name="bulb" size={21}/>
             </button>
             <button onClick={onSettings} aria-label="Settings" style={{ width: 40, height: 40, background: "transparent", border: "none", color: SOLID, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
@@ -2071,7 +2110,7 @@ function VillageScreen({ data, sim, today, onOpen, onSettings, onHelp, onVillage
           </div>
         </div>
         <div style={{ position: "absolute", left: 12, right: 12, bottom: 12, ...glass, borderRadius: 18, display: "flex" }}>
-          <HudStat label="Happiness" value={sim.happy} color={needColor(sim.happy)} bar={sim.happy} onClick={onHelp}/>
+          <HudStat label="Happiness" value={sim.happy} color={needColor(sim.happy)} bar={sim.happy} onClick={() => setInfo(true)}/>
           <div style={{ width: 1, background: HAIR, margin: "10px 0" }}/>
           <HudStat label="Villagers" value={`${sim.pop}/${sim.homes}`} note={sim.pop >= sim.homes ? "full" : "homes"} onClick={() => onOpen("hall")}/>
           <div style={{ width: 1, background: HAIR, margin: "10px 0" }}/>
@@ -2099,7 +2138,7 @@ function VillageScreen({ data, sim, today, onOpen, onSettings, onHelp, onVillage
         <div style={{ ...CARD, marginTop: 14 }}>
           <div style={T.h2}>Day one</div>
           <div style={{ ...T.body, marginTop: 6 }}>
-            Three villagers just moved in. Every night at {fmtHour(dayStartOf(data))} the village settles up: each building looks after villagers based on the habits you did that day. Tap the light bulb for how it all works.
+            Three villagers just moved in. Every night at {fmtHour(dayStartOf(data))} the village settles up: each building raises or lowers every villager's bar, based on how much of its habits you did that day. Tap the light bulb for how it all works.
           </div>
         </div>
       )}
@@ -2163,35 +2202,7 @@ function VillageScreen({ data, sim, today, onOpen, onSettings, onHelp, onVillage
       {letter && <Confirm title={`A note from ${letter.name}`} danger={false} yes="Close" onYes={() => setLetter(null)} onNo={() => setLetter(null)}
         body={<div style={{ background: "#efe6d2", borderRadius: 12, padding: 14, fontFamily: "Georgia, serif", fontSize: 15, lineHeight: 1.55, color: "#3a2f22", textAlign: "left" }}>{letter.letter}</div>}/>}
 
-      {nights.length > 0 && (
-        <>
-          <div style={{ ...T.label, margin: "24px 0 8px" }}>Last nights</div>
-          <div style={{ ...CARD, padding: "4px 14px" }}>
-            {nights.map((n, i) => {
-              const evs = sim.events.filter(e => e.dk === n.dk);
-              const shops = Object.entries(n.shops || {});
-              return (
-                <div key={n.dk} style={{ padding: "11px 0", borderBottom: i === nights.length - 1 ? "none" : `1px solid ${HAIR}` }}>
-                  <div style={{ display: "flex", alignItems: "baseline" }}>
-                    <div style={{ ...T.label, color: SOLID, flex: 1 }}>{prettyDay(n.dk)}</div>
-                    <div style={T.label}>Happiness {n.happy}</div>
-                  </div>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 8 }}>
-                    {shops.map(([bid, s]) => (
-                      <span key={bid} style={{ ...T.label, fontSize: 8.5, borderRadius: 999, padding: "4px 8px",
-                        color: s.open == null ? FAINT : s.open >= 1 ? GOOD : s.open > 0 ? ACCENT : BAD,
-                        background: "rgba(244,239,230,0.05)" }}>
-                        {buildingById(bid).name} · {s.open == null ? "day off" : s.open <= 0 ? "closed" : `helped ${s.served.length}`}
-                      </span>
-                    ))}
-                  </div>
-                  {evs.map((e, j) => <EventLine key={j} e={e}/>)}
-                </div>
-              );
-            })}
-          </div>
-        </>
-      )}
+      {info && <VillageInfo sim={sim} onClose={() => setInfo(false)} onVillager={(id) => { setInfo(false); onVillager(id); }}/>}
     </div>
   );
 }
@@ -2241,7 +2252,7 @@ function BuildingSheet({ data, sim, id, dk, onClose, onTap, onEdit, onNew }) {
   const [peek, setPeek] = useState(null);
   const habits = data.tasks.filter(t => !t.archived && t.home === id);
   const tn = tonightOf(data, id, dk, bd.lv);
-  const last = sim.nights.filter(n => n.shops && n.shops[id]).slice(-1)[0];
+  const last = sim.nights.find(n => n.dk === addDays(dk, -1) && n.shops && n.shops[id]);
   const keeper = (data.town.keepers || {})[id];
   const kv = keeper && sim.villagers.find(v => v.id === keeper.id);
   const need = b.need ? NEEDS.find(n => n.id === b.need) : null;
@@ -2279,7 +2290,7 @@ function BuildingSheet({ data, sim, id, dk, onClose, onTap, onEdit, onNew }) {
         <div style={{ ...T.body, color: SOLID, marginTop: 8 }}>
           {isHall
             ? <>The Town Hall decides how many villagers can live here. It doesn't hold habits of its own: it grows from the XP of <b>every</b> habit you do, in every building. More homes means more villagers, but every one of them needs looking after.</>
-            : <>The {b.name} looks after your villagers' <NeedWord id={need.id}/> bar (0 to 100 points). Every night that bar drops about {need.decay} points. On days you do the {b.name}'s habits, it adds <b style={{ color: GOOD }}>+{RESTORE[bd.lv]} points</b> to the {SERVES[bd.lv] === 1 ? "villager" : `${SERVES[bd.lv]} villagers`} who need it most. Skip them and nobody gets those points.</>}
+            : <>The {b.name} looks after every villager's <NeedWord id={need.id}/> bar (0 to 100 points). Each night it drops <b style={{ color: BAD }}>{DECAY} points</b>, and the {b.name} adds up to <b style={{ color: GOOD }}>{GAIN[bd.lv]} points</b> back, depending on how much of its habits you did. Do them all and the bar goes <b style={{ color: GOOD }}>+{GAIN[bd.lv] - DECAY}</b>. Do half and it holds about steady. Do none and it's <b style={{ color: BAD }}>−{DECAY}</b>.</>}
         </div>
         <div style={{ ...T.body, marginTop: 8 }}>{b.blurb}</div>
       </div>
@@ -2307,7 +2318,7 @@ function BuildingSheet({ data, sim, id, dk, onClose, onTap, onEdit, onNew }) {
               <div style={{ ...T.label, fontSize: 9, marginTop: 2 }}>{(isHall ? HALL_XP : BUILD_XP)[l]} XP</div>
             </div>
             <div style={{ textAlign: "right", ...T.body, fontSize: 13, color: SOLID }}>
-              {isHall ? `${HOMES[l]} homes` : `helps ${SERVES[l]} · +${RESTORE[l]} pts each`}
+              {isHall ? `${HOMES[l]} homes` : `all done: +${GAIN[l] - DECAY} a night`}
             </div>
           </div>
         ))}
@@ -2317,11 +2328,7 @@ function BuildingSheet({ data, sim, id, dk, onClose, onTap, onEdit, onNew }) {
         <>
           <div style={{ ...T.label, margin: "20px 0 8px" }}>Last night ({prettyDay(last.dk)})</div>
           <div style={CARD}>
-            <div style={T.body}>
-              {last.shops[id].open == null ? `Day off. Nothing was due here, so nobody's ${need.name} dropped.`
-                : last.shops[id].open <= 0 ? "Closed. Nobody was looked after."
-                : <>Looked after: <b style={{ color: SOLID }}>{last.shops[id].served.join(", ")}</b> (+{RESTORE[last.shops[id].level]} {need.name} each).</>}
-            </div>
+            <div style={T.body}>{shopLine(last.shops[id], need.name)}</div>
           </div>
         </>
       )}
@@ -2397,7 +2404,7 @@ function VillagerSheet({ data, sim, id, today, update, onClose }) {
       </div>
       {needOpen && <NeedInfo data={data} sim={sim} id={needOpen} who={v.name} value={Math.round(v.needs[needOpen])} onClose={() => setNeedOpen(null)}/>}
       <div style={{ ...T.label, fontSize: 9, marginTop: 10, lineHeight: 1.7 }}>
-        Happiness = the average of the built bars (★ counts double){v.sick ? `, −${SICK_HIT} for being sick` : ""}{v.pride ? `, ${v.pride > 0 ? "+" : "−"}${Math.abs(v.pride)} from their shop` : ""}{v.friendBonus ? `, +${v.friendBonus} from friends` : ""}{v.bdayBonus ? `, +${v.bdayBonus} birthday` : ""}.
+        Happiness = the average of the built bars (★ counts double){v.sick ? `. Sick: every bar loses ${SICK_DRAIN} extra a night` : ""}{v.pride ? `, ${v.pride > 0 ? "+" : "−"}${Math.abs(v.pride)} from their shop` : ""}{v.friendBonus ? `, +${v.friendBonus} from friends` : ""}{v.bdayBonus ? `, +${v.bdayBonus} birthday` : ""}.
       </div>
 
       <div style={{ ...T.label, margin: "22px 0 10px" }}>Job</div>
@@ -2417,7 +2424,7 @@ function VillagerSheet({ data, sim, id, today, update, onClose }) {
         {log.map((e, i) => (
           <div key={e.dk} style={{ padding: "10px 0", borderBottom: i === log.length - 1 ? "none" : `1px solid ${HAIR}` }}>
             <div style={{ ...T.label, color: SOLID }}>{prettyDay(e.dk)}</div>
-            {e.items.length === 0 && <div style={{ ...T.body, fontSize: 13, marginTop: 4 }}>Nobody looked after them.</div>}
+            {e.items.length === 0 && <div style={{ ...T.body, fontSize: 13, marginTop: 4 }}>A quiet night. No bars changed.</div>}
             {e.items.map((x, j) => <div key={j} style={{ ...T.body, fontSize: 13, marginTop: 4 }}>{x}</div>)}
           </div>
         ))}
@@ -2446,19 +2453,41 @@ function NeedInfo({ data, sim, id, value, who, onClose }) {
       body={<div style={{ textAlign: "left" }}>
         <div style={{ ...T.body, color: SOLID }}>{who ? `${who}'s` : "Your villagers'"} <NeedWord id={id}/> bar. 100 means {n.full}, 0 means {n.empty}.</div>
         {n.about && <div style={{ ...T.body, marginTop: 8 }}>{n.about}</div>}
-        <div style={{ ...T.body, marginTop: 10 }}>It drops about <b style={{ color: SOLID }}>{n.decay} points</b> every night.</div>
         <div style={{ ...T.body, marginTop: 10 }}>{built
-          ? <>To raise it, do your <BWord id={b.id}/> habits. That night the {b.name} adds <b style={{ color: SOLID }}>+{RESTORE[lv]} points</b> to the {SERVES[lv] === 1 ? "villager" : `${SERVES[lv]} villagers`} who need it most. Level it up to help more people.</>
+          ? <>Each night your <BWord id={b.id}/> habits decide it, for every villager at once. At level {lv}: all done <b style={{ color: GOOD }}>+{GAIN[lv] - DECAY}</b>, half done about <b style={{ color: SOLID }}>0</b>, none done <b style={{ color: BAD }}>−{DECAY}</b>. Days with nothing due here: no change. Level the {b.name} up and every night counts for more.</>
           : <>You haven't built the <BWord id={b.id}/> yet, so this bar doesn't count. Add a habit to the {b.name} to start.</>}</div>
       </div>}/>
   );
 }
 
+// A building's night, in one plain sentence.
+function shopLine(x, needNm) {
+  if (x.open == null) return `Day off. Nothing was due, so ${needNm} didn't change.`;
+  const sign = x.net > 0 ? `+${x.net}` : x.net < 0 ? `−${-x.net}` : "±0";
+  return `${x.nd} of ${x.n} habits done (${Math.round(x.open * 100)}% of the XP). Every villager's ${needNm} went ${sign}.`;
+}
+
 // ── WHO'S SICK ─────────────────────────────────────────────────────────────
-function SickSheet({ sim, onClose, onVillager }) {
+const SICK_WORDS = ["1 in 2", "1 in 3", "about 1 in 5", "about 1 in 12"];
+function SickOdds() {
+  return (
+    <div style={{ ...CARD, padding: "4px 14px", marginTop: 10 }}>
+      {SICK_ODDS.map(([under, p], i) => (
+        <div key={under} style={{ display: "flex", alignItems: "center", padding: "9px 0", borderBottom: i === SICK_ODDS.length - 1 ? "none" : `1px solid ${HAIR}`, ...T.body, fontSize: 13.5, color: SOLID }}>
+          <div style={{ flex: 1 }}>Happiness under {under}</div>
+          <b style={{ color: p >= 0.3 ? BAD : ACCENT }}>{Math.round(p * 100)}%</b>
+          <span style={{ ...T.label, fontSize: 9, width: 86, textAlign: "right" }}>{SICK_WORDS[i]}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+function SickSheet({ data, sim, today, onClose, onVillager }) {
   const sick = sim.villagers.filter(v => v.sick);
-  const risk = sim.villagers.filter(v => !v.sick && sickChance(v.needs.healthy) > 0);
-  const clinicBuilt = sim.built.has("clinic");
+  const shopsToday = {};
+  for (const b of BUILDINGS) if (b.need && sim.built.has(b.id)) shopsToday[b.id] = dayWork(data, b.id, today);
+  const share = wholeDay(shopsToday);
+  const risk = sim.villagers.filter(v => !v.sick && sickChance(v.happy) > 0);
   return (
     <Sheet title="Sickness" onClose={onClose}>
       <div style={{ ...T.label, margin: "4px 0 8px" }}>Sick now</div>
@@ -2467,38 +2496,104 @@ function SickSheet({ sim, onClose, onVillager }) {
         {sick.map(v => (
           <div key={v.id} onClick={() => onVillager(v.id)} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 0", cursor: "pointer" }}>
             <VillagerFace v={v} size={36}/>
-            <div style={{ flex: 1, fontFamily: DISPLAY, fontSize: 17, fontWeight: 600, textTransform: "uppercase" }}>{v.name}</div>
-            <div style={{ ...T.label, color: BAD }}>−{SICK_HIT} happy</div>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontFamily: DISPLAY, fontSize: 17, fontWeight: 600, textTransform: "uppercase" }}>{v.name}</div>
+              <div style={{ ...T.label, fontSize: 9 }}>{Math.round(recoverChance(v.happy, v.needs.healthy, sim.built.has("clinic"), share) * 100)}% chance to get better tonight, so far</div>
+            </div>
+            <div style={{ ...T.label, color: BAD }}>−{SICK_DRAIN} every bar</div>
           </div>
         ))}
       </div>
-      <div style={{ ...T.label, margin: "20px 0 8px" }}>At risk tonight</div>
+      <div style={{ ...T.label, margin: "20px 0 8px" }}>Could get sick tonight</div>
       <div style={{ ...CARD, padding: "4px 14px" }}>
-        {risk.length === 0 && <div style={{ ...T.body, padding: "10px 0" }}>Nobody. Everyone's Health is 50 or more (out of 100).</div>}
+        {risk.length === 0 && <div style={{ ...T.body, padding: "10px 0" }}>Nobody. Everyone's happiness is {SICK_ODDS[SICK_ODDS.length - 1][0]} or more.</div>}
         {risk.map(v => (
           <div key={v.id} onClick={() => onVillager(v.id)} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 0", cursor: "pointer" }}>
             <VillagerFace v={v} size={36}/>
             <div style={{ flex: 1 }}>
               <div style={{ fontFamily: DISPLAY, fontSize: 17, fontWeight: 600, textTransform: "uppercase" }}>{v.name}</div>
-              <div style={{ ...T.label, fontSize: 9, color: NEEDS[2].color }}>Health {Math.round(v.needs.healthy)}/100</div>
+              <div style={{ ...T.label, fontSize: 9 }}>Happiness {v.happy}</div>
             </div>
-            <div style={T.big(22, BAD)}>{Math.round(sickChance(v.needs.healthy) * 100)}%</div>
+            <div style={T.big(22, BAD)}>{Math.round(sickChance(v.happy) * 100)}%</div>
           </div>
         ))}
       </div>
       <div style={{ ...T.label, margin: "20px 0 8px" }}>How it works</div>
       <div style={CARD}>
-        <div style={T.body}>Every villager has a <NeedWord id="healthy"/> bar from 0 to 100. Each night, the lower it is, the bigger the chance they get sick:</div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, margin: "12px 0" }}>
-          <NumTile label="Health under 50" value="33%" color={ACCENT} sub="1 in 3"/>
-          <NumTile label="Health under 30" value="45%" color={BAD} sub="almost half"/>
-          <NumTile label="Health under 15" value="60%" color={BAD} sub="more likely than not"/>
-        </div>
-        <div style={T.body}><NeedWord id="healthy"/> slowly drops every night. It drops faster when someone's <NeedWord id="fed"/> or <NeedWord id="rested"/> is below 30. A sick villager loses {SICK_HIT} happiness until they're better.</div>
-        <div style={{ ...T.body, marginTop: 8 }}>{clinicBuilt
-          ? "The Clinic sees sick villagers first. When you do your Clinic habits, everyone it sees that night is cured."
-          : `You have no Clinic yet, so the sick have to get better on their own: a ${Math.round(SELF_HEAL * 100)}% chance each night. Give the Clinic a habit to build it.`}</div>
+        <div style={T.body}>Unhappy villagers get sick. Each night, the lower someone's happiness, the bigger the chance:</div>
       </div>
+      <SickOdds/>
+      <div style={{ ...CARD, marginTop: 10 }}>
+        <div style={T.body}>While sick, <b style={{ color: BAD }}>every one of their bars drops {SICK_DRAIN} more</b> each night. That makes them unhappier, so it snowballs if you leave it.</div>
+        <div style={{ ...T.body, marginTop: 8 }}>Getting better: <b style={{ color: SOLID }}>every habit you do today raises their chance tonight</b>, in any building. A full day of habits adds +40%. Being happier helps too (up to +30%), and a good <NeedWord id="healthy"/> bar from the <BWord id="clinic"/> adds a little extra (up to +15%).</div>
+        <div style={{ ...T.body, marginTop: 8 }}>Do all your habits and a sick villager's bars still go up, just slower ({GAIN[0] - DECAY - SICK_DRAIN >= 0 ? "+" : ""}{GAIN[0] - DECAY - SICK_DRAIN} instead of +{GAIN[0] - DECAY} at level 0), and with a full day done most get better within a night or two.</div>
+      </div>
+    </Sheet>
+  );
+}
+
+// ── THE VILLAGE AT A GLANCE ────────────────────────────────────────────────
+const RANKS = [[80, "Thriving", "A new villager moves in every 3 days, if there's a free home."],
+  [60, "Content", "Nobody comes or goes."],
+  [40, "Getting by", "Nobody comes or goes, but you're close to the line."],
+  [20, "Unhappy", "Someone moves away every 2 to 3 days."],
+  [0, "Miserable", "Someone moves away every night."]];
+function VillageInfo({ sim, onClose, onVillager }) {
+  const cur = RANKS.findIndex(([min]) => sim.happy >= min);
+  const bars = NEEDS.filter(n => sim.built.has(n.home));
+  const risk = sim.villagers.filter(v => v.happy < 40).sort((a, b) => a.happy - b.happy);
+  const nextUp = cur > 0 ? RANKS[cur - 1] : null;
+  return (
+    <Sheet title="Your village" onClose={onClose} full>
+      <div style={{ ...CARD, textAlign: "center" }}>
+        <div style={T.label}>Village happiness</div>
+        <div style={{ ...T.big(52, needColor(sim.happy)), marginTop: 6 }}>{sim.happy}</div>
+        <div style={{ ...T.h2, color: needColor(sim.happy), marginTop: 2 }}>{RANKS[cur][1]}</div>
+        <div style={{ ...T.body, marginTop: 8 }}>{nextUp ? `${nextUp[0] - sim.happy} more to reach ${nextUp[1]}.` : "As good as it gets."}</div>
+      </div>
+
+      <div style={{ ...T.label, margin: "20px 0 8px" }}>Ranks</div>
+      <div style={{ ...CARD, padding: "4px 14px" }}>
+        {RANKS.map(([min, name, what], i) => (
+          <div key={name} style={{ display: "flex", gap: 12, padding: "10px 0", borderBottom: i === RANKS.length - 1 ? "none" : `1px solid ${HAIR}`, opacity: i === cur ? 1 : 0.6 }}>
+            <div style={{ width: 54, ...T.label, color: i === cur ? ACCENT : DIM, paddingTop: 3 }}>{i === 0 ? "80+" : `${min}–${RANKS[i - 1][0] - 1}`}</div>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontFamily: DISPLAY, fontSize: 16, fontWeight: 600, textTransform: "uppercase", color: i === cur ? SOLID : DIM }}>{name}{i === cur ? " · you are here" : ""}</div>
+              <div style={{ ...T.body, fontSize: 13, marginTop: 2 }}>{what}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div style={{ ...T.label, fontSize: 9, marginTop: 8, lineHeight: 1.6 }}>Under 40, the unhappiest villager leaves. Your last villager always stays.</div>
+
+      <div style={{ ...T.label, margin: "20px 0 8px" }}>Where the number comes from</div>
+      <div style={{ ...CARD, padding: "4px 14px" }}>
+        {bars.length === 0 && <div style={{ ...T.body, padding: "10px 0" }}>No buildings yet.</div>}
+        {bars.map((n, i) => (
+          <div key={n.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 0", borderBottom: `1px solid ${HAIR}` }}>
+            <div style={{ width: 86 }}><NeedWord id={n.id}/></div>
+            <div style={{ flex: 1 }}><Bar pct={sim.needAvg[n.id]} color={needColor(sim.needAvg[n.id])} h={6}/></div>
+            <div style={{ width: 30, textAlign: "right", ...T.body, color: SOLID }}>{sim.needAvg[n.id]}</div>
+          </div>
+        ))}
+        <div style={{ ...T.body, fontSize: 13, padding: "10px 0" }}>Each villager's happiness is the average of these bars (their favourite counts double), plus small bonuses for friends, birthdays and their shop. The village number is the average of everyone.</div>
+      </div>
+
+      <div style={{ ...T.label, margin: "20px 0 8px" }}>Could move away</div>
+      <div style={{ ...CARD, padding: "4px 14px" }}>
+        {risk.length === 0 && <div style={{ ...T.body, padding: "10px 0" }}>Nobody. Everyone is at 40 or more.</div>}
+        {risk.map(v => (
+          <div key={v.id} onClick={() => onVillager(v.id)} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 0", cursor: "pointer" }}>
+            <VillagerFace v={v} size={36}/>
+            <div style={{ flex: 1, fontFamily: DISPLAY, fontSize: 17, fontWeight: 600, textTransform: "uppercase" }}>{v.name}{v.sick && <span style={{ ...T.label, color: BAD, marginLeft: 8 }}>sick</span>}</div>
+            <div style={T.big(22, BAD)}>{v.happy}</div>
+          </div>
+        ))}
+      </div>
+      {risk.length > 0 && <div style={{ ...T.label, fontSize: 9, marginTop: 8, lineHeight: 1.6 }}>The village as a whole has to be under 40 for anyone to leave. When it is, the unhappiest one goes first.</div>}
+
+      <div style={{ ...T.label, margin: "20px 0 0" }}>Chance of getting sick each night</div>
+      <SickOdds/>
     </Sheet>
   );
 }
@@ -2520,7 +2615,7 @@ function HelpSheet({ data, onClose }) {
       <div style={{ ...CARD, borderColor: "rgba(242,169,59,0.4)" }}>
         <div style={{ ...T.label, color: ACCENT }}>The short version</div>
         <div style={{ ...T.body, color: SOLID, marginTop: 10 }}>1. Every habit belongs to a building.</div>
-        <div style={{ ...T.body, color: SOLID, marginTop: 6 }}>2. Do the habit, and that night its building looks after your villagers.</div>
+        <div style={{ ...T.body, color: SOLID, marginTop: 6 }}>2. Each night, every building raises or lowers one bar for every villager. Do more than half its habits and the bar goes up. Less than half and it goes down.</div>
         <div style={{ ...T.body, color: SOLID, marginTop: 6 }}>3. Well looked-after villagers are happy, and happy villages grow.</div>
         <div style={{ ...T.body, color: SOLID, marginTop: 6 }}>4. Skip habits and villagers get hungry, tired and sick, and some move away.</div>
       </div>
@@ -2532,30 +2627,24 @@ function HelpSheet({ data, onClose }) {
           <Line key={n.id} last={i === NEEDS.length - 1}>
             <div style={{ width: 82 }}><NeedWord id={n.id}/></div>
             <div style={{ flex: 1, color: DIM }}>from the <BWord id={n.home}/></div>
-            <div style={{ ...T.label, fontSize: 9 }}>−{n.decay} a night</div>
+
           </Line>
         ))}
       </Box>
-      <P>"−8 a night" means that bar loses about 8 points every night, whatever you do. Your habits are how you put points back.</P>
+      <P>Every bar works the same way: it loses <b style={{ color: SOLID }}>{DECAY} points</b> a night, and its building's habits put points back.</P>
 
       <H n="02">What happens every night</H>
-      <P>At {ds} each night (you can change the time in Settings), the village settles up for the day that just ended:</P>
+      <P>At {ds} each night (you can change the time in Settings), each building settles up for the day that just ended. It works out how much of its habits you did, <b style={{ color: SOLID }}>weighted by XP</b> (a Brutal habit counts 5 times an Easy one), then changes its bar for <b style={{ color: SOLID }}>every villager</b>:</P>
       <Box>
-        <Line><b style={{ color: ACCENT, width: 18 }}>1</b><div>Every villager's bars go down a little.</div></Line>
-        <Line><b style={{ color: ACCENT, width: 18 }}>2</b><div>Each building checks: did you do its habits today?</div></Line>
-        <Line last><b style={{ color: ACCENT, width: 18 }}>3</b><div>If you did, it adds points back to the villagers who need them most.</div></Line>
-      </Box>
-      <P>How many villagers it helps depends on how many of its habits you finished:</P>
-      <Box>
-        <Line><span style={{ width: 10, height: 10, borderRadius: 5, background: GOOD }}/><div style={{ flex: 1 }}><b>All of them:</b> it helps as many villagers as it can.</div></Line>
-        <Line><span style={{ width: 10, height: 10, borderRadius: 5, background: ACCENT }}/><div style={{ flex: 1 }}><b>Some of them:</b> it helps fewer. Do 1 of 2 and it helps half as many.</div></Line>
-        <Line><span style={{ width: 10, height: 10, borderRadius: 5, background: BAD }}/><div style={{ flex: 1 }}><b>None:</b> it helps nobody that night.</div></Line>
-        <Line last><span style={{ width: 10, height: 10, borderRadius: 5, background: FAINT }}/><div style={{ flex: 1 }}><b>Nothing was due there that day</b> (like a rest day): that bar simply doesn't go down that night.</div></Line>
+        <Line><span style={{ width: 10, height: 10, borderRadius: 5, background: GOOD }}/><div style={{ flex: 1 }}><b>All done:</b> the bar goes up (+{GAIN[0] - DECAY} at level 0, up to +{GAIN[5] - DECAY} at level 5).</div></Line>
+        <Line><span style={{ width: 10, height: 10, borderRadius: 5, background: ACCENT }}/><div style={{ flex: 1 }}><b>Half done:</b> it holds about steady.</div></Line>
+        <Line><span style={{ width: 10, height: 10, borderRadius: 5, background: BAD }}/><div style={{ flex: 1 }}><b>Less than half:</b> it goes down. None done: −{DECAY}.</div></Line>
+        <Line last><span style={{ width: 10, height: 10, borderRadius: 5, background: FAINT }}/><div style={{ flex: 1 }}><b>Nothing was due there</b> (like a rest day): no change at all.</div></Line>
       </Box>
       <P>Those coloured dots are the same ones you see next to each building on the map.</P>
 
       <H n="03">Happiness</H>
-      <P>A villager's happiness (0 to 100) is the average of their bars. Being sick takes {SICK_HIT} points off it.</P>
+      <P>A villager's happiness (0 to 100) is the average of their bars. The village's happiness is the average of everyone. Tap "Your village" on the map to see the ranks and who's at risk.</P>
       <Box>
         <Line><b style={{ color: GOOD, width: 64 }}>80+</b><div>New villagers move in every few days, if there's a free home.</div></Line>
         <Line><b style={{ color: ACCENT, width: 64 }}>40–79</b><div>Nobody comes or goes.</div></Line>
@@ -2563,43 +2652,38 @@ function HelpSheet({ data, onClose }) {
       </Box>
 
       <H n="04">Building levels</H>
-      <P>Every habit is worth <b style={{ color: SOLID }}>XP</b>, set by how hard it is: Easy 2, Light 4, Solid 6, Hard 8, Brutal 10. Do it and its building gets that XP. Miss it and the building loses half.</P>
-      <P>More XP means a higher level (0 to 5). A higher level helps more villagers each night, and gives each of them more points:</P>
+      <P>Every habit is worth <b style={{ color: SOLID }}>XP</b>, set by how hard it is: Easy 2, Light 4, Solid 6, Hard 8, Brutal 10. Do it and its building gets that XP. Miss it and the building loses the same amount. So a building only grows if you do more than you miss.</P>
+      <P>A higher level (0 to 5) makes good days count for more:</P>
       <Box>
         <div style={{ display: "flex", gap: 8, padding: "10px 0 6px", ...T.label, fontSize: 8.5 }}>
-          <div style={{ width: 92 }}>Level</div><div style={{ flex: 1 }}>XP needed</div><div style={{ width: 70, textAlign: "right" }}>Helps</div><div style={{ width: 60, textAlign: "right" }}>Each gets</div>
+          <div style={{ width: 110 }}>Level</div><div style={{ flex: 1 }}>XP needed</div><div style={{ width: 90, textAlign: "right" }}>All done</div>
         </div>
         {[0,1,2,3,4,5].map(l => (
           <div key={l} style={{ display: "flex", gap: 8, padding: "8px 0", borderTop: `1px solid ${HAIR}`, ...T.body, fontSize: 13, color: SOLID }}>
-            <div style={{ width: 92 }}>{l} · {LEVEL_NAMES[l]}</div>
+            <div style={{ width: 110 }}>{l} · {LEVEL_NAMES[l]}</div>
             <div style={{ flex: 1, color: DIM }}>{BUILD_XP[l]}</div>
-            <div style={{ width: 70, textAlign: "right" }}>{SERVES[l]} {SERVES[l] === 1 ? "person" : "people"}</div>
-            <div style={{ width: 60, textAlign: "right", color: GOOD }}>+{RESTORE[l]}</div>
+            <div style={{ width: 90, textAlign: "right", color: GOOD }}>+{GAIN[l] - DECAY} a night</div>
           </div>
         ))}
       </Box>
-      <P>Example: a level 2 <BWord id="ramen"/> feeds 4 villagers a night, and each of their <NeedWord id="fed"/> bars goes up 20 points.</P>
       <div style={{ ...CARD, marginTop: 12, borderColor: "rgba(242,169,59,0.35)" }}>
         <div style={{ ...T.label, color: ACCENT }}>XP and points are different</div>
         <div style={{ ...T.body, color: SOLID, marginTop: 8 }}><b>XP</b> is for the building. It decides the building's level.</div>
         <div style={{ ...T.body, color: SOLID, marginTop: 6 }}><b>Points</b> are for villagers. They fill each person's bars.</div>
-        <div style={{ ...T.body, marginTop: 10 }}>Say your <BWord id="library"/> is level 1 (helps 2 people, +15 each) and has 2 habits. Every night, every villager's <NeedWord id="learning"/> drops 4 points. Then:</div>
-        <div style={{ ...T.body, marginTop: 6 }}>· Do both habits: 2 villagers get +15 (so they end the night +11).</div>
-        <div style={{ ...T.body, marginTop: 4 }}>· Do 1 of the 2: 1 villager gets +15.</div>
-        <div style={{ ...T.body, marginTop: 4 }}>· Do neither: nobody gets anything, everyone is just −4.</div>
-        <div style={{ ...T.body, marginTop: 10 }}>The habits' XP goes to the Library either way you do them, and slowly levels it up so it can help more people.</div>
+        <div style={{ ...T.body, marginTop: 10 }}>Say your <BWord id="library"/> is level 0 and has two habits, a Hard one (8 XP) and an Easy one (2 XP):</div>
+        <div style={{ ...T.body, marginTop: 6 }}>· Do both: everyone's <NeedWord id="learning"/> +{GAIN[0] - DECAY}. The Library gets +10 XP.</div>
+        <div style={{ ...T.body, marginTop: 4 }}>· Do only the Hard one (80%): {barChange(0, 0.8) >= 0 ? "+" : "−"}{Math.abs(barChange(0, 0.8))}. +8 −2 = +6 XP.</div>
+        <div style={{ ...T.body, marginTop: 4 }}>· Do only the Easy one (20%): −{-barChange(0, 0.2)}. +2 −8 = −6 XP.</div>
+        <div style={{ ...T.body, marginTop: 4 }}>· Do neither: −{DECAY}, and −10 XP.</div>
       </div>
       <P>Level 0 is <b style={{ color: SOLID }}>run-down</b>: what a building becomes when you keep skipping its habits. It still works, just barely.</P>
       <P>The <BWord id="hall"/> is different. It counts the XP from every building and decides how many homes there are: {HOMES.map((h, i) => `level ${i}: ${h}`).join(", ")}.</P>
 
       <H n="05">Getting sick</H>
-      <P>If a villager's <NeedWord id="healthy"/> bar is low, they might get sick that night:</P>
-      <Box>
-        <Line><div style={{ flex: 1 }}><NeedWord id="healthy"/> below 50</div><b style={{ color: ACCENT }}>1 in 3 chance</b></Line>
-        <Line><div style={{ flex: 1 }}><NeedWord id="healthy"/> below 30</div><b style={{ color: BAD }}>almost 1 in 2</b></Line>
-        <Line last><div style={{ flex: 1 }}><NeedWord id="healthy"/> below 15</div><b style={{ color: BAD }}>more likely than not</b></Line>
-      </Box>
-      <P>Being hungry (<NeedWord id="fed"/> below 30) or exhausted (<NeedWord id="rested"/> below 30) makes <NeedWord id="healthy"/> drop faster. The <BWord id="clinic"/> cures sick villagers on nights you do its habits. With no Clinic, they only get better on their own about 1 night in 4.</P>
+      <P>Unhappy villagers get sick. Each night, the lower someone's happiness, the bigger the chance:</P>
+      <SickOdds/>
+      <P>A sick villager loses <b style={{ color: BAD }}>{SICK_DRAIN} extra points on every bar</b> each night, so being sick makes them unhappier still. It's felt, but it can't trap them: a building with all its habits done still adds more than sickness takes away.</P>
+      <P>Getting better: each night a sick villager has a chance to recover. Doing your habits, in any building, is the biggest part of it: a full day adds +40%. Being happier adds up to +30%, and a good <NeedWord id="healthy"/> bar from the <BWord id="clinic"/> adds up to +15%. A full day of habits usually heals them in a night or two.</P>
 
       <H n="06">Training: double XP</H>
       <P>On the Train tab, pick a habit and time yourself doing it (at least 1 minute). That habit then pays its XP <b style={{ color: SOLID }}>twice</b> today.</P>
@@ -2667,7 +2751,7 @@ function ShopSheet({ coins, data, onBuy, onEdit, onClose }) {
 // ═══════════════════════════════════════════════════════════════════════════
 const monthDay = (md) => { const [m, d] = md.split("-").map(Number); return `${MONTHS[m - 1].slice(0, 3)} ${d}`; };
 
-// ── EVENT LINES (used in the morning report and "Last nights") ─────────────
+// ── EVENT LINES (used in the night summary) ─────────────
 function EventLine({ e }) {
   const nm = (x, c) => <b style={{ color: c || SOLID }}>{x}</b>;
   const b = e.building ? buildingById(e.building) : null;
@@ -2686,24 +2770,36 @@ function EventLine({ e }) {
 }
 
 // ── THE MORNING REPORT ─────────────────────────────────────────────────────
-// The first time you open the app each day: what happened while you slept.
-function MorningReport({ data, sim, today, onClose, onVillager }) {
-  const night = sim.nights.filter(n => n.dk < today).slice(-1)[0];
+// What happened on one night. Opens by itself the first time you open the app
+// each day; also from the map (newspaper icon) and from the Calendar.
+function MorningReport({ data, sim, today, dk, onClose, onVillager, closeText = "To the village" }) {
+  const all = sim.nights.filter(n => n.dk < today);
+  const [pick, setPick] = useState(dk || null);
+  const night = (pick && all.find(n => n.dk === pick)) || all.slice(-1)[0];
   if (!night) return null;
+  const idx = all.indexOf(night);
+  const latest = idx === all.length - 1;
+  const go = (d) => { const n = all[idx + d]; if (n) setPick(n.dk); };
   const before = sim.nights.filter(n => n.dk < night.dk).slice(-1)[0];
   const evs = sim.events.filter(e => e.dk === night.dk);
   const quote = villagerQuote(sim, night);
   const qv = quote && sim.villagers.find(v => v.name === quote.name);
   const delta = before ? night.happy - before.happy : 0;
-  const monday = dayOfWeek(today) === 1;
+  const monday = latest && dayOfWeek(today) === 1;
   const week = monday ? weekSummary(data, sim, today) : null;
   const letters = evs.filter(e => e.kind === "left" && e.letter);
   return (
     <div style={{ position: "fixed", inset: 0, zIndex: 85, background: "radial-gradient(90% 60% at 50% 20%, #2b2a24 0%, #0f0e0c 70%)",
       overflowY: "auto", paddingTop: "calc(env(safe-area-inset-top, 0px) + 22px)", paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 24px)" }}>
       <div style={{ maxWidth: 520, margin: "0 auto", padding: "0 20px" }}>
-        <div style={{ ...T.label, color: ACCENT }}>{night.paused ? "The village rested" : `While you slept · ${prettyDay(night.dk)}`}</div>
-        <div style={{ ...T.h1, fontSize: 38, marginTop: 8 }}>Good morning</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <button onClick={() => go(-1)} disabled={idx === 0} aria-label="Night before" style={{ ...BTN.quiet, width: 40, height: 40, padding: 0, color: idx === 0 ? FAINT : SOLID }}>‹</button>
+          <div style={{ flex: 1, textAlign: "center" }}>
+            <div style={{ ...T.label, color: ACCENT }}>{night.paused ? "The village rested" : "Summary for"}</div>
+            <div style={{ ...T.h1, fontSize: 30, marginTop: 4 }}>{prettyDay(night.dk)}</div>
+          </div>
+          <button onClick={() => go(1)} disabled={latest} aria-label="Night after" style={{ ...BTN.quiet, width: 40, height: 40, padding: 0, color: latest ? FAINT : SOLID }}>›</button>
+        </div>
 
         {quote && (
           <div onClick={() => qv && onVillager(qv.id)} style={{ ...CARD, marginTop: 20, display: "flex", gap: 14, alignItems: "center", cursor: qv ? "pointer" : "default" }}>
@@ -2718,12 +2814,12 @@ function MorningReport({ data, sim, today, onClose, onVillager }) {
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 12 }}>
           <NumTile label="Happiness" value={night.happy} color={needColor(night.happy)} bar={night.happy}
             sub={before ? (delta > 0 ? `up ${delta} from the night before` : delta < 0 ? `down ${-delta} from the night before` : "same as the night before") : null}/>
-          <NumTile label="Villagers" value={`${night.pop}/${sim.homes}`} sub={`${sim.sick} sick now`}/>
+          <NumTile label="Villagers" value={night.pop} sub={latest ? `${sim.sick} sick now` : null}/>
         </div>
 
         {!night.paused && (
           <>
-            <div style={{ ...T.label, margin: "22px 0 8px" }}>Last night in each building</div>
+            <div style={{ ...T.label, margin: "22px 0 8px" }}>Each building that night</div>
             <div style={{ ...CARD, padding: "4px 14px" }}>
               {Object.entries(night.shops || {}).length === 0 && <div style={{ ...T.body, padding: "10px 0" }}>No buildings yet. Give one a habit to build it.</div>}
               {Object.entries(night.shops || {}).map(([bid, x], i, arr) => {
@@ -2733,10 +2829,7 @@ function MorningReport({ data, sim, today, onClose, onVillager }) {
                     <span style={{ width: 9, height: 9, borderRadius: 5, marginTop: 6, flexShrink: 0,
                       background: x.open == null ? FAINT : x.open >= 1 ? GOOD : x.open > 0 ? ACCENT : BAD }}/>
                     <div style={{ ...T.body, fontSize: 13.5, flex: 1 }}>
-                      <b style={{ color: b.color }}>{b.name}</b>{" "}
-                      {x.open == null ? <>had a day off. Nobody's {need.name} dropped.</>
-                        : x.open <= 0 ? <>was closed. Nobody got {need.name} points.</>
-                        : <>{bid === "ramen" ? "fed" : "looked after"} {x.served.join(", ")} (+{RESTORE[x.level]} {need.name}).</>}
+                      <b style={{ color: b.color }}>{b.name}</b>: {shopLine(x, need.name)}
                     </div>
                   </div>
                 );
@@ -2773,7 +2866,7 @@ function MorningReport({ data, sim, today, onClose, onVillager }) {
           </>
         )}
 
-        <button onClick={onClose} style={{ ...BTN.outline, width: "100%", marginTop: 28, background: SOLID, color: BG }}>To the village</button>
+        <button onClick={onClose} style={{ ...BTN.outline, width: "100%", marginTop: 28, background: SOLID, color: BG }}>{closeText}</button>
       </div>
     </div>
   );
@@ -3203,6 +3296,7 @@ function SettingsSheet({ data, today, update, onClose }) {
   const pause = activePause(data, today);
   const wait = nextPauseDay(data, today);
   const [len, setLen] = useState(7);
+  const [ask, setAsk] = useState(null);    // "restart" or "clear"
   const backup = () => {
     try {
       const blob = new Blob([JSON.stringify(data, null, 1)], { type: "application/json" });
@@ -3241,11 +3335,21 @@ function SettingsSheet({ data, today, update, onClose }) {
         </>
       )}
 
-      <div style={{ ...T.label, margin: "26px 0 8px" }}>Screen check</div>
-      <div style={{ ...T.label, fontSize: 9, lineHeight: 1.7 }}>{(() => { const n = screenNumbers(); return `window ${n.inner} · visible ${n.visual} · screen ${n.screen} · home-screen app ${n.standalone ? "yes" : "no"}`; })()}</div>
       <div style={{ ...T.label, margin: "26px 0 8px" }}>Your data</div>
       <div style={T.body}>Saved online after every change, plus a copy on this phone each day.</div>
       <button onClick={backup} style={{ ...BTN.ghost, width: "100%", marginTop: 10 }}>Download a backup file</button>
+
+      <div style={{ ...T.label, margin: "26px 0 8px" }}>Start over</div>
+      <button onClick={() => setAsk("restart")} style={{ ...BTN.ghost, width: "100%" }}>Restart village</button>
+      <div style={{ ...T.small, marginTop: 6 }}>Every building back to level 0, coins to 0, new villagers. Your habits and their history stay.</div>
+      <button onClick={() => setAsk("clear")} style={{ ...BTN.ghost, width: "100%", marginTop: 14, color: BAD }}>Clear habit history</button>
+      <div style={{ ...T.small, marginTop: 6 }}>Keeps every habit but wipes what you've logged, so each one starts fresh today. The village restarts too.</div>
+      {ask && <Confirm title={ask === "restart" ? "Restart the village?" : "Clear all habit history?"} yes={ask === "restart" ? "Restart" : "Clear history"}
+        body={ask === "restart"
+          ? "Buildings go back to level 0, coins to 0, and new villagers move in. Bought decorations are removed. Your habits and their history stay."
+          : "Every habit stays, but all its ticks are wiped and it counts from today. The village restarts too. This can't be undone (but you can download a backup first)."}
+        onYes={() => { update(d => ask === "restart" ? restartVillage(d, today) : clearHabitHistory(d, today)); setAsk(null); onClose(); }}
+        onNo={() => setAsk(null)}/>}
     </Sheet>
   );
 }
@@ -3980,7 +4084,8 @@ function dayScore(data, dk) {
   if (!due.length) return null;
   return due.filter(t => isDoneOn(t, dk)).length / due.length;
 }
-function CalendarScreen({ data, today, onPickDay }) {
+function CalendarScreen({ data, sim, today, onPickDay, onNight }) {
+  const hasNight = (d) => d < today && sim && sim.nights.some(n => n.dk === d);
   const [month, setMonth] = useState(today.slice(0, 7));
   const [y, m] = month.split("-").map(Number);
   const first = `${month}-01`;
@@ -4011,7 +4116,7 @@ function CalendarScreen({ data, today, onPickDay }) {
           const s = dk <= today ? dayScore(data, dk) : null;
           const bg = s == null ? BG_UP : s >= 1 ? GOOD : s >= 0.5 ? ACCENT : s > 0 ? "rgba(239,106,85,0.6)" : "rgba(239,106,85,0.25)";
           return (
-            <button key={dk} onClick={() => setSel(dk)} style={{ aspectRatio: "1 / 1", borderRadius: 10, border: dk === sel ? `2px solid ${SOLID}` : `1px solid ${HAIR}`,
+            <button key={dk} onClick={() => { setSel(dk); if (hasNight(dk)) onNight(dk); }} style={{ aspectRatio: "1 / 1", borderRadius: 10, border: dk === sel ? `2px solid ${SOLID}` : `1px solid ${HAIR}`,
               background: bg, color: s != null && s >= 0.5 ? "#15120a" : DIM, fontFamily: FONT, fontSize: 13, fontWeight: 800,
               cursor: "pointer", opacity: dk > today ? 0.35 : 1, position: "relative", padding: 0 }}>
               {Number(dk.slice(8))}
@@ -4045,6 +4150,9 @@ function CalendarScreen({ data, today, onPickDay }) {
             <span style={{ ...T.small, color: buildingById(t.home).color }}>{buildingById(t.home).name}</span>
           </div>
         ))}
+        {hasNight(sel) && (
+          <button onClick={() => onNight(sel)} style={{ ...BTN.ghost, width: "100%", marginTop: 12 }}>That night's summary</button>
+        )}
         {sel <= today && daysBetween(sel, today) <= 7 && (
           <button onClick={() => onPickDay(sel)} style={{ ...BTN.ghost, width: "100%", marginTop: 12 }}>Change this day</button>
         )}
@@ -4113,6 +4221,7 @@ export default function App() {
   const [sickOpen, setSickOpen] = useState(false);
   const [rehomeLater, setRehomeLater] = useState(false);
   const [reportShut, setReportShut] = useState(false);
+  const [report, setReport] = useState(null);   // a night to show: { dk, from }
   const [toastMsg, setToastMsg] = useState(null);
 
   // Paint the whole page dark, so no strip of another color shows at the
@@ -4182,7 +4291,7 @@ export default function App() {
             </div>
           )}
           {tab === "village" && <VillageScreen data={data} sim={sim} today={today} status={status} update={update}
-            onOpen={setOpen} onSettings={() => setSettings(true)} onHelp={() => setHelp(true)}
+            onOpen={setOpen} onSettings={() => setSettings(true)} onHelp={() => setHelp(true)} onReport={() => setReport({ dk: null, from: "village" })}
             onVillager={setVillager} onSick={() => setSickOpen(true)}/>}
           {tab === "tasks" && <TasksScreen data={data} update={update}/>}
           {["today", "train", "tasks"].includes(tab) && <div style={{ padding: "0 18px" }}><Tip id={tab === "today" ? "habits" : tab} data={data} update={update}/></div>}
@@ -4190,7 +4299,7 @@ export default function App() {
             onTap={tap} onEdit={(id) => setEdit({ id })} onNew={(home) => setEdit({ home })}/>}
           {tab === "train" && <TrainScreen data={data} today={today} update={update} toast={toast}/>}
           {tab === "stats" && <StatsScreen data={data} today={today}/>}
-          {tab === "calendar" && <CalendarScreen data={data} today={today} onPickDay={(d) => { setDk(d); setTab("today"); }}/>}
+          {tab === "calendar" && <CalendarScreen data={data} sim={sim} today={today} onNight={(d) => setReport({ dk: d, from: "calendar" })} onPickDay={(d) => { setDk(d); setTab("today"); }}/>}
         </div>
       </div>
 
@@ -4213,10 +4322,14 @@ export default function App() {
         <MorningReport data={data} sim={sim} today={today} onVillager={(id) => { setReportShut(true); update(d => ({ ...d, settings: { ...d.settings, lastReport: today } })); setTab("village"); setVillager(id); }}
           onClose={() => { setReportShut(true); update(d => ({ ...d, settings: { ...d.settings, lastReport: today } })); setTab("village"); }}/>
       )}
+      {report && (
+        <MorningReport data={data} sim={sim} today={today} dk={report.dk} closeText={report.from === "calendar" ? "Back to calendar" : "Close"}
+          onVillager={(id) => { setReport(null); setTab("village"); setVillager(id); }} onClose={() => setReport(null)}/>
+      )}
       {!rehomeLater && !edit && data.tasks.some(t => !t.archived && t.home === "hall") && (
         <RehomeSheet data={data} update={update} onClose={() => setRehomeLater(true)}/>
       )}
-      {sickOpen && <SickSheet sim={sim} onClose={() => setSickOpen(false)} onVillager={(id) => { setSickOpen(false); setVillager(id); }}/>}
+      {sickOpen && <SickSheet data={data} sim={sim} today={today} onClose={() => setSickOpen(false)} onVillager={(id) => { setSickOpen(false); setVillager(id); }}/>}
       {villager && <VillagerSheet data={data} sim={sim} id={villager} today={today} update={update} onClose={() => setVillager(null)}/>}
       {toastMsg && (
         <div style={{ position: "fixed", left: 16, right: 16, bottom: "calc(env(safe-area-inset-bottom, 0px) + 76px)", zIndex: 90,
