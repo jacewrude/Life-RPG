@@ -912,6 +912,7 @@ function Icon({ name, size = 22, color = "currentColor", stroke = 1.8 }) {
     habits: <><circle cx="12" cy="12" r="8.5" {...p}/><path d="m8.3 12.3 2.5 2.5 5-5.2" {...p}/></>,
     train: <><circle cx="12" cy="13.5" r="7.5" {...p}/><path d="M12 13.5V9.5M10 2.8h4M18.5 6.5l1.3-1.3" {...p}/></>,
     time: <><path d="M4 20V10M10 20V4M16 20v-7M21 20H3" {...p}/></>,
+    door: <><path d="M6 21V4.5A1.5 1.5 0 0 1 7.5 3h9A1.5 1.5 0 0 1 18 4.5V21M3.5 21h17" {...p}/><circle cx="14.5" cy="12.5" r="1" fill={color} stroke="none"/></>,
     calendar: <><rect x="3.5" y="5" width="17" height="15.5" rx="2.5" {...p}/><path d="M3.5 10h17M8 3v4M16 3v4" {...p}/></>,
     settings: <><circle cx="12" cy="12" r="3" {...p}/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7" {...p}/></>,
     close: <><path d="M6 6l12 12M18 6 6 18" {...p}/></>,
@@ -4161,6 +4162,402 @@ function CalendarScreen({ data, sim, today, onPickDay, onNight }) {
   );
 }
 // ═══════════════════════════════════════════════════════════════════════════
+//  SALES: doors, conversations, quotes and objections, by day and month
+// ═══════════════════════════════════════════════════════════════════════════
+// Saved in data.sales:
+//   days: { "2026-12-18": { doors, convos, quotes, obj: { price: 2, … }, other: [{ id, text }] } }
+//   cats: [{ id, name, hidden }]   (the objection buttons, in order)
+// Nothing here touches habits, XP or the village.
+const SALES_CATS = [
+  { id: "price",    name: "Price" },
+  { id: "think",    name: "Needs to think about it" },
+  { id: "notint",   name: "Not interested" },
+  { id: "ring",     name: "Has Ring / cameras" },
+  { id: "has",      name: "Already has security" },
+  { id: "spouse",   name: "Talk to spouse first" },
+  { id: "renter",   name: "Renting / not the owner" },
+  { id: "busy",     name: "Bad time / busy" },
+  { id: "safe",     name: "Feels safe already" },
+  { id: "contract", name: "Doesn't want a contract" },
+];
+const PIE_COLORS = ["#f2a93b", "#6cc49a", "#8fa8e0", "#e2622a", "#c9a2f2", "#5ec2c9", "#d95a4a",
+  "#e0c45a", "#7fb0a0", "#d88fb8", "#a3b86c", "#b08f6c", "#6c8fb0", "#c97a5e"];
+const OTHER_COLOR = "rgba(244,239,230,0.45)";
+
+function salesOf(data) {
+  const s = (data.sales && typeof data.sales === "object") ? data.sales : {};
+  const cats = Array.isArray(s.cats) && s.cats.length ? s.cats : SALES_CATS;
+  return { days: (s.days && typeof s.days === "object") ? s.days : {}, cats };
+}
+const EMPTY_DAY = { doors: 0, convos: 0, quotes: 0, obj: {}, other: [] };
+function salesDay(data, dk) {
+  const d = salesOf(data).days[dk] || {};
+  return { ...EMPTY_DAY, ...d, obj: d.obj || {}, other: Array.isArray(d.other) ? d.other : [] };
+}
+// Change one day. Keeps the counts sensible: you can't talk to more people
+// than doors you knocked, or quote more people than you talked to.
+function setSalesDay(data, dk, fn) {
+  const s = salesOf(data);
+  let d = fn(salesDay(data, dk));
+  const n = (x) => Math.max(0, Math.round(Number(x) || 0));
+  d = { ...d, doors: n(d.doors), convos: n(d.convos), quotes: n(d.quotes) };
+  return { ...data, sales: { ...(data.sales || {}), cats: s.cats, days: { ...s.days, [dk]: d } } };
+}
+const objTotal = (d) => Object.values(d.obj).reduce((a, b) => a + b, 0) + d.other.length;
+const pctOf = (a, b) => b > 0 ? Math.round((a / b) * 100) : null;
+
+// Every objection from a set of days, biggest first, as pie slices.
+function objSlices(data, days) {
+  const { cats } = salesOf(data);
+  const counts = {}, others = {};
+  for (const d of days) {
+    for (const [k, v] of Object.entries(d.obj)) counts[k] = (counts[k] || 0) + v;
+    for (const o of d.other) { const t = (o.text || "").trim() || "Other"; others[t] = (others[t] || 0) + 1; }
+  }
+  const slices = cats.map((c, i) => ({ id: c.id, name: c.name, n: counts[c.id] || 0, color: PIE_COLORS[i % PIE_COLORS.length] }))
+    .filter(x => x.n > 0);
+  const otherN = Object.values(others).reduce((a, b) => a + b, 0);
+  if (otherN) slices.push({ id: "_other", name: "Other", n: otherN, color: OTHER_COLOR });
+  slices.sort((a, b) => b.n - a.n);
+  const otherList = Object.entries(others).sort((a, b) => b[1] - a[1]);
+  return { slices, otherList, total: slices.reduce((a, x) => a + x.n, 0) };
+}
+
+function Pie({ slices, total, size = 170 }) {
+  const r = size / 2, ir = r * 0.58;
+  let a0 = -Math.PI / 2;
+  const pt = (a, rad) => [r + rad * Math.cos(a), r + rad * Math.sin(a)];
+  return (
+    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ display: "block" }}>
+      {slices.length === 1 && <circle cx={r} cy={r} r={(r + ir) / 2} fill="none" stroke={slices[0].color} strokeWidth={r - ir}/>}
+      {slices.length > 1 && slices.map(s => {
+        const a1 = a0 + (s.n / total) * Math.PI * 2;
+        const big = a1 - a0 > Math.PI ? 1 : 0;
+        const [x0, y0] = pt(a0, r), [x1, y1] = pt(a1, r), [x2, y2] = pt(a1, ir), [x3, y3] = pt(a0, ir);
+        const d = `M${x0} ${y0} A${r} ${r} 0 ${big} 1 ${x1} ${y1} L${x2} ${y2} A${ir} ${ir} 0 ${big} 0 ${x3} ${y3}Z`;
+        a0 = a1;
+        return <path key={s.id} d={d} fill={s.color} stroke={BG_UP} strokeWidth="2"/>;
+      })}
+      <text x={r} y={r - 2} textAnchor="middle" fill={SOLID} style={{ fontFamily: DISPLAY, fontSize: 30, fontWeight: 700 }}>{total}</text>
+      <text x={r} y={r + 16} textAnchor="middle" fill={FAINT} style={{ fontFamily: MONO, fontSize: 9, fontWeight: 700, letterSpacing: 1.2 }}>OBJECTIONS</text>
+    </svg>
+  );
+}
+function ObjectionChart({ data, days, empty, onMakeCat }) {
+  const { slices, otherList, total } = objSlices(data, days);
+  if (!total) return <div style={{ ...T.body, padding: "6px 0" }}>{empty}</div>;
+  return (
+    <>
+      <div style={{ display: "flex", justifyContent: "center", padding: "6px 0 14px" }}><Pie slices={slices} total={total}/></div>
+      {slices.map((s, i) => (
+        <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderTop: i ? `1px solid ${HAIR}` : "none" }}>
+          <span style={{ width: 12, height: 12, borderRadius: 3, background: s.color, flexShrink: 0 }}/>
+          <div style={{ flex: 1, ...T.body, color: SOLID }}>{i === 0 && slices.length > 1 ? "★ " : ""}{s.name}</div>
+          <div style={{ ...T.body, color: SOLID, fontWeight: 750 }}>{s.n}</div>
+          <div style={{ ...T.label, width: 42, textAlign: "right" }}>{Math.round((s.n / total) * 100)}%</div>
+        </div>
+      ))}
+      {otherList.length > 0 && (
+        <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${HAIR}` }}>
+          <div style={{ ...T.label, marginBottom: 6 }}>What "Other" was</div>
+          {otherList.map(([text, n]) => (
+            <div key={text} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0" }}>
+              <div style={{ flex: 1, ...T.body, fontSize: 13.5 }}>"{text}"{n > 1 ? ` ×${n}` : ""}</div>
+              {onMakeCat && text !== "Other" && (
+                <button onClick={() => onMakeCat(text)} style={{ ...BTN.chip(false), padding: "5px 10px", fontSize: 11.5 }}>Make a button</button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+function RateTile({ label, a, b, sub }) {
+  const p = pctOf(a, b);
+  return (
+    <div style={{ ...CARD, padding: 12, flex: 1, minWidth: 0 }}>
+      <div style={{ ...T.label, fontSize: 9 }}>{label}</div>
+      <div style={{ ...T.big(26, p == null ? FAINT : SOLID), marginTop: 6 }}>{p == null ? "–" : `${p}%`}</div>
+      <div style={{ ...T.small, fontSize: 10.5, marginTop: 4 }}>{sub}</div>
+    </div>
+  );
+}
+function Rates({ d }) {
+  return (
+    <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+      <RateTile label="Talk rate" a={d.convos} b={d.doors} sub="doors → convos"/>
+      <RateTile label="Quote rate" a={d.quotes} b={d.convos} sub="convos → quotes"/>
+      <RateTile label="Overall" a={d.quotes} b={d.doors} sub="doors → quotes"/>
+    </div>
+  );
+}
+
+// One big counter: − number +. The number can be typed in too.
+function Counter({ label, value, color, onChange }) {
+  const [txt, setTxt] = useState(null);
+  return (
+    <div style={{ ...CARD, padding: "12px 12px 10px", display: "flex", alignItems: "center", gap: 10 }}>
+      <div style={{ flex: 1 }}>
+        <div style={{ ...T.label, color }}>{label}</div>
+        <input value={txt ?? String(value)} inputMode="numeric" aria-label={label}
+          onFocus={(e) => { setTxt(String(value)); setTimeout(() => e.target.select(), 0); }}
+          onChange={(e) => setTxt(e.target.value.replace(/[^0-9]/g, "").slice(0, 4))}
+          onBlur={() => { if (txt !== null) { onChange(Number(txt) || 0); setTxt(null); } }}
+          onKeyDown={(e) => { if (e.key === "Enter") e.target.blur(); }}
+          style={{ ...T.big(40), background: "transparent", border: "none", outline: "none", padding: 0, width: "100%", marginTop: 4 }}/>
+      </div>
+      <button onClick={() => { haptic(6); onChange(value - 1); }} disabled={value <= 0} aria-label={`One less ${label}`}
+        style={{ ...BTN.ghost, width: 50, height: 50, padding: 0, fontSize: 24, color: value <= 0 ? FAINT : SOLID }}>−</button>
+      <button onClick={() => { haptic(10); onChange(value + 1); }} aria-label={`One more ${label}`}
+        style={{ ...BTN.solid, width: 64, height: 64, padding: 0, fontSize: 30, background: color, borderRadius: 18 }}>+</button>
+    </div>
+  );
+}
+
+function SalesScreen({ data, today, update }) {
+  const [view, setView] = useState("day");
+  const [month, setMonth] = useState(today.slice(0, 7));
+  const [sel, setSel] = useState(today);
+  const [otherOpen, setOtherOpen] = useState(false);
+  const [otherTxt, setOtherTxt] = useState("");
+  const [catsOpen, setCatsOpen] = useState(false);
+  const { days, cats } = salesOf(data);
+  const d = salesDay(data, sel);
+  const [y, m] = month.split("-").map(Number);
+  const first = `${month}-01`;
+  const lead = (dayOfWeek(first) + 6) % 7;
+  const count = new Date(y, m, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < lead; i++) cells.push(null);
+  for (let i = 1; i <= count; i++) cells.push(`${month}-${pad2(i)}`);
+  const shift = (n) => { const dt = new Date(y, m - 1 + n, 1); setMonth(`${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}`); };
+  const monthDays = cells.filter(Boolean).map(k => salesDay(data, k));
+  const tot = monthDays.reduce((a, x) => ({ doors: a.doors + x.doors, convos: a.convos + x.convos, quotes: a.quotes + x.quotes }), { doors: 0, convos: 0, quotes: 0 });
+  const worked = monthDays.filter(x => x.doors > 0 || x.convos > 0 || x.quotes > 0).length;
+  const maxDoors = Math.max(1, ...monthDays.map(x => x.doors));
+
+  const change = (fn) => update(dd => setSalesDay(dd, sel, fn));
+  // Counting up keeps the funnel in order (a quote means you talked, a talk
+  // means you knocked). Counting down never touches the other numbers.
+  const setDoors = (v) => change(x => ({ ...x, doors: v }));
+  const setConvos = (v) => change(x => ({ ...x, convos: v, doors: Math.max(x.doors, v) }));
+  const setQuotes = (v) => change(x => ({ ...x, quotes: v, convos: Math.max(x.convos, v), doors: Math.max(x.doors, v) }));
+  const addObj = (id, by) => change(x => {
+    const n = Math.max(0, (x.obj[id] || 0) + by);
+    const obj = { ...x.obj, [id]: n };
+    if (!n) delete obj[id];
+    const next = { ...x, obj };
+    // logging an objection counts the conversation it came from
+    if (by > 0 && objTotal(next) > x.convos) { next.convos = objTotal(next); next.doors = Math.max(x.doors, next.convos); }
+    return next;
+  });
+  const addOther = () => {
+    const text = otherTxt.trim();
+    if (!text) return;
+    change(x => {
+      const next = { ...x, other: [...x.other, { id: "o" + Date.now().toString(36), text }] };
+      if (objTotal(next) > x.convos) { next.convos = objTotal(next); next.doors = Math.max(x.doors, next.convos); }
+      return next;
+    });
+    haptic(10); setOtherTxt(""); setOtherOpen(false);
+  };
+  const removeOther = (oid) => change(x => ({ ...x, other: x.other.filter(o => o.id !== oid) }));
+  const makeCat = (name) => update(dd => {
+    const s = salesOf(dd);
+    if (s.cats.some(c => c.name.toLowerCase() === name.toLowerCase())) return dd;
+    return { ...dd, sales: { ...(dd.sales || {}), days: s.days, cats: [...s.cats, { id: "c" + Date.now().toString(36), name }] } };
+  });
+  const shown = cats.filter(c => !c.hidden);
+  const future = sel > today;
+
+  return (
+    <div style={{ padding: "0 16px 40px" }}>
+      <div style={{ display: "flex", alignItems: "flex-end", padding: "18px 0 12px" }}>
+        <div style={{ flex: 1 }}>
+          <div style={T.label}>Door to door</div>
+          <div style={{ ...T.h1, marginTop: 4 }}>Sales</div>
+        </div>
+        <div style={{ display: "flex", gap: 6 }}>
+          {[["day", "Day"], ["month", "Month"]].map(([id, nm]) => (
+            <button key={id} onClick={() => setView(id)} style={BTN.chip(view === id)}>{nm}</button>
+          ))}
+        </div>
+      </div>
+
+      {/* the calendar */}
+      <div style={{ ...CARD, padding: 12 }}>
+        <div style={{ display: "flex", alignItems: "center", paddingBottom: 10 }}>
+          <button onClick={() => shift(-1)} aria-label="Month before" style={{ ...BTN.ghost, padding: "6px 12px" }}>‹</button>
+          <div style={{ flex: 1, textAlign: "center", ...T.h2, fontSize: 17 }}>{MONTHS[m - 1]} {y}</div>
+          <button onClick={() => shift(1)} aria-label="Month after" style={{ ...BTN.ghost, padding: "6px 12px" }}>›</button>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 4 }}>
+          {["M","T","W","T","F","S","S"].map((l, i) => <div key={i} style={{ ...T.label, fontSize: 9, textAlign: "center", paddingBottom: 3 }}>{l}</div>)}
+          {cells.map((k, i) => {
+            if (!k) return <div key={i}/>;
+            const x = salesDay(data, k);
+            const on = k === sel;
+            return (
+              <button key={k} onClick={() => { setSel(k); setView("day"); }} aria-label={prettyDay(k)}
+                style={{ aspectRatio: "1 / 1", borderRadius: 9, padding: 0, cursor: "pointer", position: "relative",
+                  border: on ? `2px solid ${SOLID}` : `1px solid ${HAIR}`,
+                  background: x.doors ? `rgba(242,169,59,${0.15 + 0.6 * (x.doors / maxDoors)})` : BG,
+                  color: x.doors ? SOLID : DIM, opacity: k > today ? 0.35 : 1,
+                  display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", fontFamily: FONT }}>
+                <span style={{ fontSize: 12.5, fontWeight: 800 }}>{Number(k.slice(8))}</span>
+                {x.doors > 0 && <span style={{ fontFamily: MONO, fontSize: 8.5, fontWeight: 700, marginTop: 1 }}>{x.doors}</span>}
+                {x.quotes > 0 && <span style={{ position: "absolute", top: 3, right: 4, width: 5, height: 5, borderRadius: 3, background: GOOD }}/>}
+              </button>
+            );
+          })}
+        </div>
+        <div style={{ ...T.small, fontSize: 10.5, marginTop: 8, textAlign: "center" }}>Number = doors knocked · green dot = a quote sent</div>
+      </div>
+
+      {view === "day" && (
+        <>
+          <div style={{ display: "flex", alignItems: "baseline", margin: "20px 0 10px" }}>
+            <div style={{ ...T.h2, flex: 1 }}>{sel === today ? "Today" : prettyDay(sel)}</div>
+            {sel !== today && <button onClick={() => { setSel(today); setMonth(today.slice(0, 7)); }} style={{ ...BTN.chip(false), padding: "6px 11px" }}>Back to today</button>}
+          </div>
+          {future ? <div style={{ ...CARD, ...T.body }}>This day hasn't happened yet.</div> : (
+            <>
+              <div style={{ display: "grid", gap: 8 }}>
+                <Counter label="Doors knocked" value={d.doors} color={ACCENT} onChange={setDoors}/>
+                <Counter label="Conversations" value={d.convos} color="#8fa8e0" onChange={setConvos}/>
+                <Counter label="Quotes sent" value={d.quotes} color={GOOD} onChange={setQuotes}/>
+              </div>
+              <Rates d={d}/>
+
+              <div style={{ display: "flex", alignItems: "baseline", margin: "22px 0 8px" }}>
+                <div style={{ ...T.label, flex: 1 }}>Objections · tap to log one</div>
+                <button onClick={() => setCatsOpen(true)} style={{ ...BTN.chip(false), padding: "5px 10px", fontSize: 11.5 }}>Edit list</button>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 7 }}>
+                {shown.map(c => {
+                  const n = d.obj[c.id] || 0;
+                  return (
+                    <div key={c.id} style={{ display: "flex", borderRadius: 13, border: `1px solid ${n ? ACCENT : HAIR}`, background: n ? "rgba(242,169,59,0.12)" : BG_UP, overflow: "hidden" }}>
+                      <button onClick={() => { haptic(8); addObj(c.id, 1); }}
+                        style={{ flex: 1, minWidth: 0, background: "transparent", border: "none", padding: "11px 10px", textAlign: "left", cursor: "pointer",
+                          fontFamily: FONT, fontSize: 13, fontWeight: 700, color: SOLID, lineHeight: 1.25 }}>
+                        {c.name}{n > 0 && <span style={{ color: ACCENT, fontWeight: 850 }}> · {n}</span>}
+                      </button>
+                      {n > 0 && (
+                        <button onClick={() => addObj(c.id, -1)} aria-label={`One less ${c.name}`}
+                          style={{ width: 34, background: "transparent", border: "none", borderLeft: `1px solid ${HAIR}`, color: DIM, fontSize: 18, cursor: "pointer" }}>−</button>
+                      )}
+                    </div>
+                  );
+                })}
+                <button onClick={() => setOtherOpen(true)} style={{ borderRadius: 13, border: `1px dashed ${FAINT}`, background: "transparent", padding: "11px 10px", textAlign: "left", cursor: "pointer",
+                  fontFamily: FONT, fontSize: 13, fontWeight: 700, color: DIM }}>Other…{d.other.length > 0 && <span style={{ color: ACCENT }}> · {d.other.length}</span>}</button>
+              </div>
+              {otherOpen && (
+                <div style={{ ...CARD, marginTop: 8, display: "flex", gap: 8 }}>
+                  <input autoFocus value={otherTxt} onChange={(e) => setOtherTxt(e.target.value)} placeholder="What did they say?"
+                    onKeyDown={(e) => { if (e.key === "Enter") addOther(); }}
+                    style={{ flex: 1, minWidth: 0, background: BG, border: `1px solid ${HAIR}`, borderRadius: 11, padding: "10px 12px", color: SOLID, fontFamily: FONT, fontSize: 15, outline: "none" }}/>
+                  <button onClick={addOther} style={{ ...BTN.solid, padding: "10px 14px" }}>Add</button>
+                  <button onClick={() => { setOtherOpen(false); setOtherTxt(""); }} aria-label="Cancel" style={{ ...BTN.ghost, padding: "10px 12px" }}>✕</button>
+                </div>
+              )}
+              {d.other.length > 0 && (
+                <div style={{ marginTop: 8 }}>
+                  {d.other.map(o => (
+                    <div key={o.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 4px" }}>
+                      <div style={{ flex: 1, ...T.body, fontSize: 13.5 }}>Other: "{o.text}"</div>
+                      <button onClick={() => removeOther(o.id)} aria-label="Remove" style={{ background: "transparent", border: "none", color: FAINT, cursor: "pointer", fontSize: 15 }}>✕</button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div style={{ ...T.small, fontSize: 11, marginTop: 8, lineHeight: 1.5 }}>Logging an objection also counts the conversation. Adding a quote counts the conversation and the door too.</div>
+
+              <div style={{ ...T.label, margin: "22px 0 8px" }}>{sel === today ? "Today's" : "That day's"} objections</div>
+              <div style={CARD}><ObjectionChart data={data} days={[d]} empty="None logged yet. Tap a reason above after each no." onMakeCat={makeCat}/></div>
+            </>
+          )}
+        </>
+      )}
+
+      {view === "month" && (
+        <>
+          <div style={{ ...T.h2, margin: "20px 0 10px" }}>{MONTHS[m - 1]} totals</div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <div style={{ flex: 1, minWidth: 0 }}><NumTile label="Doors" value={tot.doors} labelColor={ACCENT}/></div>
+            <div style={{ flex: 1, minWidth: 0 }}><NumTile label="Convos" value={tot.convos} labelColor="#8fa8e0"/></div>
+            <div style={{ flex: 1, minWidth: 0 }}><NumTile label="Quotes" value={tot.quotes} labelColor={GOOD}/></div>
+          </div>
+          <Rates d={tot}/>
+          <div style={{ ...T.small, marginTop: 8 }}>{worked ? `${worked} day${worked === 1 ? "" : "s"} worked · about ${Math.round(tot.doors / worked)} doors and ${(tot.quotes / worked).toFixed(1)} quotes a day` : "No days logged this month yet."}</div>
+
+          <div style={{ ...T.label, margin: "22px 0 8px" }}>Doors each day</div>
+          <div style={{ ...CARD, padding: "14px 12px 10px" }}>
+            <div style={{ display: "flex", alignItems: "flex-end", gap: 2, height: 90 }}>
+              {cells.filter(Boolean).map(k => {
+                const x = salesDay(data, k);
+                return (
+                  <div key={k} onClick={() => { setSel(k); setView("day"); }} style={{ flex: 1, height: "100%", display: "flex", flexDirection: "column", justifyContent: "flex-end", cursor: "pointer" }}>
+                    <div style={{ height: `${(x.doors / maxDoors) * 100}%`, minHeight: x.doors ? 3 : 0, background: ACCENT, borderRadius: "3px 3px 0 0", position: "relative" }}>
+                      {x.quotes > 0 && <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: `${(x.quotes / Math.max(1, x.doors)) * 100}%`, minHeight: 3, background: GOOD, borderRadius: 2 }}/>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div style={{ display: "flex", justifyContent: "space-between", ...T.label, fontSize: 8.5, marginTop: 6 }}><span>1</span><span>{count}</span></div>
+            <div style={{ ...T.small, fontSize: 10.5, marginTop: 4 }}>Orange = doors · green = quotes · tap a day to open it</div>
+          </div>
+
+          <div style={{ ...T.label, margin: "22px 0 8px" }}>{MONTHS[m - 1]}'s objections</div>
+          <div style={CARD}><ObjectionChart data={data} days={monthDays} empty="No objections logged this month." onMakeCat={makeCat}/></div>
+        </>
+      )}
+
+      {catsOpen && <ObjectionList data={data} update={update} onClose={() => setCatsOpen(false)}/>}
+    </div>
+  );
+}
+
+// Add, rename, reorder and hide objection buttons. Hiding keeps the history.
+function ObjectionList({ data, update, onClose }) {
+  const { cats } = salesOf(data);
+  const [name, setName] = useState("");
+  const setCats = (fn) => update(dd => { const s = salesOf(dd); return { ...dd, sales: { ...(dd.sales || {}), days: s.days, cats: fn(s.cats) } }; });
+  const add = () => {
+    const nm = name.trim();
+    if (!nm || cats.some(c => c.name.toLowerCase() === nm.toLowerCase())) return;
+    setCats(cs => [...cs, { id: "c" + Date.now().toString(36), name: nm }]);
+    setName("");
+  };
+  const move = (i, by) => setCats(cs => { const n = [...cs]; const j = i + by; if (j < 0 || j >= n.length) return cs; [n[i], n[j]] = [n[j], n[i]]; return n; });
+  return (
+    <Sheet title="Objection buttons" onClose={onClose}>
+      <div style={{ ...T.body, marginBottom: 12 }}>Add a new one when you keep hearing the same thing. Hiding a button keeps everything already logged with it.</div>
+      <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="New objection" onKeyDown={(e) => { if (e.key === "Enter") add(); }}
+          style={{ flex: 1, minWidth: 0, background: BG, border: `1px solid ${HAIR}`, borderRadius: 11, padding: "11px 12px", color: SOLID, fontFamily: FONT, fontSize: 15, outline: "none" }}/>
+        <button onClick={add} style={{ ...BTN.solid, padding: "10px 16px" }}>Add</button>
+      </div>
+      <div style={{ ...CARD, padding: "2px 12px" }}>
+        {cats.map((c, i) => (
+          <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 0", borderBottom: i === cats.length - 1 ? "none" : `1px solid ${HAIR}`, opacity: c.hidden ? 0.45 : 1 }}>
+            <input defaultValue={c.name} aria-label="Name"
+              onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== c.name) setCats(cs => cs.map(x => x.id === c.id ? { ...x, name: v } : x)); }}
+              style={{ flex: 1, minWidth: 0, background: "transparent", border: "none", color: SOLID, fontFamily: FONT, fontSize: 14.5, fontWeight: 650, outline: "none", padding: "6px 0" }}/>
+            <button onClick={() => move(i, -1)} disabled={i === 0} aria-label="Move up" style={{ ...BTN.ghost, padding: "5px 9px", color: i === 0 ? FAINT : SOLID }}>↑</button>
+            <button onClick={() => move(i, 1)} disabled={i === cats.length - 1} aria-label="Move down" style={{ ...BTN.ghost, padding: "5px 9px", color: i === cats.length - 1 ? FAINT : SOLID }}>↓</button>
+            <button onClick={() => setCats(cs => cs.map(x => x.id === c.id ? { ...x, hidden: !x.hidden } : x))} style={{ ...BTN.chip(false), padding: "6px 10px", fontSize: 11.5 }}>{c.hidden ? "Show" : "Hide"}</button>
+          </div>
+        ))}
+      </div>
+    </Sheet>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 //  THE APP
 // ═══════════════════════════════════════════════════════════════════════════
 const TABS = [
@@ -4170,6 +4567,7 @@ const TABS = [
   { id: "train",   label: "Train",   icon: "train" },
   { id: "stats",   label: "Time",    icon: "time" },
   { id: "calendar",label: "Calendar",icon: "calendar" },
+  { id: "sales",   label: "Sales",   icon: "door" },
 ];
 
 // The whole screen's height. On an iPhone home-screen app the browser's
@@ -4299,6 +4697,7 @@ export default function App() {
             onTap={tap} onEdit={(id) => setEdit({ id })} onNew={(home) => setEdit({ home })}/>}
           {tab === "train" && <TrainScreen data={data} today={today} update={update} toast={toast}/>}
           {tab === "stats" && <StatsScreen data={data} today={today}/>}
+          {tab === "sales" && <SalesScreen data={data} today={today} update={update}/>}
           {tab === "calendar" && <CalendarScreen data={data} sim={sim} today={today} onNight={(d) => setReport({ dk: d, from: "calendar" })} onPickDay={(d) => { setDk(d); setTab("today"); }}/>}
         </div>
       </div>
@@ -4398,7 +4797,7 @@ function TabBar({ tab, order, onPick, onReorder }) {
               WebkitUserSelect: "none", userSelect: "none", WebkitTouchCallout: "none", touchAction: "manipulation" }}>
             {on && !drag && <div style={{ position: "absolute", top: 0, left: "50%", transform: "translateX(-50%)", width: 22, height: 2, borderRadius: 1, background: ACCENT }}/>}
             <div style={{ display: "flex", justifyContent: "center" }}><Icon name={t.icon} size={22} stroke={on ? 2.1 : 1.7}/></div>
-            <div style={{ fontFamily: MONO, fontSize: 8.5, fontWeight: 700, letterSpacing: 1, textTransform: "uppercase", marginTop: 5 }}>{t.label}</div>
+            <div style={{ fontFamily: MONO, fontSize: 8, fontWeight: 700, letterSpacing: 0.5, textTransform: "uppercase", marginTop: 5 }}>{t.label}</div>
           </button>
         );
       })}
