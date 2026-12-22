@@ -4363,11 +4363,23 @@ function SalesScreen({ data, today, update }) {
     haptic(10); setOtherTxt(""); setOtherOpen(false);
   };
   const removeOther = (oid) => change(x => ({ ...x, other: x.other.filter(o => o.id !== oid) }));
+  // Turns an "Other" answer into its own button, and moves every time you
+  // logged it (on any day) over to that button, so nothing counts twice.
   const makeCat = (name) => update(dd => {
     const s = salesOf(dd);
-    if (s.cats.some(c => c.name.toLowerCase() === name.toLowerCase())) return dd;
-    return { ...dd, sales: { ...(dd.sales || {}), days: s.days, cats: [...s.cats, { id: "c" + Date.now().toString(36), name }] } };
+    const same = (t) => (t || "").trim().toLowerCase() === name.trim().toLowerCase();
+    const found = s.cats.find(c => same(c.name));
+    const cat = found || { id: "c" + Date.now().toString(36), name };
+    const days = {};
+    for (const [k, v] of Object.entries(s.days)) {
+      const other = Array.isArray(v.other) ? v.other : [];
+      const n = other.filter(o => same(o.text)).length;
+      days[k] = n ? { ...v, other: other.filter(o => !same(o.text)), obj: { ...(v.obj || {}), [cat.id]: ((v.obj || {})[cat.id] || 0) + n } } : v;
+    }
+    const cats = found ? s.cats.map(c => c.id === cat.id ? { ...c, hidden: false } : c) : [...s.cats, cat];
+    return { ...dd, sales: { ...(dd.sales || {}), days, cats } };
   });
+  const dropLastOther = () => change(x => ({ ...x, other: x.other.slice(0, -1) }));
   const shown = cats.filter(c => !c.hidden);
   const future = sel > today;
 
@@ -4451,8 +4463,14 @@ function SalesScreen({ data, today, update }) {
                     </div>
                   );
                 })}
-                <button onClick={() => setOtherOpen(true)} style={{ borderRadius: 13, border: `1px dashed ${FAINT}`, background: "transparent", padding: "11px 10px", textAlign: "left", cursor: "pointer",
-                  fontFamily: FONT, fontSize: 13, fontWeight: 700, color: DIM }}>Other…{d.other.length > 0 && <span style={{ color: ACCENT }}> · {d.other.length}</span>}</button>
+                <div style={{ display: "flex", borderRadius: 13, border: `1px dashed ${d.other.length ? ACCENT : FAINT}`, background: d.other.length ? "rgba(242,169,59,0.12)" : "transparent", overflow: "hidden" }}>
+                  <button onClick={() => setOtherOpen(true)} style={{ flex: 1, minWidth: 0, background: "transparent", border: "none", padding: "11px 10px", textAlign: "left", cursor: "pointer",
+                    fontFamily: FONT, fontSize: 13, fontWeight: 700, color: d.other.length ? SOLID : DIM }}>Other…{d.other.length > 0 && <span style={{ color: ACCENT, fontWeight: 850 }}> · {d.other.length}</span>}</button>
+                  {d.other.length > 0 && (
+                    <button onClick={dropLastOther} aria-label="One less Other"
+                      style={{ width: 34, background: "transparent", border: "none", borderLeft: `1px solid ${HAIR}`, color: DIM, fontSize: 18, cursor: "pointer" }}>−</button>
+                  )}
+                </div>
               </div>
               {otherOpen && (
                 <div style={{ ...CARD, marginTop: 8, display: "flex", gap: 8 }}>
@@ -4468,7 +4486,8 @@ function SalesScreen({ data, today, update }) {
                   {d.other.map(o => (
                     <div key={o.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 4px" }}>
                       <div style={{ flex: 1, ...T.body, fontSize: 13.5 }}>Other: "{o.text}"</div>
-                      <button onClick={() => removeOther(o.id)} aria-label="Remove" style={{ background: "transparent", border: "none", color: FAINT, cursor: "pointer", fontSize: 15 }}>✕</button>
+                      <button onClick={() => makeCat(o.text)} style={{ ...BTN.chip(false), padding: "5px 10px", fontSize: 11.5 }}>Make a button</button>
+                      <button onClick={() => removeOther(o.id)} aria-label="Remove" style={{ ...BTN.chip(false), padding: "5px 10px", fontSize: 11.5, color: BAD }}>Remove</button>
                     </div>
                   ))}
                 </div>
