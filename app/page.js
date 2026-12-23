@@ -945,54 +945,353 @@ function VillagerFace({ v, size = 36 }) {
   );
 }
 
-// ── BUILDING ART ───────────────────────────────────────────────────────────
-// Tries the new picture for this exact level first (e.g. clinic-4.png), then
-// older pictures, then draws a simple stand-in. Upload a file to public/ with
-// the right name and it shows up, no code change needed.
-// Level 0 (run-down) uses its own picture once you've made one; until then
-// it borrows level 1 and the app makes it look faded and worn.
-function artCandidates(id, lv) {
-  const b = buildingById(id);
-  const out = [];
-  for (const name of b.art) {
-    out.push(`/${name}-${lv}.png`);
-    for (let l = lv - 1; l >= 0; l--) out.push(`/${name}-${l}.png`);
-    if (lv === 0) out.push(`/${name}-1.png`);
-  }
-  return out;
+// ── THE ART ────────────────────────────────────────────────────────────────
+// Every building, tree and lamp is drawn here in code, in one style, so they
+// match each other and the ground. No picture files needed. A building is
+// drawn on tiles with its door in the middle of its front, facing down-left;
+// "flip" turns it to face down-right. Either way the steps land exactly on
+// the path (see MAP_PLOTS for who faces which street).
+const mixHex = (a, b, k) => {
+  const p = (h) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), A = p(a), B = p(b);
+  return "#" + A.map((v, i) => Math.round(v + (B[i] - v) * k).toString(16).padStart(2, "0")).join("");
+};
+const darker = (c, k) => mixHex(c, "#1d1626", k), lighter = (c, k) => mixHex(c, "#fff6df", k);
+
+function isoPen(x, flip) {
+  const P = (a, b, z = 0) => [(a - b) * 32, (a + b) * 16 - z];
+  // light comes from the left, so turned buildings swap their light and dark sides
+  const lit = (side, c) => (side === "y") !== !!flip ? c : darker(c, 0.24);
+  const poly = (pts, col, line = true) => {
+    x.beginPath(); pts.forEach((q, i) => i ? x.lineTo(q[0], q[1]) : x.moveTo(q[0], q[1])); x.closePath();
+    x.fillStyle = col; x.fill();
+    if (line) { x.strokeStyle = darker(typeof line === "string" ? line : col[0] === "#" ? col : "#443322", 0.22); x.lineWidth = 0.8; x.stroke(); }
+  };
+  const line = (pts, col, w) => { x.beginPath(); pts.forEach((q, i) => i ? x.lineTo(q[0], q[1]) : x.moveTo(q[0], q[1])); x.strokeStyle = col; x.lineWidth = w; x.lineCap = "round"; x.lineJoin = "round"; x.stroke(); };
+  // a flat rectangle on a wall. side "y" = front (runs along x), "x" = side wall (runs along y)
+  const on = (side, at, a, b, z0, z1) => side === "y" ? [P(a, at, z0), P(b, at, z0), P(b, at, z1), P(a, at, z1)] : [P(at, a, z0), P(at, b, z0), P(at, b, z1), P(at, a, z1)];
+  const pane = (side, at, a, b, z0, z1, col, ln = true) => poly(on(side, at, a, b, z0, z1), lit(side, col), ln);
+  const box = (x0, y0, x1, y1, z0, z1, col, top) => {
+    pane("y", y1, x0, x1, z0, z1, col); pane("x", x1, y0, y1, z0, z1, col);
+    poly([P(x0, y0, z1), P(x1, y0, z1), P(x1, y1, z1), P(x0, y1, z1)], top || lighter(col, 0.18));
+  };
+  // draw something flat (a sign) on a wall, in plain pixels from its centre
+  const sign = (side, a, b, z, fn) => {
+    const [X, Y] = P(a, b, z); x.save(); x.translate(X, Y); x.transform(1, side === "y" ? 0.5 : -0.5, 0, 1, 0, 0); if (flip) x.scale(-1, 1); fn(x); x.restore();
+  };
+  // A curved tiled roof: from the eave rectangle up to the inner one. An inner
+  // rectangle squeezed to a line makes a ridge; a big one makes a skirt.
+  const roof = (E, I, z, h, col, o = {}) => {
+    const lift = o.lift ?? 7;
+    const pt = (face, s, t) => {
+      const r = E.map((v, i) => v + (I[i] - v) * t);
+      const zz = z + h * (0.5 * t + 0.5 * t * t) + lift * Math.pow(Math.abs(2 * s - 1), 4) * (1 - t) * (1 - t);
+      if (face === "y") return P(r[0] + (r[2] - r[0]) * s, r[3], zz);
+      if (face === "x") return P(r[2], r[1] + (r[3] - r[1]) * s, zz);
+      if (face === "-y") return P(r[0] + (r[2] - r[0]) * s, r[1], zz);
+      return P(r[0], r[1] + (r[3] - r[1]) * s, zz);
+    };
+    const N = 14, run = (f) => Array.from({ length: N + 1 }, (_, i) => f(i / N));
+    const face = (f, c) => poly([...run(s => pt(f, s, 0)), ...run(t => pt(f, 1, t)), ...run(s => pt(f, 1 - s, 1)), ...run(t => pt(f, 0, 1 - t))], c);
+    face("-y", darker(col, 0.12)); face("-x", col);
+    for (const f of ["y", "x"]) {
+      if (f === o.gable) {          // the end of a pitched roof: a plastered triangle with boards along the edge
+        const L0 = run(t => pt(f, 0, t)), R0 = run(t => pt(f, 1, t)), edge = [...L0, ...[...R0].reverse()];
+        poly(edge, lit(f, o.wall || "#f0e4cc"));
+        const a = pt(f, 0, 0), b = pt(f, 1, 0), m = pt(f, 0.5, 1), base = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        line([base, m], lit(f, o.trim), 3); const q = (u, k) => [u[0] + (m[0] - u[0]) * k, u[1] + (m[1] - u[1]) * k];
+        line([q(a, 0.42), q(b, 0.42)], lit(f, o.trim), 2.4); line([a, b], lit(f, o.trim), 4);
+        line(edge, darker(col, 0.35), 7); line(edge.map(([X, Y]) => [X, Y - 1.5]), lit(f, lighter(col, 0.1)), 4);
+        continue;
+      }
+      const e = run(s => pt(f, s, 0)), c = lit(f, col);
+      poly([...e, ...e.map(([X, Y]) => [X, Y + 5]).reverse()], lit(f, darker(o.trim || col, 0.3)));
+      face(f, c);
+      const len = f === "y" ? E[2] - E[0] : E[3] - E[1], n = Math.max(4, Math.round(len * 4.2));
+      for (let i = 1; i < n; i++) line(run(t => pt(f, i / n, t)), darker(c, 0.2), 1);
+      line(run(s => pt(f, s, 0.02)), lighter(c, 0.22), 1.6);
+      if (o.patch) for (const [s, t, r] of o.patch) { const [X, Y] = pt(f, s, t); x.beginPath(); x.ellipse(X, Y, r, r * 0.55, f === "y" ? 0.45 : -0.45, 0, 7); x.fillStyle = f === "y" ? "#2e261f" : "#6f7d44"; x.fill(); }
+    }
+    const cap = lighter(col, 0.14);
+    for (const [f, s] of [["y", 0], ["y", 1], ["x", 0]]) { if (o.gable) break; const l = run(t => pt(f, s, t)); line(l, darker(col, 0.4), 5); line(l.map(([X, Y]) => [X, Y - 1]), cap, 3); }
+    const top = [[I[0], I[1]], [I[2], I[1]], [I[2], I[3]], [I[0], I[3]]].map(([a, b]) => P(a, b, z + h));
+    if (Math.abs(I[2] - I[0]) < 0.1 || Math.abs(I[3] - I[1]) < 0.1) {
+      const a = P(I[0], I[1], z + h), b = P(I[2], I[3], z + h);
+      line([a, b], darker(col, 0.4), 8); line([[a[0], a[1] - 2], [b[0], b[1] - 2]], cap, 5);
+      for (const q of [a, b]) { x.beginPath(); x.arc(q[0], q[1] - 4, 4, 0, 7); x.fillStyle = o.gold ? "#e8bb4a" : darker(col, 0.25); x.fill(); if (o.gold > 1) line([[q[0], q[1] - 6], [q[0] + (q === a ? -5 : 5), q[1] - 15]], "#e8bb4a", 3.5); }
+    } else poly(top, darker(col, 0.3));
+  };
+  const lantern = (a, b, z, col, r = 5) => {
+    const [X, Y] = P(a, b, z);
+    if (x.lights) x.lights.push([X * 0.9 * (flip ? -1 : 1), Y * 0.9, r * 0.9, col]);
+    line([[X, Y - r - 5], [X, Y - r]], "#33261c", 1.2);
+    x.beginPath(); x.ellipse(X, Y, r, r * 1.25, 0, 0, 7); x.fillStyle = col; x.fill(); x.strokeStyle = darker(col, 0.3); x.lineWidth = 0.8; x.stroke();
+    x.beginPath(); x.ellipse(X - r * 0.25, Y, r * 0.4, r * 0.85, 0, 0, 7); x.fillStyle = "rgba(255,236,180,0.55)"; x.fill();
+    x.fillStyle = "#33261c"; x.fillRect(X - r * 0.6, Y - r * 1.4, r * 1.2, 1.8); x.fillRect(X - r * 0.6, Y + r * 1.1, r * 1.2, 1.8);
+  };
+  return { x, P, lit, poly, line, pane, box, sign, roof, lantern, on };
 }
-const RUIN_FILTER = "grayscale(0.55) sepia(0.35) brightness(0.72) contrast(0.95)";
-const isBorrowedRuin = (src, lv) => lv === 0 && !/-0\.png$/.test(src);
-const artMissing = new Set();
-function BuildingArt({ id, lv, size = 120, dim }) {
-  const list = useMemo(() => artCandidates(id, lv).filter(u => !artMissing.has(u)), [id, lv]);
-  const [i, setI] = useState(0);
-  useEffect(() => setI(0), [id, lv]);
-  const b = buildingById(id);
-  if (i >= list.length) {
-    return (
-      <div style={{ width: size, height: size, display: "flex", alignItems: "flex-end", justifyContent: "center",
-        opacity: dim ? 0.45 : 1 }}>
-        <svg viewBox="0 0 100 100" width={size} height={size}>
-          <polygon points="50,62 92,78 50,94 8,78" fill="#5d5a52"/>
-          <polygon points="8,78 50,94 50,98 8,82" fill="#3f3d37"/>
-          <polygon points="50,94 92,78 92,82 50,98" fill="#4a4842"/>
-          <polygon points="22,72 50,82 50,54 22,44" fill={shadeHex(b.color, -25)}/>
-          <polygon points="50,82 78,72 78,44 50,54" fill={shadeHex(b.color, -45)}/>
-          <polygon points="14,46 50,26 86,46 50,58" fill={shadeHex(b.color, 10)}/>
-          <text x="50" y="74" textAnchor="middle" fontSize="9" fontWeight="800" fill="rgba(255,255,255,0.8)"
-            fontFamily="sans-serif">{lv}</text>
-        </svg>
-      </div>
-    );
+
+// w = how wide, deep = depth for its width, tall = wall height, over = how far
+// the eaves reach, gable = which side the roof's pointed end faces.
+const LOOKS = {
+  hall:    { roof: "#465469", wall: "#f7f0e0", trim: "#54392a", cloth: "#d9a838", floors: [1, 1, 2, 3, 3, 4], w: 1.0,  deep: 1.8,  tall: 44, over: 0.32, pitch: 46, base: 20 },
+  ramen:   { roof: "#b9503a", wall: "#f2e0bf", trim: "#643e28", cloth: "#cf3b2c", floors: [1, 1, 1, 2, 2, 2], w: 1.02, deep: 1.5,  tall: 45, over: 0.34, pitch: 40, base: 9,  gable: "x" },
+  inn:     { roof: "#8a5f3f", wall: "#f3e5c9", trim: "#553828", cloth: "#e0913c", floors: [1, 1, 2, 2, 2, 3], w: 1.04, deep: 1.7,  tall: 43, over: 0.3,  pitch: 34, base: 11, even: true },
+  clinic:  { roof: "#578c6c", wall: "#fbf8ee", trim: "#6b5640", cloth: "#4a9c74", floors: [1, 1, 1, 1, 2, 2], w: 0.98, deep: 1.7,  tall: 46, over: 0.28, pitch: 44, base: 11, gable: "y" },
+  dojo:    { roof: "#4d4244", wall: "#f1e4ca", trim: "#b04331", cloth: "#b53a2c", floors: [1, 1, 1, 1, 1, 2], w: 1.12, deep: 1.6,  tall: 47, over: 0.42, pitch: 48, base: 13 },
+  library: { roof: "#5269a3", wall: "#f4ecdb", trim: "#463d47", cloth: "#6482c9", floors: [1, 1, 2, 2, 3, 3], w: 0.92, deep: 1.85, tall: 45, over: 0.26, pitch: 46, base: 11, gable: "y" },
+  bath:    { roof: "#448b94", wall: "#efe2c8", trim: "#60442f", cloth: "#3f9fae", floors: [1, 1, 1, 2, 2, 2], w: 0.9,  deep: 1.8,  tall: 44, over: 0.32, pitch: 38, base: 9,  gable: "x" },
+};
+// The badge over each door, drawn white on the building's colour.
+function crest(x, id, r) {
+  const k = r / 10; x.save(); x.scale(k, k); x.strokeStyle = "#fffaf0"; x.fillStyle = "#fffaf0"; x.lineWidth = 1.8; x.lineCap = "round"; x.lineJoin = "round"; x.beginPath();
+  if (id === "ramen") { x.moveTo(-6, 0); x.lineTo(6, 0); x.arc(0, 0, 6, 0, Math.PI); x.fill(); x.beginPath(); x.moveTo(-1, -2); x.lineTo(4, -7); x.moveTo(2, -2); x.lineTo(6, -6); x.stroke(); }
+  else if (id === "inn") { x.arc(0, 0, 6, 0.6, 4.9); x.quadraticCurveTo(-3, 0, 5, 3.4); x.fill(); }
+  else if (id === "clinic") { x.fillRect(-2, -6, 4, 12); x.fillRect(-6, -2, 12, 4); }
+  else if (id === "dojo") { x.moveTo(-5.5, 0); x.lineTo(5.5, 0); x.moveTo(-5, -4); x.lineTo(-5, 4); x.moveTo(5, -4); x.lineTo(5, 4); x.lineWidth = 2.6; x.stroke(); }
+  else if (id === "library") { x.moveTo(0, -4); x.quadraticCurveTo(-4, -6, -7, -4); x.lineTo(-7, 4); x.quadraticCurveTo(-4, 2, 0, 5); x.quadraticCurveTo(4, 2, 7, 4); x.lineTo(7, -4); x.quadraticCurveTo(4, -6, 0, -4); x.lineTo(0, 5); x.stroke(); }
+  else if (id === "bath") { for (const d of [-4, 0, 4]) { x.moveTo(d, 1); x.bezierCurveTo(d - 3, -2, d + 3, -4, d, -7); } x.moveTo(-6, 3); x.quadraticCurveTo(0, 9, 6, 3); x.stroke(); }
+  else { for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, q = i % 2 ? 2.8 : 6.8; x.lineTo(Math.cos(a) * q, Math.sin(a) * q); } x.closePath(); x.fill(); }
+  x.restore();
+}
+
+const FRONT = 1.7;                  // where every front wall stands, in tiles from the plot's middle
+function drawBuilding(x, id, lv, flip) {
+  x.save(); x.scale(flip ? -0.9 : 0.9, 0.9);
+  const { P, lit, poly, line, pane, box, sign, roof, lantern } = isoPen(x, flip);
+  const L = LOOKS[id], old = lv === 0, worn = (c) => old ? mixHex(c, "#857b64", 0.5) : c;
+  const col = worn(L.roof), wall = old ? "#cdc0a2" : L.wall, trim = worn(L.trim), cloth = worn(L.cloth);
+  const W = [1.3, 1.42, 1.54, 1.64, 1.72, 1.8][lv] * L.w, D = W * L.deep, F = FRONT, B = F - D;
+  const stone = old ? "#8b8878" : "#a9a496", base = L.base * (old ? 0.7 : lv >= 3 ? 1.25 : 1);
+
+  // soft shade on the ground
+  const shadow = [[-W - 0.3, B - 0.2], [W + 0.75, B + 0.1], [W + 0.75, F + 0.6], [-W - 0.2, F + 0.45]].map(q => P(...q));
+  x.beginPath(); shadow.forEach((q, i) => i ? x.lineTo(...q) : x.moveTo(...q)); x.closePath(); x.fillStyle = "rgba(38,48,24,0.22)"; x.fill();
+
+  // stone base, with the steps in the middle of the front
+  box(-W - 0.22, B - 0.15, W + 0.22, F + 0.3, 0, base, stone, lighter(stone, 0.28));
+  for (const k of [0.33, 0.66]) line([P(-W - 0.22, F + 0.3, base * k), P(W + 0.22, F + 0.3, base * k), P(W + 0.22, B - 0.15, base * k)], "rgba(60,56,46,0.28)", 0.8);
+  const steps = base > 16 ? 4 : 3, sw = lv >= 4 ? 0.62 : 0.52, run = 0.86 / steps;
+  for (let i = 0; i < steps; i++) { const y1 = F + 0.3 + (steps - i) * run, z = base * (i + 1) / (steps + 1); box(-sw, F + 0.3, sw, y1, 0, z, darker(stone, 0.08), lighter(stone, 0.5)); }
+  for (const s of [-1, 1]) box(s * sw - 0.07, F + 0.3, s * sw + 0.07, F + 0.5, 0, base + 5, stone, lighter(stone, 0.35));
+
+  // something out on the right-hand side
+  if (id === "bath") {
+    const n = lv < 1 ? 0 : lv < 4 ? 1 : 2;
+    for (let i = 0; i < n; i++) {
+      const [X, Y] = P(W + 0.95, i ? -0.85 : 0.55, 0), r = 25 + lv * 1.5;
+      for (const [q, c, dy] of [[1.18, "#6d675b", 3], [1.18, "#b3ad9d", 0], [0.92, "#7cc6cc", 0], [0.66, "#a5dfe0", 1]]) { x.beginPath(); x.ellipse(X, Y + dy, r * q, r * q * 0.5, 0, 0, 7); x.fillStyle = c; x.fill(); }
+      x.strokeStyle = "rgba(255,255,255,0.75)"; x.lineWidth = 2.6; x.lineCap = "round";
+      for (const d of [-8, 3]) { x.beginPath(); x.moveTo(X + d, Y - 5); x.bezierCurveTo(X + d - 6, Y - 13, X + d + 6, Y - 18, X + d, Y - 27); x.stroke(); }
+    }
   }
-  return (
-    <img src={list[i]} alt={b.name} width={size} height={size} draggable={false}
-      onError={() => { artMissing.add(list[i]); setI(i + 1); }}
-      style={{ width: size, height: size, objectFit: "contain", imageRendering: "pixelated",
-        opacity: dim ? 0.45 : 1, display: "block", userSelect: "none",
-        filter: isBorrowedRuin(list[i], lv) ? RUIN_FILTER : "none" }}/>
-  );
+
+  // floors, bottom to top
+  const floors = L.floors[lv]; let z = base, w = W, d0 = B, f = F;
+  for (let k = 0; k < floors; k++) {
+    const h = k ? 31 : L.tall, last = k === floors - 1, z1 = z + h;
+    pane("y", f, -w, w, z, z1, wall); pane("x", w, d0, f, z, z1, wall);
+    // the lower boards
+    if (!k) { pane("y", f, -w, w, z, z + 9, mixHex(trim, wall, 0.18)); pane("x", w, d0, f, z, z + 9, mixHex(trim, wall, 0.18)); }
+    const win = (side, at, c, ww, a, b) => {
+      const p0 = c - ww / 2, p1 = c + ww / 2;
+      pane(side, at, p0 - 0.05, p1 + 0.05, a - 2, b + 2, trim);
+      pane(side, at, p0, p1, a, b, old ? "#5a5140" : id === "library" ? "#7b5a3c" : "#ffe9b0", false);
+      if (old) { line([P(...(side === "y" ? [p0, at] : [at, p0]), a), P(...(side === "y" ? [p1, at] : [at, p1]), b)], "#8d7552", 3); return; }
+      if (id === "library") { const cs = ["#c8553d", "#e0b04c", "#5b8f7a", "#e9dcc0", "#5f79b8"]; const n = Math.round(ww * 11);
+        for (let i = 0; i < n; i++) for (const row of [0, 1]) { const q = p0 + (i + 0.15) * ww / n; pane(side, at, q, q + ww / n * 0.75, a + row * (b - a) / 2 + 1, a + row * (b - a) / 2 + (b - a) * (0.3 + 0.1 * ((i * 7 + row) % 3) / 2), cs[(i * 3 + row * 2 + k) % 5], false); } return; }
+      const pt = (q, zz) => side === "y" ? P(q, at, zz) : P(at, q, zz);
+      line([pt(c, a), pt(c, b)], trim, 1.2); line([pt(p0, (a + b) / 2), pt(p1, (a + b) / 2)], trim, 1.2);
+    };
+    const mid = (d0 + f) / 2, len = f - d0;
+    if (!k) {
+      // the door
+      const dw = id === "dojo" ? 0.62 : 0.46, dz = z + 31;
+      pane("y", f, -dw - 0.08, dw + 0.08, z, dz + 3, trim);
+      pane("y", f, -dw, dw, z, dz, old ? "#3a2f25" : "#5b3d28");
+      if (!old) { pane("y", f, -dw, -dw * 0.42, z, dz, "#fbe7b4"); pane("y", f, dw * 0.42, dw, z, dz, "#fbe7b4"); line([P(-dw * 0.7, f, z), P(-dw * 0.7, f, dz)], trim, 1); line([P(dw * 0.7, f, z), P(dw * 0.7, f, dz)], trim, 1);
+        for (let i = 0; i < 4; i++) pane("y", f + 0.03, -dw + i * dw / 2 + 0.02, -dw + (i + 1) * dw / 2 - 0.02, dz - 11, dz + 1, cloth); }
+      if (id === "ramen" && !old) { const n = 10; for (let i = 0; i < n; i++) if (Math.abs(i - 4.5) > 2.6) pane("y", f + 0.05, -w + i * w / 5 + 0.03, -w + (i + 1) * w / 5 - 0.03, dz - 1, dz + 9, i % 2 ? cloth : "#fdf3dd"); }
+      const side = (dw + w) / 2 + 0.03, ww = Math.min(0.6, w - dw - 0.3);
+      for (const s of [-1, 1]) win("y", f, s * side, ww, z + 14, z + 30);
+      const n = len > 2.2 ? 2 : 1; for (let i = 0; i < n; i++) win("x", w, d0 + len * (i + 0.5) / n, len / n * 0.55, z + 14, z + 30);
+    } else {
+      const n = w > 1.1 ? 3 : 2; for (let i = 0; i < n; i++) win("y", f, -w + 2 * w * (i + 0.5) / n, 2 * w / n * 0.6, z + 9, z + 23);
+      const m = len > 1.8 ? 2 : 1; for (let i = 0; i < m; i++) win("x", w, d0 + len * (i + 0.5) / m, len / m * 0.6, z + 9, z + 23);
+    }
+    // timber posts and beams
+    const post = (side, at, q) => pane(side, at, q - 0.05, q + 0.05, z, z1, trim, false);
+    for (const q of [-w + 0.05, w - 0.05]) post("y", f, q);
+    for (const q of [d0 + 0.05, f - 0.05]) post("x", w, q);
+    if (!k && id === "dojo" && !old) for (const q of [-w * 0.62, w * 0.62]) post("y", f, q);
+    pane("y", f, -w, w, z1 - 4, z1, trim, false); pane("x", w, d0, f, z1 - 4, z1, trim, false);
+    // shade under the eaves
+    pane("y", f, -w, w, z1 - 9, z1, "rgba(40,24,20,0.22)", false); poly([P(w, d0, z1 - 9), P(w, f, z1 - 9), P(w, f, z1), P(w, d0, z1)], "rgba(40,24,20,0.22)", false);
+    // a railing with quilts hung out, on the inn's upper floors
+    if (k && id === "inn") {
+      const cs = ["#e8a23f", "#5d86b8", "#c9574a"];
+      line([P(-w - 0.1, f + 0.1, z + 9), P(w + 0.1, f + 0.1, z + 9), P(w + 0.1, d0, z + 9)], trim, 2.4);
+      for (let i = 0; i < 3; i++) pane("y", f + 0.13, -w + 0.25 + i * w * 0.62, -w + 0.25 + i * w * 0.62 + 0.4, z - 1, z + 9, cs[(i + k) % 3]);
+    }
+    const o = L.over + (last ? 0 : 0.02), E = [-w - o, d0 - o, w + o, f + o], opt = { trim, gold: id === "hall" ? (lv >= 5 ? 2 : lv >= 3 ? 1 : 0) : lv >= 5 ? 1 : 0, patch: old ? [[0.3, 0.45, 7], [0.72, 0.25, 5], [0.55, 0.7, 5]] : null };
+    if (last) {
+      const c = (d0 + f) / 2, rl = w * 0.55, I = L.gable === "x" ? [E[0], c, E[2], c] : L.gable === "y" ? [0, E[1], 0, E[3]] : [-rl, c, rl, c];
+      roof(E, I, z1 - 2, L.pitch * (0.72 + w * 0.2), col, { ...opt, gable: L.gable, wall, lift: L.gable ? 0 : 7 });
+      if (lv >= 3 && (id === "ramen" || id === "bath")) {      // a chimney with steam
+        const [X, Y] = P(-w * 0.35, c - 0.3, z1 + 30); x.fillStyle = "#7d6a5c"; x.fillRect(X - 5, Y - 20, 10, 24); x.fillStyle = "#5e4f45"; x.fillRect(X - 6.5, Y - 23, 13, 5);
+        x.fillStyle = "rgba(255,255,255,0.7)"; for (const [a, b, r] of [[2, -31, 5], [7, -40, 6.5], [4, -51, 5]]) { x.beginPath(); x.arc(X + a, Y + b, r, 0, 7); x.fill(); }
+      }
+    } else {
+      const s = L.even ? 0.95 : id === "hall" ? 0.8 : 0.86, nw = w * s, nd = (len * (1 - s)) / 2;
+      roof(E, [-nw, d0 + nd, nw, f - nd], z1 - 2, 12, col, { ...opt, gold: 0 });
+      w = nw; d0 += nd; f -= nd; z = z1 + 8;
+    }
+    // the badge, over the door and in front of the first roof
+    if (!k) sign("y", 0, F + L.over + 0.1, z1 + (id === "hall" ? 2 : 4), (c) => {
+      const r = lv >= 3 ? 12 : 10.5; c.beginPath(); c.arc(0, 0, r + 2, 0, 7); c.fillStyle = old ? "#6b5c45" : lv >= 5 ? "#e8bb4a" : darker(L.trim, 0.1); c.fill();
+      c.beginPath(); c.arc(0, 0, r, 0, 7); c.fillStyle = cloth; c.fill(); crest(c, id, r);
+    });
+  }
+
+  // things that hang and stand out front, more of them as it levels up
+  const lamp = id === "ramen" ? "#dc4532" : id === "clinic" ? "#eef0d8" : "#f2c25a";
+  if (lv >= 1) for (const s of [-1, 1]) lantern(s * 0.78, F + 0.34, base + 30, lamp, 5);
+  if (lv >= 3) for (const s of [-1, 1]) lantern(s * (W + 0.2), F + 0.34, base + 30, lamp, 5);
+  if (lv >= 4) for (const s of [-1, 1]) {          // tall banners by the steps
+    const a = s * (sw + 0.42), [X, Y] = P(a, F + 0.62), top = Y - 62;
+    line([[X, Y], [X, top]], "#4b3526", 2.4); poly([[X, top + 2], [X + 13, top + 6], [X + 13, top + 38], [X, top + 34]], cloth); x.save(); x.translate(X + 6.5, top + 19); if (flip) x.scale(-1, 1); crest(x, id, 6); x.restore();
+  }
+  const pot = (a, b, c, r = 6) => { const [X, Y] = P(a, b); x.fillStyle = "#a5613f"; x.beginPath(); x.moveTo(X - r * 0.8, Y - r); x.lineTo(X + r * 0.8, Y - r); x.lineTo(X + r * 0.55, Y + 1); x.lineTo(X - r * 0.55, Y + 1); x.fill(); for (const [p, q] of [[-0.6, -1.5], [0.6, -1.5], [0, -2.2]]) { x.beginPath(); x.arc(X + p * r, Y + q * r, r * 0.75, 0, 7); x.fillStyle = c; x.fill(); } };
+  if (id === "clinic" && lv >= 1) for (let i = 0; i < Math.min(3, lv); i++) pot(W + 0.5, F - 0.1 - i * 0.62, ["#6fae5c", "#a8c65a", "#8c78c9"][i]);
+  if (id === "dojo" && lv >= 1) for (let i = 0; i < Math.min(3, lv); i++) { const [X, Y] = P(W + 0.58, F - 0.05 - i * 0.7); x.fillStyle = "#6f4b30"; x.fillRect(X - 3.5, Y - 27, 7, 28); x.fillStyle = "#e8d6ae"; x.fillRect(X - 4.5, Y - 21, 9, 8); line([[X - 9, Y - 24], [X + 9, Y - 24]], "#6f4b30", 3); }
+  if (id === "ramen" && lv >= 2) for (const a of [-W * 0.72, W * 0.72]) { const [X, Y] = P(a, F + 0.62); x.fillStyle = "#6a432b"; x.fillRect(X - 5, Y - 8, 2.5, 9); x.fillRect(X + 3, Y - 8, 2.5, 9); x.beginPath(); x.ellipse(X, Y - 9, 8, 4, 0, 0, 7); x.fillStyle = "#cf4a38"; x.fill(); }
+  if (old) for (const [a, b] of [[-W, F + 0.5], [W + 0.35, F - 0.4], [W * 0.75, F + 0.5]]) { const [X, Y] = P(a, b); for (const d of [-5, -2, 1, 4]) line([[X + d * 0.5, Y], [X + d * 1.5, Y - 9]], "#6f8f45", 1.8); }
+  x.restore();
+}
+
+// ── TREES, LAMPS AND EVERYTHING IN THE SHOP ────────────────────────────────
+// Each is drawn standing on (0, 0).
+function drawThing(x, kind) {
+  const ball = (X, Y, r, c) => { x.beginPath(); x.arc(X, Y, r, 0, 7); x.fillStyle = c; x.fill(); };
+  const oval = (X, Y, a, b, c) => { x.beginPath(); x.ellipse(X, Y, a, b, 0, 0, 7); x.fillStyle = c; x.fill(); };
+  const ln = (pts, c, w) => { x.beginPath(); pts.forEach((q, i) => i ? x.lineTo(...q) : x.moveTo(...q)); x.strokeStyle = c; x.lineWidth = w; x.lineCap = "round"; x.lineJoin = "round"; x.stroke(); };
+  const shape = (pts, c) => { x.beginPath(); pts.forEach((q, i) => i ? x.lineTo(...q) : x.moveTo(...q)); x.closePath(); x.fillStyle = c; x.fill(); };
+  const block = (X, Y, a, h, c) => { shape([[X - a, Y - a / 2], [X, Y], [X, Y - h], [X - a, Y - a / 2 - h]], c); shape([[X, Y], [X + a, Y - a / 2], [X + a, Y - a / 2 - h], [X, Y - h]], darker(c, 0.24)); shape([[X - a, Y - a / 2 - h], [X, Y - h], [X + a, Y - a / 2 - h], [X, Y - a - h]], lighter(c, 0.2)); };
+  // a soft round crown: broad clumps, then lots of small dabs of leaf or petal
+  const leafy = (dark, main, light, blossom) => {
+    const bark = blossom ? "#5c4338" : "#6b4a33", wide = blossom ? 1.16 : 1;
+    ln([[0, 0], [-2, -12], [2, -26]], bark, 6.5); ln([[0, -14], [-13 * wide, -30]], bark, 3.6); ln([[1, -13], [14 * wide, -29]], bark, 3.6);
+    const clumps = [[-18, -34, 12], [18, -33, 12], [-2, -36, 13], [-12, -47, 13], [12, -46, 13], [0, -55, 12]].map(([a, b, r]) => [a * wide, b, r]);
+    for (const [a, b, r] of clumps) oval(a, b + 2.5, r * 1.12, r * 0.92, dark);
+    for (const [a, b, r] of clumps) oval(a - 1, b - 1, r * 1.0, r * 0.8, main);
+    clumps.forEach(([a, b, r], q) => { for (let k = 0; k < 26; k++) {
+      const t = rnd(q, k, kind + "a") * 6.283, d = Math.sqrt(rnd(q, k, kind + "d")) * r * 1.08, up = Math.sin(t) * d;
+      oval(a + Math.cos(t) * d, b + up * 0.86, 1.5 + rnd(q, k, "s") * 1.1, 1.2, up > r * 0.35 ? dark : up < -r * 0.1 ? light : k % 2 ? light : main);
+    } });
+    if (blossom) for (const [a, b] of [[-16, -3], [9, 1], [17, -5], [-7, 3]]) oval(a, b, 1.8, 1.1, light);
+  };
+  const flowers = (cols, stem) => { for (const [a, b] of [[-11, -3], [-4, 1], [5, -2], [12, 0], [0, -8], [8, -9], [-8, -10]]) { ln([[a, b], [a, b - 7]], stem, 1.6); } [[-11, -11], [-4, -7], [5, -10], [12, -8], [0, -16], [8, -17], [-8, -18]].forEach(([a, b], i) => { const c = cols[i % cols.length]; for (const [p, q] of [[-2, 0], [2, 0], [0, -2], [0, 2]]) ball(a + p, b + q, 2, c); ball(a, b, 1.3, "#fff1a8"); }); };
+  const wood = "#7a5236";
+  switch (kind) {
+    case "tree-1": ln([[0, 0], [4, -16], [-3, -32], [2, -48]], "#5e4230", 6); for (const [a, b, w] of [[-13, -26, 17], [14, -34, 16], [-9, -46, 16], [4, -60, 15]]) { oval(a, b + 3, w, 7, "#3a5f45"); oval(a, b, w, 7, "#4d7d57"); oval(a - 4, b - 2, w * 0.55, 3.4, "#6b9a6a"); } break;
+    case "tree-2": leafy("#c98ba2", "#e6b0c1", "#f8dbe3", true); break;
+    case "tree-3": leafy("#a8442f", "#d4643a", "#eb9250", true); break;
+    case "tree-4": leafy("#567f43", "#719d53", "#93ba69"); break;
+    case "tree-5": for (const [a, h, t] of [[-9, 58, -4], [-3, 70, 2], [4, 62, 5], [10, 50, 8]]) { ln([[a, 0], [a + t * 0.4, -h]], "#a9bf62", 3.6); for (let i = 1; i < 5; i++) ln([[a - 2 + t * 0.08 * i, -h * i / 5], [a + 2 + t * 0.08 * i, -h * i / 5]], "#5f7f3b", 1.2); for (let i = 0; i < 4; i++) { const Y = -h + i * 9, X = a + t * 0.35; oval(X - 7, Y, 7, 2.8, "#4f7a3c"); oval(X + 7, Y + 3, 7, 2.8, "#6b9a48"); } } break;
+    case "bush": for (const [a, b, r, c] of [[-9, -7, 9, "#567f43"], [9, -7, 9, "#567f43"], [0, -10, 11, "#5f8a49"], [-8, -10, 7, "#7aa659"], [6, -11, 7, "#7aa659"], [-1, -15, 7, "#8fb868"]]) ball(a, b, r, c); break;
+    case "flowers-1": for (const [a, b, r, c] of [[-9, -6, 8, "#5b8346"], [9, -6, 8, "#5b8346"], [0, -9, 10, "#6a9550"]]) ball(a, b, r, c); for (const [a, b] of [[-12, -8], [-5, -14], [3, -8], [10, -11], [-3, -4], [5, -16], [13, -5]]) { ball(a, b, 3, "#e77f9d"); ball(a, b - 0.6, 1.4, "#fbd0dc"); } break;
+    case "flowers-2": flowers(["#ffffff", "#fdf4dc"], "#6a9550"); break;
+    case "flowers-3": flowers(["#f3c948", "#f8dc7c"], "#6a9550"); break;
+    case "flowers-4": flowers(["#8c78cf", "#b09be6"], "#5b8346"); break;
+    case "rock": for (const [a, b, w, h, c] of [[-9, 0, 10, 9, "#8f8c80"], [10, 0, 9, 7, "#85827a"], [1, 2, 12, 13, "#9d998c"]]) { shape([[a - w, b], [a - w * 0.7, b - h], [a + w * 0.2, b - h * 1.25], [a + w * 0.9, b - h * 0.6], [a + w, b]], c); shape([[a - w * 0.7, b - h], [a + w * 0.2, b - h * 1.25], [a + w * 0.3, b - h * 0.7], [a - w * 0.4, b - h * 0.55]], lighter(c, 0.28)); } oval(-6, -11, 5, 2, "#86a35c"); break;
+    case "lantern": block(0, 4, 12, 5, "#a9a496"); block(0, -2, 5, 16, "#b4afa1"); block(0, -17, 10, 4, "#a9a496"); block(0, -21, 7, 11, "#b9b4a6"); shape([[-5, -25], [-1.5, -23], [-1.5, -31], [-5, -33]], "#ffdc86"); shape([[1.5, -23], [5, -25], [5, -33], [1.5, -31]], "#f0c263"); shape([[-15, -35], [0, -27], [15, -35], [0, -48]], "#8d897d"); shape([[-15, -35], [0, -27], [0, -48]], "#a5a194"); ball(0, -49, 3, "#b9b4a6"); break;
+    case "street-lamp": block(0, 2, 6, 5, "#8d897d"); ln([[0, -4], [0, -36]], "#4c3728", 4); block(0, -34, 7, 14, "#5b4230"); shape([[-5.5, -37.5], [-1.5, -35.5], [-1.5, -45], [-5.5, -47]], "#ffe08e"); shape([[1.5, -35.5], [5.5, -37.5], [5.5, -47], [1.5, -45]], "#f3c566"); shape([[-11, -50], [0, -44], [11, -50], [0, -60]], "#3f3236"); shape([[-11, -50], [0, -44], [0, -60]], "#574549"); break;
+    case "bench": for (const [a, b] of [[-15, -6], [13, 7]]) ln([[a, b], [a, b - 8]], "#54382a", 3.2); shape([[-20, -13], [-10, -18], [21, -3], [11, 2]], "#c75442"); shape([[-20, -13], [11, 2], [11, 5], [-20, -10]], "#96392d"); shape([[11, 2], [21, -3], [21, 0], [11, 5]], "#7e2f26"); break;
+    case "fence": for (const a of [-22, -8, 6, 20]) ln([[a, a / 2], [a, a / 2 - 19]], "#8a6a3f", 4); for (const h of [7, 15]) ln([[-24, -12 - h], [22, 11 - h]], "#b08d55", 3.2); break;
+    case "signpost": ln([[0, 0], [0, -38]], wood, 4.5); shape([[-14, -37], [9, -37], [15, -32], [9, -27], [-14, -27]], "#b98a57"); shape([[13, -23], [-8, -23], [-14, -18.5], [-8, -14], [13, -14]], "#a5784a"); ln([[-9, -32], [6, -32]], "#6b4a33", 1.4); ln([[-5, -18.5], [9, -18.5]], "#6b4a33", 1.4); break;
+    case "flower-planter": block(0, 5, 16, 10, "#a8713f"); [[-9, -13], [0, -9], [9, -13], [-4, -17], [5, -17], [0, -21]].forEach(([a, b], i) => { ball(a, b + 2, 4.6, "#6a9550"); ball(a, b, 3.3, ["#e77f9d", "#f3c948", "#ffffff"][i % 3]); }); break;
+    case "stone-path": for (const [a, b, w] of [[-13, -3, 10], [5, -8, 9], [1, 5, 11], [17, 2, 8]]) { oval(a, b + 1.5, w, w * 0.5, "#8d897d"); oval(a, b, w, w * 0.5, "#bdb8aa"); } break;
+    case "well": oval(0, -2, 19, 9.5, "#7f7b70"); x.fillStyle = "#a9a496"; x.fillRect(-19, -14, 38, 12); oval(0, -2, 19, 9.5, "#a9a496"); oval(0, -14, 19, 9.5, "#c0bbad"); oval(0, -14, 13, 6, "#35606b"); for (const a of [-16, 16]) ln([[a, -14], [a, -44]], wood, 4); ln([[-16, -33], [16, -33]], "#54382a", 3); ln([[0, -33], [0, -22]], "#d9c9a0", 1.4); block(0, -15, 4, 6, "#8a6038"); shape([[-25, -42], [0, -32], [25, -42], [0, -60]], "#4f6d86"); shape([[-25, -42], [0, -32], [0, -60]], "#6688a3"); break;
+    case "pond": oval(0, 3, 40, 20, "#6d8a4b"); oval(0, 0, 40, 20, "#a9a496"); oval(0, 0, 33, 16, "#3f7f8c"); oval(0, 2, 32, 14, "#5fa3a8"); for (const [a, b, c] of [[-10, 0, "#ee7f45"], [9, 5, "#ffffff"]]) { oval(a, b, 6, 2.5, c); shape([[a - 5, b], [a - 10, b - 3], [a - 10, b + 3]], c); } oval(15, -5, 6, 3, "#5b9150"); ball(15, -7, 2.2, "#f7c6d9"); break;
+    case "gate": break;
+    default: ball(0, -8, 8, "#719d53");
+  }
+}
+
+// Drawn once at a good size and kept, so the map only has to copy pictures.
+const ART = new Map();
+const ART_SCALE = 2.5;
+const ART_BOX = { b: [320, 372, 160, 290], t: [96, 110, 48, 84] };      // width, height, and where (0, 0) is
+// ── EVENING LIGHT ──────────────────────────────────────────────────────────
+// It is always dusk here. Every picture is dimmed and cooled once, when it is
+// first drawn; anything the colour of lamplight (windows, doors, lamps) stays
+// lit and gets a soft glow. k: 0 = as drawn, 1 = full evening.
+const DUSK = [0.47, 0.49, 0.63], BLOSSOM = [0.80, 0.72, 0.80];
+function toDusk(cv, k, tint, lights) {
+  const x = cv.getContext("2d"), im = x.getImageData(0, 0, cv.width, cv.height), d = im.data;
+  const glow = x.createImageData(cv.width, cv.height), q = glow.data, T = tint.map(v => 1 + (v - 1) * k);
+  for (let i = 0; i < d.length; i += 4) {
+    if (!d[i + 3]) continue;
+    const r = d[i], g = d[i + 1], b = d[i + 2], warm = (r - b) / (r || 1), pale = g / (r || 1);
+    if (lights && r > 175 && warm > 0.25 && warm < 0.66 && pale > 0.785 && pale < 0.95) {
+      const v = r / 255; d[i] = 255 * v; d[i + 1] = (118 + g * 0.2) * v; d[i + 2] = (34 + b * 0.18) * v;
+      q[i] = d[i]; q[i + 1] = d[i + 1] * 0.62; q[i + 2] = d[i + 2] * 0.45; q[i + 3] = d[i + 3];
+    } else {
+      const m = r * 0.3 + g * 0.59 + b * 0.11, s = 0.22 * k;
+      d[i] = (r + (m - r) * s) * T[0]; d[i + 1] = (g + (m - g) * s) * T[1]; d[i + 2] = (b + (m - b) * s) * T[2];
+    }
+  }
+  x.putImageData(im, 0, 0);
+  if (!lights) return;
+  // the glow: the lit parts, shrunk right down and stretched back so they blur
+  const full = document.createElement("canvas"); full.width = cv.width; full.height = cv.height; full.getContext("2d").putImageData(glow, 0, 0);
+  const tiny = document.createElement("canvas"); tiny.width = Math.ceil(cv.width / 22); tiny.height = Math.ceil(cv.height / 22);
+  const t = tiny.getContext("2d"); t.imageSmoothingQuality = "high"; t.drawImage(full, 0, 0, tiny.width, tiny.height);
+  x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = "lighter"; x.imageSmoothingEnabled = true; x.imageSmoothingQuality = "high"; x.globalAlpha = 0.55; x.drawImage(tiny, 0, 0, cv.width, cv.height); x.restore();
+  for (const [X, Y, r, col] of lights) lampGlow(x, X, Y, r, col);
+}
+function lampGlow(x, X, Y, r, col = "#dc4532") {
+  const red = parseInt(col.slice(3, 5), 16) < 120, halo = red ? "255,84,48" : "255,176,84";
+  x.save(); x.globalCompositeOperation = "lighter";
+  const g = x.createRadialGradient(X, Y, 0, X, Y, r * 5); g.addColorStop(0, `rgba(${halo},0.5)`); g.addColorStop(0.35, `rgba(${halo},0.17)`); g.addColorStop(1, `rgba(${halo},0)`);
+  x.fillStyle = g; x.beginPath(); x.arc(X, Y, r * 5, 0, 7); x.fill(); x.restore();
+  const f = x.createRadialGradient(X, Y + r * 0.2, 0, X, Y, r * 1.25); f.addColorStop(0, red ? "#ffd9a0" : "#fff3cc"); f.addColorStop(0.55, red ? "#ff7a4d" : "#ffcb76"); f.addColorStop(1, red ? "#cf3a2b" : "#e39a45");
+  x.fillStyle = f; x.beginPath(); x.ellipse(X, Y, r, r * 1.25, 0, 0, 7); x.fill();
+  x.fillStyle = "#1d1718"; x.fillRect(X - r * 0.55, Y - r * 1.42, r * 1.1, 1.8); x.fillRect(X - r * 0.55, Y + r * 1.12, r * 1.1, 1.8);
+}
+const LIT_THINGS = new Set(["street-lamp", "lantern"]);
+function paintArt(kind, draw, k = 1, name = "") {
+  const [w, h, ox, oy] = ART_BOX[kind], cv = document.createElement("canvas");
+  cv.width = w * ART_SCALE; cv.height = h * ART_SCALE;
+  const x = cv.getContext("2d"); x.scale(ART_SCALE, ART_SCALE); x.translate(ox, oy);
+  const lit = kind === "b" || LIT_THINGS.has(name); x.lights = lit ? [] : null; draw(x);
+  toDusk(cv, k, name === "tree-2" ? BLOSSOM : DUSK, lit ? x.lights : null);
+  // measure what was actually drawn, for taps and for trimming
+  const d = x.getImageData(0, 0, cv.width, cv.height).data; let l = cv.width, r = 0, t = cv.height, b = 0;
+  for (let Y = 0; Y < cv.height; Y += 2) for (let X = 0; X < cv.width; X += 2) if (d[(Y * cv.width + X) * 4 + 3] > 90) { if (X < l) l = X; if (X > r) r = X; if (Y < t) t = Y; if (Y > b) b = Y; }
+  return { cv, w, h, ox, oy, box: { l: l / ART_SCALE - ox, r: r / ART_SCALE - ox, t: t / ART_SCALE - oy, b: b / ART_SCALE - oy } };
+}
+function keepArt(key, kind, draw, name) { let e = ART.get(key); if (!e) { e = paintArt(kind, draw, 1, name); ART.set(key, e); } return e; }
+const buildingPic = (id, lv, flip) => keepArt(`b:${id}:${lv}:${flip ? 1 : 0}`, "b", x => drawBuilding(x, id, lv, flip));
+const thingPic = (kind) => keepArt("t:" + kind, "t", x => drawThing(x, kind), kind);
+// The same drawings as ordinary pictures, trimmed, for everywhere else in the app.
+const ART_URL = new Map();
+function artUrl(key, kind, draw, name) {
+  if (typeof document === "undefined") return "";
+  if (!ART_URL.has(key)) {
+    const e = paintArt(kind, draw, 0.5, name), s = ART_SCALE, B = e.box, cv = document.createElement("canvas");
+    cv.width = Math.ceil((B.r - B.l + 6) * s); cv.height = Math.ceil((B.b - B.t + 6) * s);
+    cv.getContext("2d").drawImage(e.cv, -(B.l + e.ox - 3) * s, -(B.t + e.oy - 3) * s);
+    ART_URL.set(key, cv.toDataURL("image/png"));
+  }
+  return ART_URL.get(key);
+}
+function BuildingArt({ id, lv, size = 120, dim }) {
+  return <img src={artUrl(`b:${id}:${lv}`, "b", x => drawBuilding(x, id, lv, false))} alt={buildingById(id).name} width={size} height={size} draggable={false}
+    style={{ width: size, height: size, objectFit: "contain", objectPosition: "50% 100%", opacity: dim ? 0.45 : 1, display: "block", userSelect: "none" }}/>;
+}
+function ThingArt({ kind }) {
+  return <img src={artUrl("t:" + kind, "t", x => drawThing(x, kind), kind)} alt="" draggable={false} style={{ maxWidth: 64, maxHeight: 68 }}/>;
 }
 function shadeHex(hex, pct) {
   const n = parseInt(hex.slice(1), 16);
@@ -1290,238 +1589,202 @@ function useSave() {
 // ═══════════════════════════════════════════════════════════════════════════
 const GRID = 42;                    // tiles along each side (decorations snap to these)
 const TW2 = 32, TH2 = 16;           // half a tile, in pixels
-const PLOT = 5;                     // every building sits on 5 x 5 tiles, room to grow
-// The village is a garden island, taller than it is wide so all of it fits on
-// a phone: the Town Hall at the top, a square with a cherry tree below it, and
-// a main street with three buildings down each side.
+// The town is a grid of streets with one building on each lot. c, r is the
+// middle of the lot. Buildings face down-left onto the street below them, or
+// down-right if "flip" is set, so the front steps always meet the street.
 const MAP_PLOTS = {
-  hall:    { c: 9,  r: 9  },
-  inn:     { c: 10, r: 16 }, library: { c: 16, r: 10 },
-  dojo:    { c: 17, r: 23 }, bath:    { c: 23, r: 17 },
-  ramen:   { c: 24, r: 30 }, clinic:  { c: 30, r: 24 },
+  hall:    { c: 13, r: 13 },
+  inn:     { c: 13, r: 21, flip: true }, library: { c: 21, r: 13 },
+  ramen:   { c: 21, r: 21 },
+  dojo:    { c: 21, r: 29, flip: true }, bath:    { c: 29, r: 21 },
+  clinic:  { c: 29, r: 29 },
 };
-const WORLD_W = 1000, WORLD_H = 1300;
-const ORIGIN_X = 500, ORIGIN_Y = -72;
+const STREETS = [17, 25, 33];       // streets run along these lines, both ways
+const STREET_W = 0.86;              // half a street's width, in tiles
+const WORLD_W = 1240, WORLD_H = 1500;
+const MID = { x: 620, y: 760 };     // the middle of the town, on the picture
+const ORIGIN_X = MID.x, ORIGIN_Y = MID.y - GRID * TH2;
 const wx = (c, r) => ORIGIN_X + (c - r) * TW2;
 const wy = (c, r) => ORIGIN_Y + (c + r) * TH2;
-// Places on the map are written as (x, y) from the middle of the island.
-const MID = { x: 500, y: 600 };
-const at = (x, y) => [MID.x + x, MID.y + y];
-const VIEW_BOX = { x0: MID.x - 385, x1: MID.x + 385, y0: MID.y - 500, y1: MID.y + 630 };
-const WATER = "#4d8c94";
+const VIEW_BOX = { x0: MID.x - 500, x1: MID.x + 500, y0: MID.y - 700, y1: MID.y + 580 };
+const LAND = "#33493f";              // the grass at dusk, past the edge of the picture
 
 // Small, repeatable randomness, so the map is the same every time you open it.
 function rnd(a, b, salt) { return roll(`${a},${b},${salt}`); }
 
-// A smooth line through some points, as closely spaced points.
-function smooth(pts, closed) {
-  const out = [], n = pts.length, g = (i) => closed ? pts[(i + n) % n] : pts[Math.max(0, Math.min(n - 1, i))];
-  for (let i = 0; i < (closed ? n : n - 1); i++) {
-    const a = g(i - 1), b = g(i), c = g(i + 1), d = g(i + 2);
-    const steps = Math.max(4, Math.round(Math.hypot(c[0] - b[0], c[1] - b[1]) / 5));
-    for (let k = 0; k < steps; k++) {
-      const t = k / steps, t2 = t * t, t3 = t2 * t;
-      out.push([0, 1].map(q => 0.5 * (2 * b[q] + (c[q] - a[q]) * t + (2 * a[q] - 5 * b[q] + 4 * c[q] - d[q]) * t2 + (3 * b[q] - a[q] - 3 * c[q] + d[q]) * t3)));
-    }
-  }
-  if (!closed) out.push(pts[n - 1]);
-  return out;
-}
-const ISLAND = smooth([[0, -412], [130, -404], [250, -362], [326, -280], [350, -170], [340, -40], [352, 90], [340, 220], [352, 350],
-  [338, 430], [280, 506], [170, 542], [40, 538], [-80, 544], [-190, 530], [-288, 480], [-342, 400], [-352, 300], [-338, 190],
-  [-352, 60], [-340, -60], [-350, -180], [-322, -286], [-246, -364], [-126, -405]].map(p => at(...p)), true);
-const PLAZA = { x: MID.x, y: MID.y - 12, rx: 96, ry: 48 };
-const POND = { x: MID.x + 176, y: MID.y + 458, rx: 104, ry: 40 };
-const POND_EDGE = smooth([[-104, 2], [-70, -30], [-10, -36], [50, -30], [98, -14], [100, 14], [54, 32], [8, 26], [-40, 38], [-88, 26]]
-  .map(([x, y]) => [POND.x + x, POND.y + y]), true);
-function inside(poly, X, Y) {
-  let q = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [xi, yi] = poly[i], [xj, yj] = poly[j];
-    if ((yi > Y) !== (yj > Y) && X < ((xj - xi) * (Y - yi)) / (yj - yi) + xi) q = !q;
-  }
-  return q;
-}
+const POND = { c: 28.6, r: 37 };    // the pond garden, bottom left
+const FIELD = { c: 37, r: 28.6 };   // the rice fields, bottom right
+const onStreet = (c, r, pad = 0) => STREETS.some(q => Math.abs(c - q) < STREET_W + pad || Math.abs(r - q) < STREET_W + pad);
 
-// The streets. Villagers walk along exactly these lines.
 const MAP_LAYOUT = (() => {
+  // tiles under each building and its steps
   const blocked = new Set();
-  for (const p of Object.values(MAP_PLOTS))
-    for (let c = p.c; c < p.c + PLOT; c++) for (let r = p.r; r < p.r + PLOT; r++) blocked.add(c + "," + r);
-  const street = smooth([[0, 34], [6, 80], [2, 160], [-6, 250], [0, 330], [2, 406], [-30, 460], [-96, 498], [-170, 535]].map(p => at(...p)));
-  const near = (Y) => { let k = 0; street.forEach((p, i) => { if (Math.abs(p[1] - Y) < Math.abs(street[k][1] - Y)) k = i; }); return k; };
-  // each building's own path, from its steps to the square or the street
-  const spurs = {};
-  const ring = (a) => [PLAZA.x + PLAZA.rx * 0.74 * Math.cos(a), PLAZA.y + PLAZA.ry * 0.74 * Math.sin(a)];
-  const toRing = (id, a, pts) => { spurs[id] = { a, line: smooth([...pts.map(p => at(...p)), ring(a)]) }; };
-  const toStreet = (id, y, pts) => { const j = near(MID.y + y); spurs[id] = { j, line: smooth([...pts.map(p => at(...p)), street[j]]) }; };
-  toRing("hall", -Math.PI / 2, [[-44, -238], [-34, -206], [-8, -160], [0, -110]]);
-  toRing("inn", Math.PI * 0.97, [[-238, -114], [-214, -72], [-168, -40], [-120, -20]]);
-  toRing("library", Math.PI * 0.03, [[148, -114], [140, -78], [122, -46], [96, -22]]);
-  toStreet("dojo", 196, [[-238, 110], [-214, 150], [-150, 176], [-70, 180]]);
-  toStreet("bath", 182, [[148, 110], [130, 146], [76, 166]]);
-  toStreet("ramen", 414, [[-238, 334], [-214, 376], [-150, 404], [-70, 414]]);
-  toStreet("clinic", 398, [[148, 334], [130, 370], [76, 390]]);
-  // what always stands there: the cherry tree in the square, and the gate
-  const props = [
-    { kind: "tree-2", x: PLAZA.x, y: PLAZA.y + 3, sc: 1.5 },
-    { kind: "gate", x: MID.x - 158, y: MID.y + 529, foot: [127, 188] },
-  ];
-  return { blocked, street, spurs, ring, props };
+  for (const [id, p] of Object.entries(MAP_PLOTS)) {
+    const tiles = [];
+    for (let a = -2; a < 2; a++) for (let b = -2; b < 2; b++) tiles.push([a, b]);
+    tiles.push([-1, 2], [0, 2]);
+    if (id === "bath") tiles.push([2, -2], [2, -1], [2, 0], [2, 1]);
+    for (const [a, b] of tiles) blocked.add(p.flip ? (p.c + b) + "," + (p.r + a) : (p.c + a) + "," + (p.r + b));
+  }
+  // the woods along the top and a few trees at the sides: scenery, always there
+  const woods = [];
+  for (let c = -8; c < 50; c++) for (let r = -8; r < 50; r++) {
+    const X = wx(c + 0.5, r + 0.5) - MID.x, Y = wy(c + 0.5, r + 0.5) - MID.y;
+    if (Math.abs(X) > 590 || Y < -700 || Y > 700 || onStreet(c + 0.5, r + 0.5, 0.5)) continue;
+    const top = c < 9 || r < 9;                              // behind the town
+    const far = c - r > 13 || r - c > 13;                    // the left and right edges
+    const low = c > 34 && r > 34;                            // past the last street
+    if (!top && !far && !low) continue;
+    if (Math.hypot(c - POND.c, r - POND.r) < 4 || Math.hypot(c - FIELD.c, r - FIELD.r) < 4.4) continue;
+    const deep = top ? Math.max(8 - c, 8 - r) : 2;
+    if (rnd(c, r, "wood") > (top ? Math.min(0.2, 0.03 + deep * 0.025) : 0.09)) continue;
+    const k = rnd(c, r, "kind");
+    woods.push({ kind: k < 0.42 ? "tree-4" : k < 0.55 ? "tree-1" : k < 0.93 ? "tree-2" : "bush", c, r, x: MID.x + X + (rnd(c, r, "jx") - 0.5) * 18, y: MID.y + Y, sc: 1.05 + rnd(c, r, "sz") * 0.3 });
+  }
+  return { blocked, woods };
 })();
 
 // ── STARTER DECORATIONS ────────────────────────────────────────────────────
-// Placed by hand, in groups: trees frame the shore, lamps line the street,
-// flowers sit beside the buildings. Every piece can be removed.
+// Placed by hand on the lots: a tree at the side of each building, flowers by
+// the front corner, lamps where the streets meet. Every piece can be removed.
 const STARTER_SPOTS = [
-  // the shore, top to bottom
-  ["tree-2", -128, -368], ["tree-4", -166, -346], ["tree-4", 128, -366], ["tree-1", 168, -342],
-  ["tree-4", -300, -232], ["bush", -316, -196], ["tree-4", 300, -232], ["bush", 318, -196],
-  ["tree-1", -306, -20], ["tree-4", -306, 24], ["tree-2", 306, -16], ["tree-4", 310, 28],
-  ["tree-4", -304, 206], ["tree-2", -306, 250], ["tree-5", 306, 200], ["tree-5", 310, 240],
-  ["tree-4", -300, 420], ["tree-4", -258, 460], ["bush", -224, 484],
-  // the square
-  ["lantern", -100, -58], ["lantern", 100, -58], ["lantern", -84, 54], ["lantern", 84, 54],
-  // lamps down the street
-  ["street-lamp", 44, 104], ["street-lamp", -44, 232], ["street-lamp", 42, 296], ["street-lamp", -58, 448],
-  // beside the buildings
-  ["flowers-1", -96, -214], ["flowers-1", 92, -214], ["flowers-4", -80, 130], ["flowers-1", 84, 112], ["flowers-4", -80, 324], ["flowers-1", 86, 326],
-  // round the pond
-  ["tree-2", 292, 420], ["rock", 70, 482], ["flowers-4", 272, 482], ["bench", 128, 516], ["rock", 236, 510],
+  // a tree at each lot's left and right corners, mostly cherry
+  ["tree-2", 10, 15], ["tree-2", 15, 10], ["tree-4", 10, 23], ["bush", 15, 18], ["tree-2", 23, 10], ["bush", 18, 15],
+  ["tree-2", 18, 23], ["bush", 23, 18], ["tree-4", 18, 31], ["bush", 23, 26], ["tree-1", 26, 23], ["tree-2", 26, 31], ["tree-2", 31, 26],
+  // flowers beside the front steps
+  ["flowers-4", 15, 19], ["flowers-2", 19, 15], ["flowers-2", 23, 27], ["flowers-1", 27, 23], ["flowers-1", 27, 31],
+  // stone lanterns either side of the Town Hall's steps, and by the pond
+  ["lantern", 11, 15], ["lantern", 14, 15], ["lantern", 31, 35], ["street-lamp", 26, 35],
+  ["bench", 27, 34], ["rock", 30, 40], ["tree-2", 26, 36], ["signpost", 15, 34],
 ];
 function starterDecor() {
   const seen = new Set();
-  return STARTER_SPOTS.map(([kind, x, y], i) => ({ id: "s" + i, kind, ...tileAt(...at(x, y)), free: true }))
+  return STARTER_SPOTS.map(([kind, c, r], i) => ({ id: "s" + i, kind, c, r, free: true }))
     .filter(d => { const k = d.c + "," + d.r; if (seen.has(k) || !onLand(d.c, d.r)) return false; seen.add(k); return true; });
 }
-// The new island has a different shape, so anything you bought that would now
-// be in the water or under a building moves to the nearest open spot.
+// When the layout changes, anything you bought that would now be on a street
+// or under a building moves to the nearest open spot you can see.
 function settleDecor(items) {
-  const starter = starterDecor(), used = new Set(), out = [];
-  // not where a roof or a name tag would cover it
+  const used = new Set(), out = [];
   const covered = (c, r) => Object.values(MAP_PLOTS).some(p => {
-    const dx = wx(c + 0.5, r + 0.5) - wx(p.c + PLOT / 2, p.r + PLOT / 2), dy = wy(c + 0.5, r + 0.5) - wy(p.c + PLOT, p.r + PLOT);
-    return Math.abs(dx) < 118 && dy > -225 && dy < 62;
+    const dx = wx(c + 0.5, r + 0.5) - wx(p.c, p.r), dy = wy(c + 0.5, r + 0.5) - wy(p.c, p.r);
+    return Math.abs(dx) < 118 && dy > -190 && dy < 100;
   });
   for (const d of items) {
     let best = null;
-    for (let c = 0; c < GRID; c++) for (let r = 0; r < GRID; r++) {
-      if (used.has(c + "," + r) || !onLand(c, r) || covered(c, r)) continue;
+    for (let c = 8; c < 36; c++) for (let r = 8; r < 36; r++) {
+      if (Math.abs(c - r) > 10 || used.has(c + "," + r) || !onLand(c, r) || covered(c, r)) continue;
       const far = Math.hypot(c - d.c, r - d.r);
       if (!best || far < best.far) best = { c, r, far };
     }
     const spot = best || d;
     used.add(spot.c + "," + spot.r); out.push({ ...d, c: spot.c, r: spot.r });
   }
-  return [...out, ...starter.filter(d => !used.has(d.c + "," + d.r))];
+  return [...out, ...starterDecor().filter(d => !used.has(d.c + "," + d.r))];
 }
-const STARTER_VERSION = 4;
+const STARTER_VERSION = 6;
 
 // ── THE GROUND ─────────────────────────────────────────────────────────────
-// Water, island, streets, square, pond and bridge. Flat calm colours, so the
-// buildings are what you look at. Drawn once and kept.
+// Grass, lots, streets, the pond garden and the rice fields. Drawn once and kept.
 const GROUND_SCALE = 2;
 function drawGroundArt(x) {
-  const trace = (pts, dy = 0, close = true) => { x.beginPath(); pts.forEach(([X, Y], i) => i ? x.lineTo(X, Y + dy) : x.moveTo(X, Y + dy)); if (close) x.closePath(); };
-  const oval = (X, Y, rx, ry) => { x.beginPath(); x.ellipse(X, Y, rx, ry, 0, 0, 7); };
-  x.lineJoin = "round"; x.lineCap = "round";
-  x.fillStyle = WATER; x.fillRect(0, 0, WORLD_W, WORLD_H);
-  // shallows
-  trace(ISLAND, 14); x.strokeStyle = "rgba(142,200,196,0.20)"; x.lineWidth = 74; x.stroke();
-  x.strokeStyle = "rgba(160,214,206,0.30)"; x.lineWidth = 38; x.stroke();
-  // ripples
-  x.strokeStyle = "rgba(220,242,238,0.28)"; x.lineWidth = 2;
-  for (let i = 0; i < 90; i++) {
-    const X = rnd(i, 1, "rip") * WORLD_W, Y = rnd(i, 2, "rip") * WORLD_H, w = 8 + rnd(i, 3, "rip") * 14;
-    if (inside(ISLAND, X, Y) || inside(ISLAND, X, Y - 50) || inside(ISLAND, X + 40, Y) || inside(ISLAND, X - 40, Y)) continue;
-    x.beginPath(); x.moveTo(X - w, Y); x.quadraticCurveTo(X - w / 2, Y - 4, X, Y); x.quadraticCurveTo(X + w / 2, Y + 4, X + w, Y); x.stroke();
-  }
-  // the bank: foam, stone, earth
-  trace(ISLAND, 21); x.strokeStyle = "rgba(236,248,244,0.65)"; x.lineWidth = 5; x.stroke();
-  x.fillStyle = "#6d6656"; x.fill();
-  trace(ISLAND, 13); x.fillStyle = "#93866c"; x.fill();
-  trace(ISLAND, 5); x.fillStyle = "#6b8a4b"; x.fill();
-  // grass
-  trace(ISLAND); x.fillStyle = "#88ab62"; x.fill();
-  x.save(); trace(ISLAND); x.clip();
-  x.strokeStyle = "#9cbd74"; x.lineWidth = 9; x.stroke();
-  x.fillStyle = "rgba(160,194,118,0.38)";
-  [[0, -290, 200, 70], [-215, 20, 130, 46], [220, 30, 120, 44], [-210, 262, 128, 46], [214, 272, 124, 44], [-60, 500, 190, 52], [30, 120, 90, 70]]
-    .forEach(([a, b, c, d]) => { const [X, Y] = at(a, b); oval(X, Y, c, d); x.fill(); });
-  // small tufts, evenly sprinkled
-  x.strokeStyle = "rgba(92,124,62,0.55)"; x.lineWidth = 1.6;
-  for (let gx = 0; gx < 20; gx++) for (let gy = 0; gy < 32; gy++) {
-    if (rnd(gx, gy, "tf") > 0.4) continue;
-    const X = 130 + gx * 38 + rnd(gx, gy, "tx") * 26, Y = 180 + gy * 32 + rnd(gx, gy, "ty") * 22;
+  const oval = (X, Y, rx, ry, col) => { x.beginPath(); x.ellipse(X, Y, rx, ry, 0, 0, 7); x.fillStyle = col; x.fill(); };
+  const quad = (c0, r0, c1, r1, col, dy = 0) => { x.beginPath(); x.moveTo(wx(c0, r0), wy(c0, r0) + dy); x.lineTo(wx(c1, r0), wy(c1, r0) + dy); x.lineTo(wx(c1, r1), wy(c1, r1) + dy); x.lineTo(wx(c0, r1), wy(c0, r1) + dy); x.closePath(); x.fillStyle = col; x.fill(); };
+  const edge = (col, w) => { x.strokeStyle = col; x.lineWidth = w; x.lineJoin = "round"; x.stroke(); };
+  const ln = (a, b, col, w) => { x.beginPath(); x.moveTo(...a); x.lineTo(...b); x.strokeStyle = col; x.lineWidth = w; x.lineCap = "round"; x.stroke(); };
+  const at = (c, r) => [wx(c, r), wy(c, r)];
+  x.fillStyle = "#86a56b"; x.fillRect(0, 0, WORLD_W, WORLD_H);
+  // the ground gets a little darker under the woods at the top
+  const g = x.createLinearGradient(0, MID.y - 620, 0, MID.y - 300); g.addColorStop(0, "rgba(84,120,62,0.75)"); g.addColorStop(1, "rgba(84,120,62,0)");
+  x.fillStyle = g; x.fillRect(0, 0, WORLD_W, MID.y - 300);
+  // small tufts of grass
+  x.lineCap = "round"; x.strokeStyle = "rgba(92,124,62,0.5)"; x.lineWidth = 1.6;
+  for (let a = 0; a < 33; a++) for (let b = 0; b < 46; b++) {
+    if (rnd(a, b, "tf") > 0.34) continue;
+    const X = a * 38 + rnd(a, b, "tx") * 26, Y = b * 33 + rnd(a, b, "ty") * 22;
     x.beginPath(); x.moveTo(X - 4, Y - 4); x.lineTo(X - 1, Y); x.moveTo(X, Y - 6); x.lineTo(X, Y); x.moveTo(X + 4, Y - 4); x.lineTo(X + 1, Y); x.stroke();
   }
-  // little drifts of wildflowers near the shore
-  [[-318, 120, "#f6e08a"], [326, 128, "#ffffff"], [-60, -350, "#ffffff"], [230, -330, "#f6e08a"], [-222, -330, "#ffffff"], [-330, 372, "#ffffff"], [322, 396, "#f6e08a"], [40, 548, "#ffffff"]]
-    .forEach(([a, b, col], k) => { for (let i = 0; i < 11; i++) { const [X, Y] = at(a + (rnd(k, i, "wx") - 0.5) * 60, b + (rnd(k, i, "wy") - 0.5) * 34); x.fillStyle = col; oval(X, Y, 2.2, 1.7); x.fill(); } });
-  x.restore();
-
-  // streets: drawn squashed, because we look down at an angle
-  const SQ = 0.62;
-  const lines = [MAP_LAYOUT.street, ...Object.values(MAP_LAYOUT.spurs).map(q => q.line)];
-  const lay = (w, col, dy = 0) => {
-    x.save(); x.scale(1, SQ); x.strokeStyle = col;
-    lines.forEach((l, i) => { x.beginPath(); l.forEach(([X, Y], k) => k ? x.lineTo(X, (Y + dy) / SQ) : x.moveTo(X, (Y + dy) / SQ)); x.lineWidth = w * (i ? 0.78 : 1); x.stroke(); });
-    x.restore();
-    oval(PLAZA.x, PLAZA.y + dy, PLAZA.rx + (w - 40) / 2, PLAZA.ry + (w - 40) / 3); x.fillStyle = col; x.fill();
-  };
-  lay(48, "#73934f", 2); lay(46, "#b9a47c"); lay(39, "#dfcfa8");
-  x.fillStyle = "rgba(176,154,112,0.55)";
-  lines.forEach((l, i) => l.forEach(([X, Y], k) => { if (k % 5) return; oval(X + (rnd(i, k, "px") - 0.5) * 24, Y + (rnd(i, k, "py") - 0.5) * 12, 1.8, 1.2); x.fill(); }));
-  // the square: rings of paving round the cherry tree
-  oval(PLAZA.x, PLAZA.y, PLAZA.rx - 4, PLAZA.ry - 2); x.fillStyle = "#d6cdb8"; x.fill();
-  x.strokeStyle = "rgba(140,126,100,0.55)"; x.lineWidth = 1.5;
-  const rings = [1, 0.76, 0.52];
-  rings.forEach(k => { oval(PLAZA.x, PLAZA.y, (PLAZA.rx - 4) * k, (PLAZA.ry - 2) * k); x.stroke(); });
-  for (let q = 0; q < 2; q++) { const n = q ? 14 : 20; for (let i = 0; i < n; i++) {
-    const a = ((i + q * 0.5) / n) * Math.PI * 2, A = rings[q], B = rings[q + 1], X = PLAZA.rx - 4, Y = PLAZA.ry - 2;
-    x.beginPath(); x.moveTo(PLAZA.x + X * A * Math.cos(a), PLAZA.y + Y * A * Math.sin(a)); x.lineTo(PLAZA.x + X * B * Math.cos(a), PLAZA.y + Y * B * Math.sin(a)); x.stroke();
-  } }
-  oval(PLAZA.x, PLAZA.y + 4, 38, 19); x.fillStyle = "#8d8778"; x.fill();
-  oval(PLAZA.x, PLAZA.y, 38, 19); x.fillStyle = "#bab3a2"; x.fill();
-  oval(PLAZA.x, PLAZA.y, 31, 15); x.fillStyle = "#7d9f58"; x.fill();
-
-  // the pond
-  trace(POND_EDGE, 3); x.strokeStyle = "#6f8d4c"; x.lineWidth = 15; x.stroke();
-  trace(POND_EDGE); x.strokeStyle = "#a9a292"; x.lineWidth = 12; x.stroke();
-  x.fillStyle = "#3f7f8c"; x.fill();
-  x.save(); trace(POND_EDGE); x.clip();
-  trace(POND_EDGE, 6); x.fillStyle = "#5fa3a8"; x.fill();
-  oval(POND.x + 6, POND.y + 8, 62, 18); x.fillStyle = "#6fb1b3"; x.fill();
-  x.restore();
-  x.strokeStyle = "rgba(90,82,68,0.45)"; x.lineWidth = 1.5;
-  for (let i = 0; i < POND_EDGE.length; i += 4) { const [X, Y] = POND_EDGE[i], a = Math.atan2(Y - POND.y, X - POND.x); x.beginPath(); x.moveTo(X - 5 * Math.cos(a), Y - 5 * Math.sin(a)); x.lineTo(X + 5 * Math.cos(a), Y + 5 * Math.sin(a)); x.stroke(); }
-  [[-62, 2, 9], [-46, 12, 7], [66, -4, 9], [52, 6, 6]].forEach(([a, b, r]) => {
-    x.fillStyle = "#4f8a4a"; x.beginPath(); x.ellipse(POND.x + a, POND.y + b, r, r * 0.55, 0, 0.5, 6.0); x.lineTo(POND.x + a, POND.y + b); x.fill(); });
-  x.fillStyle = "#f7c6d9"; oval(POND.x - 62, POND.y, 3.5, 2.6); x.fill(); oval(POND.x + 66, POND.y - 6, 3.5, 2.6); x.fill();
-
-  // the bridge off the island, through the gate
-  const b0 = at(-176, 538), dir = [-2, 1], side = [15, 7.5], n = 24;
-  const bp = (t, k, up = 0) => [b0[0] + dir[0] * t * 10 + side[0] * k * 1.5, b0[1] + dir[1] * t * 10 + side[1] * k * 1.5 - up];
-  const quad = (a, b, c, d, col) => { x.beginPath(); x.moveTo(...a); x.lineTo(...b); x.lineTo(...c); x.lineTo(...d); x.closePath(); x.fillStyle = col; x.fill(); };
-  quad(bp(0, -1, -20), bp(n, -1, -20), bp(n, 1, -20), bp(0, 1, -20), "rgba(30,70,78,0.35)");
-  quad(bp(0, 1, -7), bp(n, 1, -7), bp(n, 1), bp(0, 1), "#5d4229");
-  quad(bp(0, -1), bp(n, -1), bp(n, 1), bp(0, 1), "#a57a4c");
-  x.strokeStyle = "rgba(84,56,30,0.6)"; x.lineWidth = 1.5;
-  for (let i = 0; i <= n; i++) { x.beginPath(); x.moveTo(...bp(i, -1)); x.lineTo(...bp(i, 1)); x.stroke(); }
-  for (const k of [-1, 1]) {
-    x.strokeStyle = "#8e3b2c"; x.lineWidth = 4; x.beginPath(); x.moveTo(...bp(1, k, 15)); x.lineTo(...bp(n, k, 15)); x.stroke();
-    for (let i = 1; i <= n; i += 4) { x.beginPath(); x.moveTo(...bp(i, k)); x.lineTo(...bp(i, k, 19)); x.stroke(); }
-  }
-  // soft shade on the grass where each building stands
+  // each lot: a trimmed lawn with a low stone edge
   for (const p of Object.values(MAP_PLOTS)) {
-    const X = wx(p.c + PLOT / 2, p.r + PLOT / 2), Y = wy(p.c + PLOT / 2, p.r + PLOT / 2);
-    const g = x.createRadialGradient(0, 0, 40, 0, 0, 132);
-    g.addColorStop(0, "rgba(46,66,32,0.42)"); g.addColorStop(0.7, "rgba(46,66,32,0.26)"); g.addColorStop(1, "rgba(46,66,32,0)");
-    x.save(); x.translate(X + 6, Y + 22); x.scale(1, 0.52); x.fillStyle = g; x.beginPath(); x.arc(0, 0, 132, 0, 7); x.fill(); x.restore();
+    quad(p.c - 2.92, p.r - 2.92, p.c + 2.92, p.r + 2.92, "#7a9a56", 3); quad(p.c - 2.92, p.r - 2.92, p.c + 2.92, p.r + 2.92, "#8fae74"); edge("#a8a79c", 2.4);
+  }
+  // streets: kerb, then packed earth, then a line of worn flagstones
+  const A = -14, Z = 56;
+  const all = (w, col, dy) => STREETS.forEach(q => { quad(q - w, A, q + w, Z, col, dy); quad(A, q - w, Z, q + w, col, dy); });
+  all(STREET_W + 0.05, "#5c7550", 4); all(STREET_W + 0.05, "#a3a2a0"); all(STREET_W - 0.06, "#7c7c86");
+  for (const q of STREETS) for (let i = A; i < Z; i++) for (const way of [0, 1]) {
+    const t = i + 0.5, cross = STREETS.some(k => Math.abs(k - t) < 1.1); if (cross) continue;
+    for (const k of [0, 1]) { const u = t - 0.25 + k * 0.5, off = (rnd(i, q, "f" + way + k) - 0.5) * 0.24, a = 0.2, b = 0.27;
+      way ? quad(u - a, q + off - b, u + a, q + off + b, "#8f8e96") : quad(q + off - b, u - a, q + off + b, u + a, "#8f8e96"); edge("rgba(92,92,106,0.6)", 1); }
+  }
+  // where two streets cross: a paved square
+  for (const a of STREETS) for (const b of STREETS) {
+    quad(a - 0.8, b - 0.8, a + 0.8, b + 0.8, "#94929a"); edge("rgba(92,90,104,0.7)", 1.4);
+    for (const k of [-0.4, 0, 0.4]) { ln(at(a + k, b - 0.8), at(a + k, b + 0.8), "rgba(92,90,104,0.5)", 1); ln(at(a - 0.8, b + k), at(a + 0.8, b + k), "rgba(92,90,104,0.5)", 1); }
+  }
+  // the front walk: slabs from the bottom step out to the street
+  for (const p of Object.values(MAP_PLOTS)) {
+    const y0 = 2.0, y1 = 4 - STREET_W + 0.1, w = 0.66, q = (a0, b0, a1, b1, col, dy) => p.flip ? quad(p.c + b0, p.r + a0, p.c + b1, p.r + a1, col, dy) : quad(p.c + a0, p.r + b0, p.c + a1, p.r + b1, col, dy);
+    q(-w, y0, w, y1, "#aaa7a4"); edge("#827f82", 1.6);
+    const n = 3; for (let i = 0; i < n; i++) for (const k of [0, 1]) { const b0 = y0 + (y1 - y0) * i / n, b1 = y0 + (y1 - y0) * (i + 1) / n; q(k ? 0.03 : -w + 0.05, b0 + 0.03, k ? w - 0.05 : -0.03, b1 - 0.03, (i + k) % 2 ? "#9d9a9a" : "#b5b2ae"); }
+  }
+  // the pond garden
+  {
+    const [X, Y] = at(POND.c, POND.r); x.save(); x.translate(X, Y);
+    const blob = (k, dy) => { x.beginPath(); [[-112, 0], [-70, -40], [0, -46], [66, -34], [110, -4], [78, 34], [10, 40], [-60, 36]].forEach(([a, b], i, L) => { const [c, d] = L[(i + 1) % L.length], m = [(a + c) / 2 * k, (b + d) / 2 * k + dy]; if (!i) { const z = L[L.length - 1]; x.moveTo((z[0] + a) / 2 * k, (z[1] + b) / 2 * k + dy); } x.quadraticCurveTo(a * k, b * k + dy, m[0], m[1]); }); x.closePath(); };
+    blob(1.13, 4); x.fillStyle = "#6f8f4c"; x.fill(); blob(1.12, 0); x.fillStyle = "#b3ad9d"; x.fill(); blob(1, 0); x.fillStyle = "#3f7f8c"; x.fill(); blob(0.95, 4); x.fillStyle = "#5fa3a8"; x.fill(); blob(0.6, 6); x.fillStyle = "#72b5b7"; x.fill();
+    for (const [a, b, r] of [[-60, 4, 10], [-42, 14, 7], [56, -8, 10], [40, 2, 7]]) { x.beginPath(); x.ellipse(a, b, r, r * 0.5, 0, 0.5, 6); x.lineTo(a, b); x.fillStyle = "#4f8a4a"; x.fill(); }
+    oval(-60, 1, 3.6, 2.6, "#f7c6d9"); oval(56, -11, 3.6, 2.6, "#f7c6d9");
+    for (const [a, b, c] of [[-8, 14, "#ee7f45"], [14, 6, "#ffffff"], [2, -12, "#ee7f45"]]) { oval(a, b, 7, 2.6, c); x.beginPath(); x.moveTo(a - 6, b); x.lineTo(a - 12, b - 3); x.lineTo(a - 12, b + 3); x.fill(); }
+    x.restore();
+  }
+  // the rice fields: flooded squares with rows of green
+  for (const [a, b] of [[-2.6, -2.6], [0.15, -2.6], [-2.6, 0.15], [0.15, 0.15]]) {
+    const c = FIELD.c + a, r = FIELD.r + b, n = 2.45;
+    quad(c - 0.14, r - 0.14, c + n + 0.14, r + n + 0.14, "#8a7a52", 3); quad(c - 0.14, r - 0.14, c + n + 0.14, r + n + 0.14, "#a5945f"); quad(c, r, c + n, r + n, "#79aeb0");
+    for (let i = 0; i < 7; i++) for (let j = 0; j < 9; j++) { const [X, Y] = at(c + 0.2 + i * (n - 0.4) / 6, r + 0.2 + j * (n - 0.4) / 8); ln([X, Y], [X - 2.5, Y - 6], "#6fa04a", 1.6); ln([X, Y], [X + 2.5, Y - 6.5], "#93bf5f", 1.6); }
   }
 }
+// Evening over the ground: dim and cool it, then put the light back in —
+// warm pools at the doors, lanterns mirrored in the wet stone.
+function duskOnGround(x) {
+  const at = (c, r) => [wx(c, r), wy(c, r)];
+  // fallen petals, thickest where the cherry trees are
+  const trees = [...MAP_LAYOUT.woods.filter(t => t.kind === "tree-2").map(t => [t.x, t.y]), ...STARTER_SPOTS.filter(t => t[0] === "tree-2").map(t => at(t[1] + 0.5, t[2] + 0.5))];
+  trees.forEach(([X, Y], i) => { for (let k = 0; k < 34; k++) { const a = rnd(i, k, "pa") * 7, d = Math.sqrt(rnd(i, k, "pd")) * 58; x.fillStyle = k % 3 ? "rgba(255,196,216,0.85)" : "rgba(255,226,236,0.9)"; x.beginPath(); x.ellipse(X + Math.cos(a) * d, Y + Math.sin(a) * d * 0.5, 2.1, 1.3, a, 0, 7); x.fill(); } });
+  x.save();
+  x.globalCompositeOperation = "multiply"; x.fillStyle = "rgb(94,110,146)"; x.fillRect(0, 0, WORLD_W, WORLD_H);
+  x.globalCompositeOperation = "lighter";
+  const pool = (X, Y, rx, ry, rgb, a) => { x.save(); x.translate(X, Y); x.scale(1, ry / rx); const g = x.createRadialGradient(0, 0, 0, 0, 0, rx); g.addColorStop(0, `rgba(${rgb},${a})`); g.addColorStop(0.5, `rgba(${rgb},${a * 0.35})`); g.addColorStop(1, `rgba(${rgb},0)`); x.fillStyle = g; x.beginPath(); x.arc(0, 0, rx, 0, 7); x.fill(); x.restore(); };
+  for (const p of Object.values(MAP_PLOTS)) {
+    const [X, Y] = p.flip ? at(p.c + 3.1, p.r) : at(p.c, p.r + 3.1);
+    pool(X, Y, 120, 58, "255,150,70", 0.36); pool(wx(p.c, p.r), wy(p.c, p.r) + 10, 170, 84, "255,150,80", 0.12);
+    pool(X, Y + 26, 15, 46, "255,170,90", 0.34);
+  }
+  for (const a of STREETS) for (const b of STREETS) { const [X, Y] = at(a, b); pool(X, Y, 118, 56, "255,86,52", 0.26); for (let i = -2; i <= 2; i++) pool(X + i * 32, Y + 8 + rnd(a, i, "rf") * 8, 6, 30, i % 2 ? "255,96,58" : "255,150,90", 0.4); }
+  // candles floating on the pond
+  const [PX, PY] = at(POND.c, POND.r);
+  for (const [a, b] of [[-26, -14], [22, -22], [30, 18], [-84, -6], [82, 10]]) { pool(PX + a, PY + b, 34, 18, "255,170,90", 0.5); pool(PX + a, PY + b + 9, 5, 16, "255,180,100", 0.45); }
+  x.restore();
+  for (const [a, b] of [[-26, -14], [22, -22], [30, 18], [-84, -6], [82, 10]]) { x.fillStyle = "#ffdf9e"; x.fillRect(PX + a - 3.5, PY + b - 8, 7, 8); x.fillStyle = "#e58f45"; x.fillRect(PX + a - 3.5, PY + b - 2, 7, 2); }
+}
+// A string of paper lanterns across a street corner, on two poles.
+function drawGarland(x, c, r, now) {
+  const X = wx(c, r), Y = wy(c, r), w = 88, top = 40;
+  x.fillStyle = "#231c22"; for (const s of [-1, 1]) x.fillRect(X + s * w - 1.6, Y - top - 5, 3.2, top + 5);
+  const sag = (u) => Y - top + 13 * (1 - u * u);
+  x.strokeStyle = "#1b161c"; x.lineWidth = 1.3; x.beginPath(); x.moveTo(X - w, Y - top); for (let i = -9; i <= 10; i++) x.lineTo(X + w * i / 10, sag(i / 10)); x.stroke();
+  for (let i = -2; i <= 2; i++) { const u = i * 0.36, sway = Math.sin(now / 1300 + i * 0.9 + c * 2 + r) * 1.1; lampGlow(x, X + w * u + sway, sag(u) + 9, 5.6, "#dc4532"); }
+}
+// The red gate over the street into town.
+function drawGate(x) {
+  const a = [wx(9, 15.95), wy(9, 15.95)], b = [wx(9, 18.05), wy(9, 18.05)];
+  const bar = (h, over, w, col) => { const dx = b[0] - a[0], dy = b[1] - a[1]; x.beginPath(); x.moveTo(a[0] - dx * over, a[1] - dy * over - h); x.lineTo(b[0] + dx * over, b[1] + dy * over - h); x.strokeStyle = col; x.lineWidth = w; x.lineCap = "butt"; x.stroke(); };
+  for (const [X, Y] of [a, b]) { x.fillStyle = "#454854"; x.beginPath(); x.ellipse(X, Y, 9, 5, 0, 0, 7); x.fill(); x.fillStyle = "#8f2f2c"; x.fillRect(X - 4.5, Y - 84, 9, 84); x.fillStyle = "#6d2428"; x.fillRect(X + 1, Y - 84, 3.5, 84); x.fillStyle = "#3b2f33"; x.fillRect(X - 5.5, Y - 9, 11, 9); }
+  bar(62, 0.1, 7, "#832b2b"); bar(84, 0.24, 9, "#9a3430"); bar(91, 0.3, 7, "#211d28");
+}
 
-// ── PICTURES ──
+// ── PICTURES ───────────────────────────────────────────────────────────────
 // Each picture is measured when it loads, so a building can be stood with
 // its base exactly on its plot whatever empty space the file has round it.
 const IMG = new Map();
@@ -1558,56 +1821,14 @@ function getImg(src, onLoad) {
   if (onLoad && !e.ok && !e.bad) e.waits.push(onLoad);
   return e;
 }
-// The best picture we have for a building at a level (falls back to lower
-// levels and older art, same order as everywhere else).
-function buildingImg(id, lv, onLoad) {
-  for (const src of artCandidates(id, lv)) {
-    const e = getImg(src, onLoad);
-    if (e.ok) return e;
-    if (!e.bad) return null;          // still loading: wait for it
-  }
-  return null;
-}
-
-// A faded, worn copy of a picture, for a run-down building that doesn't have
-// its own level 0 art yet. Made once per picture and kept.
-function ruinCopy(e) {
-  if (e.ruin) return e.ruin;
-  try {
-    const cv = document.createElement("canvas");
-    cv.width = e.img.width; cv.height = e.img.height;
-    const x = cv.getContext("2d"); x.drawImage(e.img, 0, 0);
-    const im = x.getImageData(0, 0, cv.width, cv.height), d = im.data;
-    for (let i = 0; i < d.length; i += 4) {
-      const g = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
-      d[i] = (d[i] * 0.45 + (g * 1.07) * 0.55) * 0.74;
-      d[i + 1] = (d[i + 1] * 0.45 + (g * 0.98) * 0.55) * 0.72;
-      d[i + 2] = (d[i + 2] * 0.45 + (g * 0.85) * 0.55) * 0.68;
-    }
-    x.putImageData(im, 0, 0);
-    e.ruin = cv;
-  } catch { e.ruin = e.img; }
-  return e.ruin;
-}
-
-// The leafy pictures are a very bright green; this copy is toned down so they
-// sit with the calmer ground.
-const SOFTEN = new Set(["tree-4", "tree-5", "bush", "flowers-1", "flowers-4"]);
-function artOf(kind, e) {
-  if (!SOFTEN.has(kind)) return e.img;
-  if (e.soft) return e.soft;
+// A villager's pictures, dimmed to match the evening. Made once each.
+function duskSprite(e) {
+  if (e.dusk) return e.dusk;
   try {
     const cv = document.createElement("canvas"); cv.width = e.img.width; cv.height = e.img.height;
-    const x = cv.getContext("2d"); x.drawImage(e.img, 0, 0);
-    const im = x.getImageData(0, 0, cv.width, cv.height), d = im.data;
-    for (let i = 0; i < d.length; i += 4) {
-      if (d[i + 1] < d[i] * 0.98 || d[i + 1] < d[i + 2] * 1.1) continue;      // only the greens
-      const g = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
-      d[i] = (d[i] * 0.6 + g * 0.4) * 0.82; d[i + 1] = (d[i + 1] * 0.72 + g * 0.28) * 0.86; d[i + 2] = (d[i + 2] * 0.6 + g * 0.4) * 0.8;
-    }
-    x.putImageData(im, 0, 0); e.soft = cv;
-  } catch { e.soft = e.img; }
-  return e.soft;
+    const x = cv.getContext("2d"); x.drawImage(e.img, 0, 0); toDusk(cv, 0.72, [0.52, 0.5, 0.62], null); e.dusk = cv;
+  } catch { e.dusk = e.img; }
+  return e.dusk;
 }
 
 const DIRS = ["east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east"];
@@ -1629,20 +1850,28 @@ function pickTarget(w, built, k) {
   if (needs.length && roll(w.id + k + "n") < 0.5) return needs[0].home;
   return opts[Math.floor(roll(w.id + k + "o") * opts.length)].id;
 }
-// The walk between two buildings, along the streets. Two on the main street go
-// straight between each other; otherwise it's round the square.
+// The walk between two buildings: down the front walk, along the streets by
+// the shortest way, and up the other front walk.
+const ROUTES = new Map();
 function planRoute(from, to) {
-  const { spurs, street, ring } = MAP_LAYOUT, A = spurs[from] || spurs.hall, B = spurs[to] || spurs.hall;
-  const back = [...B.line].reverse();
-  if (A.j != null && B.j != null) {
-    const mid = A.j <= B.j ? street.slice(A.j, B.j + 1) : street.slice(B.j, A.j + 1).reverse();
-    return [...A.line, ...mid, ...back];
+  const key = from + ">" + to; if (ROUTES.has(key)) return ROUTES.get(key);
+  const A = MAP_PLOTS[from] || MAP_PLOTS.hall, B = MAP_PLOTS[to] || MAP_PLOTS.hall;
+  const front = (p, d) => p.flip ? [p.c + d, p.r] : [p.c, p.r + d];
+  const s = front(A, 4), e = front(B, 4), k = (q) => q[0] + "," + q[1];
+  const prev = new Map([[k(s), null]]), open = [s];
+  while (open.length && !prev.has(k(e))) {
+    const q = open.shift();
+    for (const [a, b] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+      const n = [q[0] + a, q[1] + b];
+      if (n[0] < 8 || n[1] < 8 || n[0] > 34 || n[1] > 34 || prev.has(k(n)) || !(STREETS.includes(n[0]) || STREETS.includes(n[1]))) continue;
+      prev.set(k(n), q); open.push(n);
+    }
   }
-  const S = Math.PI / 2, a0 = A.j != null ? S : A.a, a1 = B.j != null ? S : B.a;
-  let turn = a1 - a0; while (turn > Math.PI) turn -= Math.PI * 2; while (turn < -Math.PI) turn += Math.PI * 2;
-  const n = Math.max(1, Math.round(Math.abs(turn) * 12)), arc = [];
-  for (let i = 0; i <= n; i++) arc.push(ring(a0 + (turn * i) / n));
-  return [...A.line, ...(A.j != null ? street.slice(0, A.j).reverse() : []), ...arc, ...(B.j != null ? street.slice(0, B.j) : []), ...back];
+  const mid = []; for (let q = e; q; q = prev.get(k(q))) mid.unshift(q);
+  const stops = [front(A, 2.7), ...mid, front(B, 2.7)].map(([c, r]) => [wx(c, r), wy(c, r)]), out = [];
+  for (let i = 0; i < stops.length - 1; i++) { const [a, b] = [stops[i], stops[i + 1]], n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 5)); for (let j = 0; j < n; j++) out.push([a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n]); }
+  out.push(stops[stops.length - 1]);
+  ROUTES.set(key, out); return out;
 }
 
 // Which tile a point on the map is over.
@@ -1650,13 +1879,13 @@ function tileAt(X, Y) {
   const u = (X - ORIGIN_X) / TW2, v = (Y - ORIGIN_Y) / TH2;
   return { c: Math.floor((u + v) / 2), r: Math.floor((v - u) / 2) };
 }
-// Dry, open ground: on the island, not under a building, in the pond or on the cherry tree.
+// Open ground: not on a street, under a building, in the pond or in the fields.
 function onLand(c, r) {
-  if (MAP_LAYOUT.blocked.has(c + "," + r)) return false;
-  const X = wx(c + 0.5, r + 0.5), Y = wy(c + 0.5, r + 0.5);
-  if (![[-14, 0], [14, 0], [0, -8], [0, 10]].every(([a, b]) => inside(ISLAND, X + a, Y + b))) return false;
-  if (inside(POND_EDGE, X, Y) || inside(POND_EDGE, X, Y - 8)) return false;
-  return Math.hypot(X - PLAZA.x, (Y - PLAZA.y) * 2) > 42;
+  if (c < 0 || r < 0 || c >= GRID || r >= GRID || MAP_LAYOUT.blocked.has(c + "," + r)) return false;
+  if (onStreet(c + 0.5, r + 0.5, 0.05)) return false;
+  if (Math.hypot(c + 0.5 - POND.c, r + 0.5 - POND.r) < 2.9 && Math.abs(c + r + 1 - POND.c - POND.r) < 3.2) return false;
+  if (Math.abs(c + 0.5 - FIELD.c) < 3 && Math.abs(r + 0.5 - FIELD.r) < 3) return false;
+  return !MAP_LAYOUT.woods.some(w => w.c === c && w.r === r);
 }
 // Can a decoration go on this tile?
 function canPlace(data, c, r) {
@@ -1687,8 +1916,6 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
     const cv = ref.current; if (!cv) return;
     const ctx = cv.getContext("2d");
     let raf = 0, last = performance.now(), alive = true;
-    getImg("/gate.png");
-    SHOP_ITEMS.forEach(it => getImg(`/${it.id}.png`));
     for (let i = 1; i <= 4; i++) for (const d of DIRS) getImg(`/villager-${i}-walk-${d}.png`);
 
     const fit = () => {
@@ -1696,9 +1923,9 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
       if (!view.current.ready) {
-        // open on the whole village, between the panels at the top and bottom
-        const z = Math.min(r.width / 716, (r.height - 100) / 1030);
-        view.current = { z, x: r.width / 2 - MID.x * z, y: r.height / 2 - 8 - (MID.y + 54) * z, ready: true };
+        // open on the whole town, between the panels at the top and bottom
+        const z = Math.max(r.width / 1000, r.height / 1280, Math.min(r.width / 716, r.height / 1000));
+        view.current = { z, x: r.width / 2 - MID.x * z, y: r.height / 2 - (MID.y - 62) * z, ready: true };
       }
       clampView();
     };
@@ -1712,6 +1939,7 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
       const x = g.getContext("2d");
       x.scale(GROUND_SCALE, GROUND_SCALE);
       drawGroundArt(x);
+      duskOnGround(x);
       groundCache.current = g;
     };
 
@@ -1723,12 +1951,12 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
       const W = cv.width, H = cv.height, dpr = W / cv.getBoundingClientRect().width || 1;
       const v = view.current;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = WATER; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = LAND; ctx.fillRect(0, 0, W, H);
       ctx.setTransform(v.z * dpr, 0, 0, v.z * dpr, v.x * dpr, v.y * dpr);
       ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
       ctx.drawImage(groundCache.current, 0, 0, WORLD_W, WORLD_H);
       ctx.imageSmoothingEnabled = v.z * dpr < 2;      // crisp pixels up close, no jagged edges from afar
-      const shade = (X, Y, w) => { ctx.fillStyle = "rgba(40,58,28,0.28)"; ctx.beginPath(); ctx.ellipse(X, Y, w, w * 0.45, 0, 0, 7); ctx.fill(); };
+      const shade = (X, Y, w) => { ctx.fillStyle = "rgba(8,12,22,0.34)"; ctx.beginPath(); ctx.ellipse(X, Y, w, w * 0.45, 0, 0, 7); ctx.fill(); };
       const glows = [];
 
       // everything that stands up, sorted back to front
@@ -1739,16 +1967,15 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
         const p = MAP_PLOTS[b.id];
         const lv = b.id === "hall" ? S.ledger.hallLv : S.ledger.levels[b.id];
         const empty = b.need && !S.built.has(b.id);
-        const e = empty ? null : buildingImg(b.id, lv, () => {});
-        const baseX = wx(p.c + PLOT / 2, p.r + PLOT / 2), baseY = wy(p.c + PLOT - 0.6, p.r + PLOT - 0.6);
-        items.push({ depth: p.c + p.r + PLOT * 2 - 0.5, draw: () => {
+        const baseX = wx(p.c, p.r), baseY = wy(p.c + 2, p.r + 2);
+        items.push({ depth: p.c + p.r + 1.5, draw: () => {
           if (empty) {
             // an empty plot, waiting to be built
             const q = (c, r) => [wx(c, r), wy(c, r)];
-            const pts = [q(p.c + 0.6, p.r + 0.6), q(p.c + PLOT - 0.6, p.r + 0.6), q(p.c + PLOT - 0.6, p.r + PLOT - 0.6), q(p.c + 0.6, p.r + PLOT - 0.6)];
-            ctx.fillStyle = "rgba(150,112,70,0.55)";
+            const pts = [q(p.c - 2, p.r - 2), q(p.c + 2, p.r - 2), q(p.c + 2, p.r + 2), q(p.c - 2, p.r + 2)];
+            ctx.fillStyle = "rgba(70,58,58,0.6)";
             ctx.beginPath(); pts.forEach(([X, Y], i) => i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y)); ctx.closePath(); ctx.fill();
-            ctx.setLineDash([6, 5]); ctx.strokeStyle = "rgba(255,240,210,0.65)"; ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]);
+            ctx.setLineDash([6, 5]); ctx.strokeStyle = "rgba(255,220,170,0.45)"; ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]);
             // a little wooden sign
             const sx = baseX, sy = baseY - 40;
             ctx.fillStyle = "#5a3d22"; ctx.fillRect(sx - 2, sy, 4, 26);
@@ -1756,23 +1983,17 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
             ctx.fillStyle = "#5a3d22"; ctx.font = "900 16px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
             ctx.fillText("+", sx, sy - 3.5); ctx.textAlign = "left";
             newHits.push({ id: b.id, x0: pts[3][0], x1: pts[1][0], y0: pts[0][1] - 40, y1: pts[2][1], d: p.c + p.r });
-          } else if (e && e.box) {
-            // the front corner of the stone base (the lowest point near the
-            // middle), so stairs sticking out don't shove the building around
-            const bx = e.base ? e.base.x : (e.box.l + e.box.r) / 2, by = e.base ? e.base.y : e.box.b;
-            const dx = baseX - bx, dy = baseY - by;
-            const ruin = lv === 0 && !/-0\.png$/.test(e.img.src);
-            ctx.drawImage(ruin ? ruinCopy(e) : e.img, dx, dy);
-            newHits.push({ id: b.id, x0: dx + e.box.l, x1: dx + e.box.r, y0: dy + e.box.t, y1: dy + e.box.b, d: p.c + p.r });
           } else {
-            newHits.push({ id: b.id, x0: baseX - 64, x1: baseX + 64, y0: baseY - 100, y1: baseY, d: p.c + p.r });
+            const e = buildingPic(b.id, lv, p.flip), X = baseX, Y = wy(p.c, p.r);
+            ctx.drawImage(e.cv, X - e.ox, Y - e.oy, e.w, e.h);
+            newHits.push({ id: b.id, x0: X + e.box.l, x1: X + e.box.r, y0: Y + e.box.t, y1: Y + e.box.b, d: p.c + p.r });
           }
           // name tag: drawn last, so trees and roofs never hide it
           labels.push(() => {
             const tn = tonightOf(D, b.id, DK, lv);
             const left = b.need && !empty ? leftToday(D, b.id, DK) : 0;
             const k = Math.max(1, Math.min(2.2, 0.8 / view.current.z));
-            ctx.save(); ctx.translate(baseX, baseY + 6); ctx.scale(k, k);
+            ctx.save();
             ctx.textBaseline = "middle";
             ctx.font = "600 13px Oswald, 'Arial Narrow', ui-sans-serif, sans-serif";
             const name = (empty ? `Build ${b.name}` : b.name).toUpperCase();
@@ -1782,6 +2003,10 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
             const lw = lvTxt ? ctx.measureText(lvTxt).width + 12 : 0;
             const badge = left > 0 ? 18 : 0;
             const tw = 20 + nw + lw + badge + (badge ? 4 : 0);
+            // nudge a tag that would be cut off by the edge of the screen
+            const vw = view.current, half = tw / 2 * k + 5 / vw.z, x0 = -vw.x / vw.z + half, x1 = (W / dpr - vw.x) / vw.z - half;
+            const tagX = Math.max(baseX - 60, Math.min(baseX + 60, Math.max(x0, Math.min(x1, baseX))));
+            ctx.translate(tagX, baseY - 2); ctx.scale(k, k);
             ctx.fillStyle = "rgba(15,14,12,0.82)";
             roundRect(ctx, -tw / 2, 0, tw, 22, 11); ctx.fill();
             ctx.fillStyle = tn ? STATE_COLOR[tn.state] : ACCENT;
@@ -1803,18 +2028,15 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
         } });
       }
       // your decorations
-      for (const d of decorOf(D)) if (d.kind === "street-lamp" || d.kind === "lantern") glows.push([wx(d.c + 0.5, d.r + 0.5), wy(d.c + 0.5, d.r + 0.5) - 34]);
+      for (const d of decorOf(D)) if (d.kind === "street-lamp" || d.kind === "lantern") glows.push([wx(d.c + 0.5, d.r + 0.5), wy(d.c + 0.5, d.r + 0.5) - 38, 62]);
       const M = live.current.mode;
       for (const d of decorOf(D)) {
-        const e = IMG.get(`/${d.kind}.png`);
-        if (!e || !e.ok) continue;
+        const e = thingPic(d.kind);
         const X = wx(d.c + 0.5, d.r + 0.5), Y = wy(d.c + 0.5, d.r + 0.5);
-        const flat = d.kind === "stone-path" || d.kind === "pond";
-        const sc = d.kind === "pond" ? 1.6 : d.kind.startsWith("tree") ? 1.15 : d.kind.startsWith("flowers") ? 0.8 : 0.9;
+        const flat = d.kind === "stone-path" || d.kind === "pond", sc = d.kind.startsWith("tree") ? 1.2 : 1;
         items.push({ depth: flat ? d.c + d.r - 0.4 : d.c + d.r + 1, draw: () => {
-          const bx = e.box ? (e.box.l + e.box.r) / 2 : e.img.width / 2, by = e.box ? e.box.b : e.img.height;
-          if (!flat) shade(X, Y + 3, d.kind.startsWith("tree") ? 22 : d.kind === "street-lamp" ? 8 : 15);
-          ctx.drawImage(artOf(d.kind, e), X - bx * sc, Y + (d.kind === "pond" ? 28 : flat ? 12 : 6) - by * sc, e.img.width * sc, e.img.height * sc);
+          if (!flat) shade(X, Y, d.kind.startsWith("tree") ? 22 : d.kind === "street-lamp" ? 8 : 15);
+          ctx.drawImage(e.cv, X - e.ox * sc, Y - e.oy * sc, e.w * sc, e.h * sc);
           if (M && M.kind === "edit") {
             ctx.strokeStyle = "rgba(242,169,59,0.9)"; ctx.lineWidth = 2; ctx.setLineDash([4, 3]);
             ctx.beginPath(); ctx.moveTo(wx(d.c, d.r), wy(d.c, d.r)); ctx.lineTo(wx(d.c + 1, d.r), wy(d.c + 1, d.r));
@@ -1826,29 +2048,21 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
       if (M && M.kind === "place" && hover.current) {
         const { c, r } = hover.current;
         const ok = canPlace(D, c, r);
-        const e = IMG.get(`/${M.item}.png`);
+        const e = thingPic(M.item);
         items.push({ depth: c + r + 1.2, draw: () => {
           ctx.fillStyle = ok ? "rgba(124,207,138,0.45)" : "rgba(239,106,85,0.45)";
           ctx.beginPath(); ctx.moveTo(wx(c, r), wy(c, r)); ctx.lineTo(wx(c + 1, r), wy(c + 1, r));
           ctx.lineTo(wx(c + 1, r + 1), wy(c + 1, r + 1)); ctx.lineTo(wx(c, r + 1), wy(c, r + 1)); ctx.closePath(); ctx.fill();
-          if (e && e.ok && e.box) {
-            const sc = M.item.startsWith("tree") ? 1.15 : 0.9, X = wx(c + 0.5, r + 0.5), Y = wy(c + 0.5, r + 0.5);
-            ctx.globalAlpha = 0.7;
-            ctx.drawImage(e.img, X - ((e.box.l + e.box.r) / 2) * sc, Y + 6 - e.box.b * sc, e.img.width * sc, e.img.height * sc);
-            ctx.globalAlpha = 1;
-          }
+          const sc = M.item.startsWith("tree") ? 1.2 : 1, X = wx(c + 0.5, r + 0.5), Y = wy(c + 0.5, r + 0.5);
+          ctx.globalAlpha = 0.7; ctx.drawImage(e.cv, X - e.ox * sc, Y - e.oy * sc, e.w * sc, e.h * sc); ctx.globalAlpha = 1;
         } });
       }
-      for (const pr of MAP_LAYOUT.props) {
-        const e = IMG.get(`/${pr.kind}.png`);
-        if (!e || !e.ok) continue;
-        const sc = pr.sc || 1;
-        items.push({ depth: (pr.y - ORIGIN_Y) / TH2, draw: () => {
-          const fx = pr.foot ? pr.foot[0] : e.box ? (e.box.l + e.box.r) / 2 : e.img.width / 2, fy = pr.foot ? pr.foot[1] : e.box ? e.box.b - 3 : e.img.height;
-          if (!pr.foot) shade(pr.x, pr.y, 24);
-          ctx.drawImage(e.img, pr.x - fx * sc, pr.y - fy * sc, e.img.width * sc, e.img.height * sc);
-        } });
+      for (const t of MAP_LAYOUT.woods) {
+        const e = thingPic(t.kind);
+        items.push({ depth: (t.y - ORIGIN_Y) / TH2, draw: () => { shade(t.x, t.y, 20 * t.sc); ctx.drawImage(e.cv, t.x - e.ox * t.sc, t.y - e.oy * t.sc, e.w * t.sc, e.h * t.sc); } });
       }
+      items.push({ depth: 26.5, draw: () => drawGate(ctx) });
+      for (const a of STREETS) for (const c of STREETS) if (Math.abs(a - c) < 9) items.push({ depth: a + c, draw: () => drawGarland(ctx, a, c, now) });
       // villagers
       for (const w of walkers.current) {
         if (!w.route) {
@@ -1875,7 +2089,7 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
             const frames = Math.max(1, Math.round(e.img.width / e.img.height));
             const fw = e.img.width / frames, fr = Math.floor(now / 110 + w.seed) % frames;
             const s = 0.62;
-            ctx.drawImage(e.img, fr * fw, 0, fw, e.img.height, X - (fw * s) / 2, Y + 2 - e.img.height * s, fw * s, e.img.height * s);
+            ctx.drawImage(duskSprite(e), fr * fw, 0, fw, e.img.height, X - (fw * s) / 2, Y + 2 - e.img.height * s, fw * s, e.img.height * s);
           } else {
             ctx.fillStyle = "#e9d8b4"; ctx.beginPath(); ctx.arc(X, Y - 12, 6, 0, 7); ctx.fill();
           }
@@ -1886,21 +2100,27 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
       hits.current = newHits;
       cv.__map = { view: view.current, hits: newHits, tile: (c, r) => ({ x: wx(c + 0.5, r + 0.5), y: wy(c + 0.5, r + 0.5) }), can: (c, r) => canPlace(live.current.data, c, r) };   // lets the tests find buildings
 
-      // evening and night: the light drops and the lanterns matter
-      const hr = new Date().getHours() + new Date().getMinutes() / 60;
-      const dark = hr >= 20 || hr < 5 ? 0.38 : hr >= 18 ? (hr - 18) / 2 * 0.38 : hr < 7 ? (7 - hr) / 2 * 0.38 : 0;
-      if (dark > 0) {
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.fillStyle = `rgba(14,22,58,${dark})`; ctx.fillRect(0, 0, W, H);
-        ctx.setTransform(v.z * dpr, 0, 0, v.z * dpr, v.x * dpr, v.y * dpr);
-        ctx.globalCompositeOperation = "lighter";
-        for (const [X, Y] of glows) {
-          const g = ctx.createRadialGradient(X, Y, 0, X, Y, 62);
-          g.addColorStop(0, `rgba(255,190,96,${dark * 1.3})`); g.addColorStop(1, "rgba(255,170,80,0)");
-          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(X, Y, 62, 0, 7); ctx.fill();
-        }
-        ctx.globalCompositeOperation = "source-over";
+      // lamplight, on top of everything that isn't in front of it
+      ctx.globalCompositeOperation = "lighter";
+      for (const [X, Y, R] of glows) {
+        if (newHits.some(h => X > h.x0 + 12 && X < h.x1 - 12 && Y > h.y0 + 14 && Y < h.y1 - 60)) continue;   // that lamp is behind a roof
+        const g = ctx.createRadialGradient(X, Y, 0, X, Y, R);
+        g.addColorStop(0, "rgba(255,176,90,0.42)"); g.addColorStop(0.4, "rgba(255,160,80,0.14)"); g.addColorStop(1, "rgba(255,150,70,0)");
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(X, Y, R, 0, 7); ctx.fill();
       }
+      ctx.globalCompositeOperation = "source-over";
+      // petals drifting down, slowly
+      for (let i = 0; i < 46; i++) {
+        const t = now / 1000, sp = 11 + rnd(i, 1, "pt") * 13, X = MID.x - 420 + (rnd(i, 2, "pt") * 900 + t * sp * 0.55) % 900 + Math.sin(t * 0.7 + i) * 16;
+        const Y = MID.y - 640 + (rnd(i, 3, "pt") * 1180 + t * sp) % 1180, turn = t * (0.5 + rnd(i, 4, "pt")) + i;
+        ctx.save(); ctx.translate(X, Y); ctx.rotate(turn); ctx.scale(1, 0.45 + 0.4 * Math.abs(Math.sin(turn * 1.3)));
+        ctx.fillStyle = i % 3 ? "rgba(244,178,202,0.8)" : "rgba(255,216,228,0.85)"; ctx.beginPath(); ctx.ellipse(0, 0, 3.4, 2.3, 0, 0, 7); ctx.fill(); ctx.restore();
+      }
+      // night gathers at the edges
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      const vg = ctx.createRadialGradient(W / 2, H * 0.52, Math.min(W, H) * 0.42, W / 2, H * 0.52, Math.hypot(W, H) * 0.58);
+      vg.addColorStop(0, "rgba(9,11,24,0)"); vg.addColorStop(1, "rgba(9,11,24,0.62)"); ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+      ctx.setTransform(v.z * dpr, 0, 0, v.z * dpr, v.x * dpr, v.y * dpr);
       labels.forEach(f => f());      // after the dark, so names stay readable at night
       raf = requestAnimationFrame(frame);
     };
@@ -1915,7 +2135,7 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
     const cv = ref.current; if (!cv) return;
     const r = cv.getBoundingClientRect(), v = view.current;
     const bw = VIEW_BOX.x1 - VIEW_BOX.x0, bh = VIEW_BOX.y1 - VIEW_BOX.y0;
-    const zMin = Math.min(r.width / bw, r.height / bh);
+    const zMin = Math.max(r.width / bw, r.height / bh);
     v.z = Math.max(zMin, Math.min(2.2, v.z));
     // stay over the island; if it all fits one way, keep it centred that way
     const hold = (pos, size, a, b) => size >= (b - a) * v.z ? size / 2 - ((a + b) / 2) * v.z : Math.max(size - b * v.z, Math.min(-a * v.z, pos));
@@ -1990,7 +2210,7 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
   return (
     <canvas ref={ref} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
       onWheel={onWheel} aria-label="Village map"
-      style={{ width: "100%", height, display: "block", touchAction: "none", cursor: "grab", background: WATER }}/>
+      style={{ width: "100%", height, display: "block", touchAction: "none", cursor: "grab", background: LAND }}/>
   );
 }
 function roundRect(ctx, x, y, w, h, r) {
@@ -2695,7 +2915,7 @@ function ShopSheet({ coins, data, onBuy, onEdit, onClose }) {
                 <button key={i.id} onClick={() => can && onBuy(i.id)} style={{ background: BG_UP, border: `1px solid ${HAIR}`, borderRadius: 16,
                   padding: "8px 6px 10px", cursor: can ? "pointer" : "default", opacity: can ? 1 : 0.45, color: SOLID }}>
                   <div style={{ height: 70, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                    <img src={`/${i.id}.png`} alt="" style={{ maxWidth: 64, maxHeight: 68, imageRendering: "pixelated" }} onError={e => { e.currentTarget.style.visibility = "hidden"; }}/>
+                    <ThingArt kind={i.id}/>
                   </div>
                   <div style={{ fontFamily: DISPLAY, fontSize: 13, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.3, marginTop: 4, lineHeight: 1.1 }}>{i.name}</div>
                   <div style={{ ...T.label, fontSize: 9.5, color: can ? ACCENT : FAINT, marginTop: 5 }}>{i.price} coins{owned(i.id) ? ` · own ${owned(i.id)}` : ""}</div>
