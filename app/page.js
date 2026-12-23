@@ -2214,7 +2214,14 @@ function drawThing(x, kind) {
   };
   // loose clumps of needles or leaves, in the same hand as the round trees
   const clump = (a, b, w, h, cols, n, q) => { oval(a, b + h * 0.24, w, h * 0.82, cols[0]); oval(a - 1, b - 1, w * 0.86, h * 0.68, cols[1]); for (let k = 0; k < n; k++) { const t = rnd(q, k, kind + "a") * 6.283, d = Math.sqrt(rnd(q, k, kind + "d")) * 1.1, up = Math.sin(t) * d; oval(a + Math.cos(t) * d * w, b + up * h, 1.4 + rnd(q, k, "s") * 1.1, 1.1, up > 0.35 ? cols[0] : up < -0.15 ? cols[2] : cols[1 + k % 2]); } };
-  const flowers = (cols, stem) => { for (const [a, b] of [[-11, -3], [-4, 1], [5, -2], [12, 0], [0, -8], [8, -9], [-8, -10]]) { ln([[a, b], [a, b - 7]], stem, 1.6); } [[-11, -11], [-4, -7], [5, -10], [12, -8], [0, -16], [8, -17], [-8, -18]].forEach(([a, b], i) => { const c = cols[i % cols.length]; for (const [p, q] of [[-2, 0], [2, 0], [0, -2], [0, 2]]) ball(a + p, b + q, 2, c); ball(a, b, 1.3, "#fff1a8"); }); };
+  const GRASS = ["#4f7a3f", "#6b9648", "#87ad5a"];
+  // a low mound of leaves, dark underneath and light on top
+  const mound = (L, cols, n) => { for (const [a, b, w, h] of L) oval(a, b + h * 0.3, w, h * 0.85, cols[0]); L.forEach(([a, b, w, h], q) => { oval(a - 0.6, b - 0.6, w * 0.84, h * 0.72, cols[1]); dabs(x, a, b, w * 1.04, h * 1.04, cols, n, kind + q); }); };
+  // one open flower seen from a little above
+  const bloom = (X, Y, r, n, c, eye, turn = 0) => { for (let i = 0; i < n; i++) { const t = turn + i / n * 6.283; x.save(); x.translate(X + Math.cos(t) * r * 0.62, Y + Math.sin(t) * r * 0.46); x.rotate(Math.atan2(Math.sin(t) * 0.74, Math.cos(t))); x.beginPath(); x.ellipse(0, 0, r * 0.56, r * (n > 6 ? 0.2 : 0.34), 0, 0, 7); x.fillStyle = Math.sin(t) > 0.3 ? lighter(c, 0.12) : Math.sin(t) < -0.4 ? darker(c, 0.1) : c; x.fill(); x.restore(); } oval(X, Y, r * 0.24, r * 0.2, eye); };
+  // stems rising out of a tuft of grass; returns where each flower sits, back to front
+  const stems = (n, h, spread) => { const L = Array.from({ length: n }, (_, i) => { const t = rnd(i, 1, kind) * 6.283, d = Math.sqrt(rnd(i, 2, kind)); return [Math.cos(t) * d * spread, Math.sin(t) * d * spread * 0.42 - 2, h * (0.75 + rnd(i, 3, kind) * 0.5), i]; }).sort((p, q) => p[1] - q[1]);
+    oval(0, -0.5, spread * 1.12, spread * 0.45, "rgba(52,74,36,0.4)"); for (const [a, b, q, i] of L) { blades(x, a, b + 1, 4, q * 0.75, GRASS, kind + i, a * 0.12); ln([[a, b], [a * 1.05, b - q * 0.6], [a * 1.14, b - q]], "#5b8346", 1); } return L.map(([a, b, q, i]) => [a * 1.14, b - q, i]); };
   const wood = "#7a5236";
   switch (kind) {
     case "tree-1": { const G = ["#3b5f41", "#527f50", "#79a262"], bark = "#5e4230";
@@ -2230,19 +2237,57 @@ function drawThing(x, kind) {
       spray(90, ["#476b38", "#527a3f"], 13, 1);
       for (const c of canes) { ln([0, 0.25, 0.5, 0.75, 1].map(k => top(c, k)), "#6f8a3e", 3); ln([0, 0.25, 0.5, 0.75, 1].map(k => { const [X, Y] = top(c, k); return [X - 0.6, Y]; }), "#a3b962", 1.5); for (let i = 1; i < 6; i++) { const [X, Y] = top(c, i / 6); ln([[X - 1.7, Y], [X + 1.7, Y]], "#57702f", 0.9); } }
       spray(130, ["#66904b", "#7ca556", "#8fb465", "#5b8544"], 12, 2); break; }
-    case "bush": for (const [a, b, r, c] of [[-9, -7, 9, "#567f43"], [9, -7, 9, "#567f43"], [0, -10, 11, "#5f8a49"], [-8, -10, 7, "#7aa659"], [6, -11, 7, "#7aa659"], [-1, -15, 7, "#8fb868"]]) ball(a, b, r, c); break;
-    case "flowers-1": for (const [a, b, r, c] of [[-9, -6, 8, "#5b8346"], [9, -6, 8, "#5b8346"], [0, -9, 10, "#6a9550"]]) ball(a, b, r, c); for (const [a, b] of [[-12, -8], [-5, -14], [3, -8], [10, -11], [-3, -4], [5, -16], [13, -5]]) { ball(a, b, 3, "#e77f9d"); ball(a, b - 0.6, 1.4, "#fbd0dc"); } break;
-    case "flowers-2": flowers(["#ffffff", "#fdf4dc"], "#6a9550"); break;
-    case "flowers-3": flowers(["#f3c948", "#f8dc7c"], "#6a9550"); break;
-    case "flowers-4": flowers(["#8c78cf", "#b09be6"], "#5b8346"); break;
-    case "rock": for (const [a, b, w, h, c] of [[-9, 0, 10, 9, "#8f8c80"], [10, 0, 9, 7, "#85827a"], [1, 2, 12, 13, "#9d998c"]]) { shape([[a - w, b], [a - w * 0.7, b - h], [a + w * 0.2, b - h * 1.25], [a + w * 0.9, b - h * 0.6], [a + w, b]], c); shape([[a - w * 0.7, b - h], [a + w * 0.2, b - h * 1.25], [a + w * 0.3, b - h * 0.7], [a - w * 0.4, b - h * 0.55]], lighter(c, 0.28)); } oval(-6, -11, 5, 2, "#86a35c"); break;
+    case "bush": mound([[-9, -6, 9, 7], [9, -6, 9.5, 7], [0, -5, 10, 7], [-5, -11, 9, 7], [6, -12, 8.5, 6.5], [0, -15, 8, 5.5]], ["#4c7339", "#6a9550", "#93ba69"], 34); blades(x, -14, 1, 3, 6, GRASS, "bu1", -1); blades(x, 13, 1, 3, 6, GRASS, "bu2", 1); break;
+    case "flowers-1": mound([[-8, -5, 8.5, 6], [8, -5, 9, 6], [0, -5, 9, 6], [-4, -10, 8, 6], [5, -10.5, 8, 5.5]], ["#456b38", "#5b8346", "#7aa659"], 26);
+      Array.from({ length: 17 }, (_, i) => { const t = rnd(i, 1, "az") * 6.283, d = Math.sqrt(rnd(i, 2, "az")); return [Math.cos(t) * d * 14, -8.5 + Math.sin(t) * d * 6.8, i]; }).sort((p, q) => p[1] - q[1]).forEach(([a, b, i]) => bloom(a, b, 3.1, 5, ["#d9688c", "#e583a2", "#cf5a80"][i % 3], "#f6c3d2", i)); break;
+    case "flowers-2": stems(12, 11, 13).forEach(([a, b, i]) => bloom(a, b, 3.5, 9, "#f1ece0", "#d9a63c", i)); break;
+    case "flowers-3": stems(13, 11, 13).forEach(([a, b, i]) => { bloom(a, b, 3.3, 6, "#d9a836", "#8f5f24", i); bloom(a, b - 0.5, 1.9, 5, "#e6bf55", "#a8702c", i + 0.5); }); break;
+    case "flowers-4": blades(x, -6, 0, 6, 17, GRASS, "ir1", -2); blades(x, 6, 0, 6, 17, GRASS, "ir2", 2);
+      stems(8, 16, 12).forEach(([a, b, i]) => { const c = ["#7a66bd", "#8c78cf", "#6b58ab"][i % 3], pet = (r, X, Y, w, h, q) => { x.save(); x.translate(a + X, b + Y); x.rotate(r); x.beginPath(); x.ellipse(0, 0, w, h, 0, 0, 7); x.fillStyle = q; x.fill(); x.restore(); };
+        pet(-0.25, -1, -2.2, 1.2, 2.7, lighter(c, 0.2)); pet(0.25, 1, -2.2, 1.2, 2.7, lighter(c, 0.12)); pet(0.6, -2.4, 0.9, 1.3, 2.6, c); pet(-0.6, 2.4, 0.9, 1.3, 2.6, darker(c, 0.1)); pet(0, 0, 1.4, 1.4, 2.4, c); oval(0 + a, b + 0.7, 0.55, 1.1, "#d9b04a"); }); break;
+    case "rock": boulder(x, 3, -5, 11, 14, "#8b887d"); boulder(x, -10, -1, 9.5, 10, "#97938a"); boulder(x, 13, 0, 7.5, 7.5, "#7f7c73"); boulder(x, 2, 3, 6, 5, "#9b978c");
+      dabs(x, 1, -17, 6, 2, ["#5c7a40", "#7b9a50", "#97b465"], 26, "ms1"); dabs(x, -12, -10, 4.5, 1.6, ["#5c7a40", "#7b9a50", "#97b465"], 18, "ms2"); blades(x, -18, 1, 4, 8, GRASS, "rk1", -1.5); blades(x, 8, 4, 4, 7, GRASS, "rk2", 1); break;
     case "lantern": block(0, 4, 12, 5, "#a9a496"); block(0, -2, 5, 16, "#b4afa1"); block(0, -17, 10, 4, "#a9a496"); block(0, -21, 7, 11, "#b9b4a6"); shape([[-5, -25], [-1.5, -23], [-1.5, -31], [-5, -33]], "#ffdc86"); shape([[1.5, -23], [5, -25], [5, -33], [1.5, -31]], "#f0c263"); shape([[-15, -35], [0, -27], [15, -35], [0, -48]], "#8d897d"); shape([[-15, -35], [0, -27], [0, -48]], "#a5a194"); ball(0, -49, 3, "#b9b4a6"); break;
     case "street-lamp": block(0, 2, 6, 5, "#8d897d"); ln([[0, -4], [0, -36]], "#4c3728", 4); block(0, -34, 7, 14, "#5b4230"); shape([[-5.5, -37.5], [-1.5, -35.5], [-1.5, -45], [-5.5, -47]], "#ffe08e"); shape([[1.5, -35.5], [5.5, -37.5], [5.5, -47], [1.5, -45]], "#f3c566"); shape([[-11, -50], [0, -44], [11, -50], [0, -60]], "#3f3236"); shape([[-11, -50], [0, -44], [0, -60]], "#574549"); break;
-    case "bench": for (const [a, b] of [[-15, -6], [13, 7]]) ln([[a, b], [a, b - 8]], "#54382a", 3.2); shape([[-20, -13], [-10, -18], [21, -3], [11, 2]], "#c75442"); shape([[-20, -13], [11, 2], [11, 5], [-20, -10]], "#96392d"); shape([[11, 2], [21, -3], [21, 0], [11, 5]], "#7e2f26"); break;
-    case "fence": for (const a of [-22, -8, 6, 20]) ln([[a, a / 2], [a, a / 2 - 19]], "#8a6a3f", 4); for (const h of [7, 15]) ln([[-24, -12 - h], [22, 11 - h]], "#b08d55", 3.2); break;
-    case "signpost": ln([[0, 0], [0, -38]], wood, 4.5); shape([[-14, -37], [9, -37], [15, -32], [9, -27], [-14, -27]], "#b98a57"); shape([[13, -23], [-8, -23], [-14, -18.5], [-8, -14], [13, -14]], "#a5784a"); ln([[-9, -32], [6, -32]], "#6b4a33", 1.4); ln([[-5, -18.5], [9, -18.5]], "#6b4a33", 1.4); break;
-    case "flower-planter": block(0, 5, 16, 10, "#a8713f"); [[-9, -13], [0, -9], [9, -13], [-4, -17], [5, -17], [0, -21]].forEach(([a, b], i) => { ball(a, b + 2, 4.6, "#6a9550"); ball(a, b, 3.3, ["#e77f9d", "#f3c948", "#ffffff"][i % 3]); }); break;
-    case "stone-path": for (const [a, b, w] of [[-13, -3, 10], [5, -8, 9], [1, 5, 11], [17, 2, 8]]) { oval(a, b + 1.5, w, w * 0.5, "#8d897d"); oval(a, b, w, w * 0.5, "#bdb8aa"); } break;
+    case "bench": { const q = isoPen(x, false), { P } = q, w = 0.55, d = 0.19, tr = "#4e3628", red = "#ab4133";
+      q.poly([P(-w, d), P(w, d), P(w + 0.16, d - 0.1), P(w + 0.16, -d - 0.02), P(w, -d)], "rgba(38,40,24,0.28)", false);
+      for (const [a, b] of [[-0.42, -0.12], [0.42, -0.12], [-0.42, 0.12], [0.42, 0.12]]) q.box(a - 0.035, b - 0.035, a + 0.035, b + 0.035, 0, 9, tr);
+      q.pane("y", 0.12, -0.42, 0.42, 3, 5, darker(tr, 0.1), false);
+      q.box(-w, -d, w, d, 9, 11.4, "#7d5a40", "#94694a");
+      // a red felt laid over it, hanging a little at the front
+      const a = 0.42; q.poly([P(-a, -d, 11.8), P(a, -d, 11.8), P(a, d + 0.01, 11.8), P(-a, d + 0.01, 11.8)], lighter(red, 0.1), false);
+      for (let i = 0; i < 9; i++) { const u0 = -a + i / 9 * a * 2, u1 = -a + (i + 1) / 9 * a * 2, sh = Math.cos(i * 1.8); q.poly([P(u0, d + 0.015, 11.8), P(u1, d + 0.015, 11.8), P(u1, d + 0.025, 6.6 + Math.sin(i * 1.8 + 1.8) * 0.4), P(u0, d + 0.025, 6.6 + Math.sin(i * 1.8) * 0.4)], sh > 0 ? lighter(red, sh * 0.06) : darker(red, -sh * 0.16), false); }
+      q.line([P(-a + 0.02, d + 0.03, 7.7), P(a - 0.02, d + 0.03, 7.7)], "rgba(222,184,120,0.75)", 0.8); for (const u of [-a + 0.05, a - 0.05]) q.line([P(u, -d, 11.9), P(u, d, 11.9)], "rgba(222,184,120,0.55)", 0.7); break; }
+    case "fence": { const q = isoPen(x, false), { P } = q, tr = "#6b4c37", bar = "#8c6849";
+      q.poly([P(-0.62, 0.03), P(0.62, 0.03), P(0.74, -0.16), P(-0.5, -0.16)], "rgba(38,40,24,0.2)", false);
+      const rail = (z) => { q.box(-0.66, -0.022, 0.66, 0.022, z, z + 2.6, bar); };
+      for (let i = 0; i < 10; i++) { const u = -0.56 + i * 0.1244, h = 17.5 + rnd(i, 1, "fc") * 1.2; q.box(u - 0.026, -0.05, u + 0.026, -0.024, 1, h, ["#8f6d4e", "#85644a", "#977555"][i % 3]); }
+      rail(4.5); rail(12.5);
+      for (const u of [-0.6, 0, 0.6]) { q.box(u - 0.05, -0.05, u + 0.05, 0.05, 0, 20, tr); q.box(u - 0.075, -0.075, u + 0.075, 0.075, 20, 22, darker(tr, 0.15)); for (const z of [5.6, 13.6]) { const [X, Y] = P(u, 0.052, z); oval(X, Y, 0.8, 0.8, "#3a332c"); } blades(x, ...P(u, 0.1), 4, 5.5, GRASS, "fg" + u, 0.6); } break; }
+    case "signpost": { const q = isoPen(x, false), { P } = q, tr = "#5c4030";
+      q.poly([P(-0.05, 0.06), P(0.06, 0.06), P(0.36, -0.16), P(0.26, -0.24)], "rgba(38,40,24,0.22)", false);
+      q.box(-0.055, -0.055, 0.055, 0.055, 0, 47, tr);
+      // two planks, cut to a point the way they send you
+      const plank = (z, dir, c, L) => { const y = 0.075, h = 9, p = 0.12, a0 = dir > 0 ? -0.36 : -L, a1 = dir > 0 ? L : 0.36, F = (a, t, o = 0) => P(a, y - o, z + t), out = dir > 0 ? [F(a0, 0), F(a1 - p, 0), F(a1, h / 2), F(a1 - p, h), F(a0, h)] : [F(a0 + p, 0), F(a1, 0), F(a1, h), F(a0 + p, h), F(a0, h / 2)];
+        q.poly(dir > 0 ? [F(a0, h), F(a1 - p, h), F(a1 - p, h, 0.06), F(a0, h, 0.06)] : [F(a0 + p, h), F(a1, h), F(a1, h, 0.06), F(a0 + p, h, 0.06)], lighter(c, 0.25)); if (dir > 0) q.poly([F(a1, h / 2), F(a1 - p, h), F(a1 - p, h, 0.06), F(a1, h / 2, 0.06)], lighter(c, 0.1)); else q.poly([F(a1, 0), F(a1, h), F(a1, h, 0.06), F(a1, 0, 0.06)], darker(c, 0.3));
+        q.poly(out, c); for (const t of [2.6, 6.4]) q.line([F(a0 + p, t), F(a1 - p, t + 0.2)], darker(c, 0.14), 0.5);
+        // brushed lettering
+        const m = (a0 + a1) / 2 - 0.16; for (let i = 0; i < 3; i++) { const u = m + i * 0.15; q.line([F(u, 6.6), F(u + 0.09, 6.6)], "#33241b", 1); q.line([F(u + 0.045, 7.2), F(u + 0.045, 2)], "#33241b", 1); q.line(i % 2 ? [F(u + 0.045, 4.4), F(u, 2.3)] : [F(u, 4.2), F(u + 0.09, 4.2)], "#33241b", 0.9); if (i !== 1) q.line([F(u + 0.045, 4.4), F(u + 0.09, 2.3)], "#33241b", 0.9); }
+        for (const t of [2.4, 6.6]) { const [X, Y] = F(0, t); oval(X, Y, 0.7, 0.7, "#3a332c"); } };
+      plank(17, -1, "#8f6d4e", 0.62); plank(30, 1, "#9a7756", 0.62);
+      x.save(); x.scale(0.4, 0.4); q.roof([-0.56, -0.44, 0.56, 0.44], [-0.56, 0, 0.56, 0], 113, 17, "#56606c", { trim: tr, wall: "#7b5a42", gable: "x", lift: 0 }); x.restore();
+      boulder(x, -4.5, 1, 4.5, 4, "#8f8b80"); boulder(x, 4.5, 1.5, 4.2, 3.6, "#827e74"); boulder(x, 0.5, 3.5, 4, 3, "#9b978c"); blades(x, -9, 2, 4, 7, GRASS, "sg1", -1); blades(x, 9, 2.5, 4, 6, GRASS, "sg2", 1); break; }
+    case "flower-planter": { const q = isoPen(x, false), { P } = q, w = 0.44, d = 0.24, c = "#80593f";
+      q.poly([P(-w, d), P(w, d), P(w + 0.2, d - 0.12), P(w + 0.2, -d), P(w, -d)], "rgba(38,40,24,0.28)", false);
+      q.box(-w, -d, w, d, 1, 12, c, "#4a3728"); for (const z of [4.6, 8.3]) { q.line([P(-w, d, z), P(w, d, z), P(w, -d, z)], darker(c, 0.3), 0.8); }
+      for (const [a, b] of [[-w, d], [w, d], [w, -d]]) q.box(a - 0.04, b - 0.04, a + 0.04, b + 0.04, 0, 13.4, darker(c, 0.18));
+      const rim = "#94694a"; q.pane("y", d + 0.02, -w - 0.02, w + 0.02, 11, 13, rim); q.pane("x", w + 0.02, -d - 0.02, d + 0.02, 11, 13, rim);
+      mound([-0.3, 0, 0.3].flatMap(a => [[...P(a, -0.08, 15), 8, 5.5], [...P(a, 0.1, 14.5), 7.5, 5]]), ["#456b38", "#5f8a49", "#86ad5c"], 22);
+      Array.from({ length: 15 }, (_, i) => { const p = P(-0.4 + rnd(i, 1, "pl") * 0.8, -0.18 + rnd(i, 2, "pl") * 0.34, 16.5 + rnd(i, 3, "pl") * 4); return [...p, i]; }).sort((p, q) => p[1] - q[1]).forEach(([a, b, i]) => bloom(a, b, 2.8, 5, ["#d9688c", "#f1ece0", "#8c78cf", "#e583a2"][i % 4], "#d9a63c", i)); break; }
+    case "stone-path": [[-14, -4, 9.5, 5], [3, -9, 9, 4.6], [-1, 4, 10, 5.2], [16, 0, 8.5, 4.6]].forEach(([a, b, w, h], q) => {
+        // flat, worn stones set into the grass: a rough outline, a lit top, a dark edge
+        const edge = (k, dy) => { x.beginPath(); const n = 8, at = (i) => { const t = (i % n) / n * 6.283 + q, d = 0.88 + rnd(q, i % n, "sp") * 0.2; return [a + Math.cos(t) * w * d * k, b + dy + Math.sin(t) * h * d * k]; }, m = (i) => { const u = at(i), v = at(i + 1); return [(u[0] + v[0]) / 2, (u[1] + v[1]) / 2]; }; x.moveTo(...m(n - 1)); for (let i = 0; i < n; i++) x.quadraticCurveTo(...at(i), ...m(i)); x.closePath(); }, c = ["#a19c8f", "#948f83", "#aba698", "#9a9589"][q];
+        edge(1.14, 1.6); x.fillStyle = "rgba(58,72,36,0.45)"; x.fill(); edge(1, 2); x.fillStyle = darker(c, 0.34); x.fill(); edge(1, 0); x.fillStyle = c; x.fill(); x.save(); x.clip(); edge(0.86, -0.7); x.fillStyle = lighter(c, 0.16); x.fill(); dabs(x, a, b, w, h, [darker(c, 0.14), lighter(c, 0.04), lighter(c, 0.3)], 24, "st" + q); dabs(x, a - w * 0.7, b + h * 0.5, 3.5, 1.6, ["#6f8a4a", "#7f9a55", "#8fa962"], 9, "sm" + q); x.restore(); blades(x, a + w * (q % 2 ? 0.95 : -0.95), b + h * 0.6, 4, 5, GRASS, "sb" + q, 0); }); break;
     case "well": {
       // built like the mill: laid stone, timber posts, a tiled roof, and a bucket on a rope
       x.save(); x.scale(0.6, 0.6);
@@ -2274,7 +2319,19 @@ function drawThing(x, kind) {
       // a few tufts where the grass meets the stone
       for (const [a, b] of [[-0.75, 1.08], [0.35, 1.16], [1.18, 0.25], [1.05, -0.65]]) blades(x, ...P(a, b), 5, 11, ["#5d8640", "#7ba352", "#94b867"], "wt" + a, 1);
       x.restore(); break; }
-    case "pond": oval(0, 3, 40, 20, "#6d8a4b"); oval(0, 0, 40, 20, "#a9a496"); oval(0, 0, 33, 16, "#3f7f8c"); oval(0, 2, 32, 14, "#5fa3a8"); for (const [a, b, c] of [[-10, 0, "#ee7f45"], [9, 5, "#ffffff"]]) { oval(a, b, 6, 2.5, c); shape([[a - 5, b], [a - 10, b - 3], [a - 10, b + 3]], c); } oval(15, -5, 6, 3, "#5b9150"); ball(15, -7, 2.2, "#f7c6d9"); break;
+    case "pond": {                         // a small koi pond, made the same way as the big one
+      const N = 11, at = Array.from({ length: N }, (_, i) => { const t = i / N * 6.283, d = 0.92 + rnd(i, 1, "kp") * 0.14; return [Math.cos(t) * 33 * d, Math.sin(t) * 15.5 * d]; }), m = (i, k) => [(at[i % N][0] + at[(i + 1) % N][0]) / 2 * k, (at[i % N][1] + at[(i + 1) % N][1]) / 2 * k], shore = (k, dy = 0) => { x.beginPath(); x.moveTo(m(N - 1, k)[0], m(N - 1, k)[1] + dy); for (let i = 0; i < N; i++) x.quadraticCurveTo(at[i][0] * k, at[i][1] * k + dy, m(i, k)[0], m(i, k)[1] + dy); x.closePath(); };
+      shore(1.24, 2); x.fillStyle = "rgba(74,96,50,0.45)"; x.fill(); shore(1.13, 1.5); x.fillStyle = "#7d725a"; x.fill(); shore(1.05, 0.8); x.fillStyle = "#5b523f"; x.fill();
+      x.save(); shore(1); x.clip(); x.save(); x.scale(1, 0.46); const g = x.createRadialGradient(0, 4, 3, 0, 0, 35); g.addColorStop(0, "#1f5866"); g.addColorStop(0.55, "#33797f"); g.addColorStop(0.85, "#579f9d"); g.addColorStop(1, "#8abdae"); x.fillStyle = g; x.fillRect(-42, -42, 84, 84); x.restore();
+      for (let i = 0; i < 30; i++) { const t = rnd(i, 2, "kp") * 6.283, d = 0.84 + rnd(i, 3, "kp") * 0.14; oval(Math.cos(t) * 33 * d, Math.sin(t) * 15.5 * d, 1.1 + rnd(i, 4, "kp"), 0.7, i % 2 ? "rgba(206,214,190,0.35)" : "rgba(60,74,64,0.32)"); }
+      shore(1.04, -2); x.strokeStyle = "rgba(14,38,44,0.4)"; x.lineWidth = 4; x.stroke();
+      // koi, just under the surface: a tapering body, fins, a fanned tail, patches of colour
+      for (const [a, b, r, c, p] of [[-9, 1, 0.35, "#e4ddcf", "#c9643a"], [7, 5, 2.75, "#c96f3c", "#e8dccb"], [4, -5, -0.3, "#dcd6c8", "#3c4348"]]) { x.save(); x.translate(a, b); x.scale(1, 0.62); x.rotate(r); x.globalAlpha = 0.3; x.beginPath(); x.ellipse(1, 4, 7, 2.2, 0, 0, 7); x.fillStyle = "#0f2f36"; x.fill(); x.globalAlpha = 0.92;
+        x.fillStyle = lighter(c, 0.1); x.beginPath(); x.moveTo(-5.5, 0); x.quadraticCurveTo(-9, -0.6, -11, -3.4); x.quadraticCurveTo(-9.6, 0, -10.6, 3.2); x.quadraticCurveTo(-8.6, 0.8, -5.5, 0); x.fill(); for (const k of [-1, 1]) { x.beginPath(); x.moveTo(2.6, k * 1.6); x.quadraticCurveTo(1.6, k * 4.6, -0.8, k * 4.4); x.quadraticCurveTo(0, k * 2.4, 0.6, k * 1.6); x.fill(); }
+        x.beginPath(); x.moveTo(7.6, 0); x.bezierCurveTo(6.4, -3, 0, -3.1, -7, -0.5); x.lineTo(-7, 0.5); x.bezierCurveTo(0, 3.1, 6.4, 3, 7.6, 0); x.closePath(); x.fillStyle = c; x.fill(); x.save(); x.clip(); x.fillStyle = p; for (const [u, v, w] of [[4.2, -0.5, 1.9], [-0.4, 0.7, 2.1], [-4.6, -0.3, 1.3]]) { x.beginPath(); x.ellipse(u, v, w, w * 0.8, 0, 0, 7); x.fill(); } x.restore(); x.restore(); }
+      for (const [a, b, r] of [[17, -4, 5], [21.5, 1, 3.6], [-19, 6, 4.4]]) { oval(a, b + 0.9, r, r * 0.5, "rgba(16,44,46,0.35)"); x.beginPath(); x.moveTo(a, b); x.ellipse(a, b, r, r * 0.5, 0, 0.5, 6.1); x.closePath(); x.fillStyle = "#5d8f4c"; x.fill(); for (let i = 0; i < 5; i++) { const t = 1 + i; ln([[a, b], [a + Math.cos(t) * r * 0.8, b + Math.sin(t) * r * 0.4]], "rgba(150,186,110,0.55)", 0.5); } }
+      bloom(17, -5.6, 3.3, 8, "#e9b3c6", "#e8c65c", 0.2); bloom(17, -6.6, 2, 6, "#f5d6e0", "#e8c65c", 0.5); x.restore();
+      Array.from({ length: 20 }, (_, i) => { const t = i / 20 * 6.283 + rnd(i, 5, "kp") * 0.16, w = 3.6 + rnd(i, 6, "kp") * 2.8; return [Math.cos(t) * 35.5, Math.sin(t) * 17 + 1.8, w, i]; }).sort((p, q) => p[1] - q[1]).forEach(([a, b, w, i]) => { if (i % 9 === 4) blades(x, a, b + 1, 6, 13, GRASS, "kr" + i, a > 0 ? 1.5 : -1.5); else boulder(x, a, b, w, w * (0.7 + rnd(i, 7, "kp") * 0.3), ["#8d897e", "#7c7b74", "#9c978a"][i % 3]); }); break; }
     case "mill": {
       // a proper water mill: stone below, timber frame above, tiled roof
       const q = isoPen(x, false), y = 0.62, w = 0.78, st = "#918c80", wl = "#e2d4b8", tr = "#54392a";
@@ -3348,7 +3405,7 @@ function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlac
             const NAVY = "rgba(24,28,50,", INK = "rgba(240,234,220,0.92)", SOFT = "rgba(240,234,220,0.58)", DUE = "#e9bd78", OK = "#9ccfa0";
             const F1 = "600 11px Oswald, 'Arial Narrow', ui-sans-serif, sans-serif", F2 = "700 8.5px 'JetBrains Mono', ui-monospace, monospace";
             const under = empty ? baseY + 4 : wy(p.c, p.r) + Math.min(58, Math.max(44, buildingPic(b.id, lv, p.flip).box.b - 8));
-            const todo = left ? `${left} to do` : "", tick = (X, Y) => { ctx.strokeStyle = OK; ctx.lineWidth = 1.6; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X + 2.2, Y + 2.4); ctx.lineTo(X + 6.4, Y - 2.8); ctx.stroke(); };
+            const todo = left ? `${left} ${left === 1 ? "TASK" : "TASKS"}` : "", tick = (X, Y) => { ctx.strokeStyle = OK; ctx.lineWidth = 1.6; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X + 2.2, Y + 2.4); ctx.lineTo(X + 6.4, Y - 2.8); ctx.stroke(); };
             ctx.save(); ctx.textBaseline = "middle";
             if (near < 1 && (todo || done)) {
               ctx.save(); ctx.globalAlpha = 1 - near; ctx.translate(baseX, under); ctx.scale(k, k); ctx.font = F2;
@@ -3387,7 +3444,7 @@ function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlac
         const e = thingPic(d.kind);
         const flat = d.kind === "stone-path" || d.kind === "pond", sc = d.kind.startsWith("tree") ? 1.2 : 1;
         items.push({ depth: flat ? d.c + d.r - 0.4 : d.c + d.r + 1, draw: () => {
-          if (!flat) shade(X, Y, d.kind.startsWith("tree") ? 22 : d.kind === "street-lamp" ? 8 : 15);
+          if (!flat && !["bench", "fence", "flower-planter", "signpost", "rock", "well"].includes(d.kind)) shade(X, Y, d.kind.startsWith("tree") ? 22 : d.kind === "street-lamp" ? 8 : 15);
           stand(e, X, Y, sc, swayOf(d.kind));
           if (M && M.kind === "edit") {
             ctx.strokeStyle = "rgba(242,169,59,0.9)"; ctx.lineWidth = 2; ctx.setLineDash([4, 3]);
