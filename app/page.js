@@ -301,7 +301,7 @@ const SHOP_ITEMS = [
   { id: "bush",           name: "Bush",           price: 12,  kind: "Plants" },
   { id: "tree-1",         name: "Pine",           price: 30,  kind: "Plants" },
   { id: "tree-2",         name: "Cherry blossom", price: 40,  kind: "Plants" },
-  { id: "tree-3",         name: "Maple",          price: 40,  kind: "Plants" },
+  { id: "tree-3",         name: "Cherry blossom", price: 40,  kind: "Plants", retired: true },      // was the red maple
   { id: "tree-4",         name: "Leafy tree",     price: 30,  kind: "Plants" },
   { id: "tree-5",         name: "Bamboo",         price: 35,  kind: "Plants" },
   { id: "stone-path",     name: "Stepping stones",price: 5,   kind: "Village" },
@@ -2220,8 +2220,8 @@ function drawThing(x, kind) {
     case "tree-1": { const G = ["#3b5f41", "#527f50", "#79a262"], bark = "#5e4230";
       ln([[0, 0], [-3, -10], [2, -22], [-2, -36], [1, -48]], bark, 6); ln([[-1, -16], [-13, -25]], bark, 3.2); ln([[1, -24], [14, -33]], bark, 3.2); ln([[-1, -36], [-11, -43]], bark, 2.6);
       [[-15, -27, 13, 8], [15, -35, 14, 8.5], [-1, -34, 11, 7], [-11, -46, 13, 8], [9, -50, 12, 8], [-1, -59, 12, 8.5]].forEach(([a, b, w, h], q) => clump(a, b, w, h, G, 46, q)); break; }
+    case "tree-3":                         // (the old red maple: any already planted are cherries now)
     case "tree-2": leafy("#c98ba2", "#e6b0c1", "#f8dbe3", true); break;
-    case "tree-3": leafy("#a8442f", "#d4643a", "#eb9250", true); break;
     case "tree-4": leafy("#567f43", "#719d53", "#93ba69"); break;
     case "tree-5": {                       // a stand of bamboo: jointed canes under a cloud of narrow leaves
       const canes = [[-12, 56, -6], [-6, 68, -3], [0, 74, 1], [6, 66, 4], [12, 54, 8]], top = ([a, h, t], k) => [a + t * k * k, -h * k];
@@ -2243,7 +2243,37 @@ function drawThing(x, kind) {
     case "signpost": ln([[0, 0], [0, -38]], wood, 4.5); shape([[-14, -37], [9, -37], [15, -32], [9, -27], [-14, -27]], "#b98a57"); shape([[13, -23], [-8, -23], [-14, -18.5], [-8, -14], [13, -14]], "#a5784a"); ln([[-9, -32], [6, -32]], "#6b4a33", 1.4); ln([[-5, -18.5], [9, -18.5]], "#6b4a33", 1.4); break;
     case "flower-planter": block(0, 5, 16, 10, "#a8713f"); [[-9, -13], [0, -9], [9, -13], [-4, -17], [5, -17], [0, -21]].forEach(([a, b], i) => { ball(a, b + 2, 4.6, "#6a9550"); ball(a, b, 3.3, ["#e77f9d", "#f3c948", "#ffffff"][i % 3]); }); break;
     case "stone-path": for (const [a, b, w] of [[-13, -3, 10], [5, -8, 9], [1, 5, 11], [17, 2, 8]]) { oval(a, b + 1.5, w, w * 0.5, "#8d897d"); oval(a, b, w, w * 0.5, "#bdb8aa"); } break;
-    case "well": oval(0, -2, 19, 9.5, "#7f7b70"); x.fillStyle = "#a9a496"; x.fillRect(-19, -14, 38, 12); oval(0, -2, 19, 9.5, "#a9a496"); oval(0, -14, 19, 9.5, "#c0bbad"); oval(0, -14, 13, 6, "#35606b"); for (const a of [-16, 16]) ln([[a, -14], [a, -44]], wood, 4); ln([[-16, -33], [16, -33]], "#54382a", 3); ln([[0, -33], [0, -22]], "#d9c9a0", 1.4); block(0, -15, 4, 6, "#8a6038"); shape([[-25, -42], [0, -32], [25, -42], [0, -60]], "#4f6d86"); shape([[-25, -42], [0, -32], [0, -60]], "#6688a3"); break;
+    case "well": {
+      // built like the mill: laid stone, timber posts, a tiled roof, and a bucket on a rope
+      x.save(); x.scale(0.6, 0.6);
+      const q = isoPen(x, false), { P } = q, w = 0.6, k = 0.68, h = 0.42, st = "#918c80", tr = "#5c4030", wall = 22, top = 27;
+      for (let i = 0; i < 12; i++) { const t = i / 12 * 6.283 + 0.2, [X, Y] = P(Math.cos(t) * 1.02, Math.sin(t) * 1.02); oval(X, Y + 1.6, 12, 6, "#6f6c5f"); oval(X, Y, 12, 6, ["#a19c8f", "#948f83", "#aca799"][i % 3]); }
+      q.poly([P(-w, w), P(w, w), P(w + 0.42, w - 0.06), P(w + 0.42, -w + 0.3), P(w, -w)], "rgba(38,40,24,0.3)", false);
+      q.pane("y", w, -w, w, 0, wall, st); q.pane("x", w, -w, w, 0, wall, st);
+      for (let r = 0; r < 4; r++) for (let i = -1; i < 5; i++) { const g = 1.2 / 4, a = Math.max(-w, -w + (i + (r % 2) * 0.5) * g + 0.012), b = Math.min(w, -w + (i + 1 + (r % 2) * 0.5) * g - 0.012); if (b - a < 0.05) continue; const z = r * 5.5 + 0.4, c = ["#a19c8f", "#858177", "#959086", "#aaa598"][(i * 3 + r * 5 + 8) % 4]; q.pane("y", w, a, b, z, z + 4.8, c, false); q.pane("x", w, a, b, z, z + 4.8, c, false); }
+      for (let i = 0; i < 26; i++) { const f = i % 2, a = -w + rnd(i, 1, "wl") * 1.2, z = rnd(i, 2, "wl") ** 2 * 13, [X, Y] = f ? P(a, w, z) : P(w, a, z); oval(X, Y, 2.2, 1.3, ["rgba(94,120,62,0.7)", "rgba(120,146,78,0.6)"][i % 4 > 1 ? 1 : 0]); }
+      // the rim, and down inside it to the water
+      q.box(-k, -k, k, k, wall, top, "#a5a094", "#bdb8ab"); for (const u of [-0.24, 0.24]) { q.line([P(u, k, wall), P(u, k, top), P(u, h, top)], "rgba(70,66,56,0.5)", 1); q.line([P(k, u, wall), P(k, u, top), P(h, u, top)], "rgba(70,66,56,0.5)", 1); q.line([P(u, -k, top), P(u, -h, top)], "rgba(70,66,56,0.4)", 1); q.line([P(-k, u, top), P(-h, u, top)], "rgba(70,66,56,0.4)", 1); }
+      const hole = [P(-h, -h, top), P(h, -h, top), P(h, h, top), P(-h, h, top)];
+      x.save(); x.beginPath(); hole.forEach((p, i) => i ? x.lineTo(...p) : x.moveTo(...p)); x.closePath(); x.clip();
+      q.pane("y", -h, -h, h, 0, top, "#6b675d", false); q.pane("x", -h, -h, h, 0, top, "#57544c", false); for (const z of [20, 14]) q.line([P(-h, h, z), P(-h, -h, z), P(h, -h, z)], "rgba(30,28,24,0.45)", 1);
+      q.poly([P(-h, -h, 15), P(h, -h, 15), P(h, h, 15), P(-h, h, 15)], "#2c5f68", false); { const [X, Y] = P(-0.02, 0.0, 15); oval(X - 5, Y + 2, 8, 2.2, "rgba(150,196,198,0.45)"); oval(X + 6, Y + 5, 5, 1.3, "rgba(150,196,198,0.3)"); } x.restore();
+      q.line([...hole, hole[0]], "#5f5b50", 1.2);
+      // posts, the roller with its crank, the rope and bucket
+      const post = (a) => { q.box(a - 0.06, -0.06, a + 0.06, 0.06, top, 70, tr); q.box(a - 0.1, -0.1, a + 0.1, 0.1, top, top + 4, "#4a3326"); };
+      post(-0.55);
+      const A = P(-0.5, 0, 52), B = P(0.5, 0, 52); q.line([A, B], "#4a3326", 7); q.line([[A[0], A[1] - 1.2], [B[0], B[1] - 1.2]], "#94694a", 3.4);
+      for (let i = 0; i < 5; i++) { const [X, Y] = P(-0.08 + i * 0.04, 0, 52); q.line([[X, Y - 3.6], [X + 0.6, Y + 3.6]], "#cdb98c", 1.5); }
+      const R = P(0, 0, 50); q.line([R, [R[0], R[1] + 13]], "#cdb98c", 1.6);
+      { const X = R[0], Y = R[1] + 27, g = x.createLinearGradient(X - 7, 0, X + 7, 0); g.addColorStop(0, "#b3835a"); g.addColorStop(0.5, "#94694a"); g.addColorStop(1, "#5f412e"); x.beginPath(); x.ellipse(X, Y - 11, 6.4, 7, 0, Math.PI, 0); x.strokeStyle = "#4a4038"; x.lineWidth = 1.3; x.stroke(); x.beginPath(); x.moveTo(X - 7, Y - 11); x.lineTo(X - 5.4, Y); x.quadraticCurveTo(X, Y + 3, X + 5.4, Y); x.lineTo(X + 7, Y - 11); x.closePath(); x.fillStyle = g; x.fill(); for (const u of [-8, -2.6]) { x.beginPath(); x.ellipse(X, Y + u, 6.4 + u * -0.06, 2.4, 0, 0, Math.PI); x.strokeStyle = "#4a4038"; x.lineWidth = 1.3; x.stroke(); } oval(X, Y - 11, 7, 2.8, "#6b4a35"); oval(X, Y - 10.6, 5.4, 2, "#3b737b"); }
+      post(0.55);
+      { const c = P(0.68, 0, 52); q.line([B, c, [c[0], c[1] + 9], [c[0] + 5, c[1] + 11.5]], "#3d3733", 2.4); }
+      // roof
+      q.line([P(-0.62, 0, 68), P(0.62, 0, 68)], tr, 5);
+      const E = [-0.92, -0.72, 0.92, 0.72]; q.roof(E, [E[0], 0, E[2], 0], 64, 25, "#56606c", { trim: tr, wall: "#7b5a42", gable: "x", lift: 0 });
+      // a few tufts where the grass meets the stone
+      for (const [a, b] of [[-0.75, 1.08], [0.35, 1.16], [1.18, 0.25], [1.05, -0.65]]) blades(x, ...P(a, b), 5, 11, ["#5d8640", "#7ba352", "#94b867"], "wt" + a, 1);
+      x.restore(); break; }
     case "pond": oval(0, 3, 40, 20, "#6d8a4b"); oval(0, 0, 40, 20, "#a9a496"); oval(0, 0, 33, 16, "#3f7f8c"); oval(0, 2, 32, 14, "#5fa3a8"); for (const [a, b, c] of [[-10, 0, "#ee7f45"], [9, 5, "#ffffff"]]) { oval(a, b, 6, 2.5, c); shape([[a - 5, b], [a - 10, b - 3], [a - 10, b + 3]], c); } oval(15, -5, 6, 3, "#5b9150"); ball(15, -7, 2.2, "#f7c6d9"); break;
     case "mill": {
       // a proper water mill: stone below, timber frame above, tiled roof
@@ -2339,7 +2369,7 @@ function paintArt(kind, draw, k = 1, name = "") {
   const x = cv.getContext("2d"); x.scale(ART_SCALE, ART_SCALE); x.translate(ox, oy);
   const lit = SKY === "night" && (kind === "b" || LIT_THINGS.has(name)); x.lights = lit ? [] : null; x.anims = []; x.room = null; x.marking = false; draw(x);
   const glass = x.room ? glassMask(cv, kind, draw) : null;
-  toDusk(cv, k, TINTS[SKY][name === "tree-2" ? "blossom" : "all"], lit ? x.lights : null, kind === "b");
+  toDusk(cv, k, TINTS[SKY][name === "tree-2" || name === "tree-3" ? "blossom" : "all"], lit ? x.lights : null, kind === "b");
   // measure what was actually drawn, for taps and for trimming
   const d = x.getImageData(0, 0, cv.width, cv.height).data; let l = cv.width, r = 0, t = cv.height, b = 0;
   for (let Y = 0; Y < cv.height; Y += 2) for (let X = 0; X < cv.width; X += 2) if (d[(Y * cv.width + X) * 4 + 3] > 90) { if (X < l) l = X; if (X > r) r = X; if (Y < t) t = Y; if (Y > b) b = Y; }
@@ -2743,10 +2773,12 @@ const MAP_LAYOUT = (() => {
 // ── STARTER DECORATIONS ────────────────────────────────────────────────────
 // Placed by hand on the lots: a tree at the side of each building, flowers by
 // the front corner, lamps where the streets meet. Every piece can be removed.
+const WELL_SPOT = ["well", 8, 12];      // up by the gate
 const STARTER_SPOTS = [
   // a tree at each lot's left and right corners, mostly cherry
   ["tree-2", 10, 15], ["tree-2", 15, 10], ["tree-4", 10, 23], ["bush", 15, 18], ["tree-2", 23, 10], ["bush", 18, 15],
   ["tree-2", 18, 23], ["bush", 23, 18], ["tree-4", 18, 31], ["bush", 23, 26], ["tree-1", 26, 23], ["tree-2", 26, 31], ["tree-2", 31, 26],
+  WELL_SPOT,
   // by the pond
   ["street-lamp", 26, 35], ["bench", 27, 34], ["tree-2", 26, 36], ["signpost", 15, 34], ["flowers-4", 31, 34], ["flowers-2", 32, 35],
 ];
@@ -2775,7 +2807,7 @@ function settleDecor(items) {
   }
   return [...out, ...starterDecor().filter(d => !used.has(d.c + "," + d.r))];
 }
-const STARTER_VERSION = 7;
+const STARTER_VERSION = 8;
 
 // ── THE GROUND ─────────────────────────────────────────────────────────────
 // Grass, lots, streets, the pond garden and the rice fields. Drawn once and kept.
@@ -3229,7 +3261,7 @@ function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlac
       if (!view.current.ready) {
         // open on the whole town, between the panels at the top and bottom
         const z = Math.max(r.width / 1000, r.height / 1280, Math.min(r.width / 716, r.height / 1000));
-        view.current = { z, x: r.width / 2 - MID.x * z, y: r.height / 2 - (MID.y - 62) * z, ready: true };
+        view.current = { z, x: r.width / 2 - MID.x * z, y: r.height / 2 - (MID.y - 62) * z, base: z, ready: true };
       }
       clampView();
     };
@@ -3307,32 +3339,40 @@ function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlac
           }
           // name tag: drawn last, so trees and roofs never hide it
           labels.push(() => {
-            // a small sign tucked under the building. It stays the same size on
-            // your screen however far you zoom in, so it never covers the map.
+            // Zoomed out, the map comes first: only a tiny "2 to do" at the foot of the
+            // building. Its name and level fade in as you zoom in on it.
             const show = !live.current.preview, tn = show ? tonightOf(D, b.id, DK, lv) : null;
             const left = show && b.need && !empty ? leftToday(D, b.id, DK) : 0, done = !left && tn && tn.state === "open";
-            const k = 1 / view.current.z;
-            ctx.save();
-            ctx.textBaseline = "middle";
+            const zs = view.current.z / (view.current.base || 0.55), near = Math.max(0, Math.min(1, (zs - 1.3) / 0.35));
+            const k = Math.max(0.66, Math.min(0.9, 0.66 + (zs - 1) * 0.1)) / view.current.z;
+            const NAVY = "rgba(24,28,50,", INK = "rgba(240,234,220,0.92)", SOFT = "rgba(240,234,220,0.58)", DUE = "#e9bd78", OK = "#9ccfa0";
             const F1 = "600 11px Oswald, 'Arial Narrow', ui-sans-serif, sans-serif", F2 = "700 8.5px 'JetBrains Mono', ui-monospace, monospace";
-            ctx.font = F1; const name = (empty ? `Build ${b.name}` : b.name).toUpperCase(), nw = ctx.measureText(name).width;
-            ctx.font = F2; const lvTxt = empty ? "" : `LV ${lv}`, lw = lvTxt ? ctx.measureText(lvTxt).width + 5 : 0;
-            const todo = left ? `${left} TO DO` : "", ck = done ? 11 : 0, dw = todo ? ctx.measureText(todo).width + 12 : 0;
-            const tw = Math.max(nw + lw + ck + 14, dw), th = todo ? 28 : 16;
-            // nudge a tag that would be cut off by the edge of the screen
-            const vw = view.current, half = (tw / 2 + 4) * k, x0 = -vw.x / vw.z + half, x1 = (W / dpr - vw.x) / vw.z - half;
-            const under = empty ? baseY + 4 : wy(p.c, p.r) + Math.min(66, Math.max(48, buildingPic(b.id, lv, p.flip).box.b)) + 2;
-            const tagX = Math.max(baseX - 60, Math.min(baseX + 60, Math.max(x0, Math.min(x1, baseX))));
-            newHits.push({ id: b.id, x0: tagX - tw / 2 * k, x1: tagX + tw / 2 * k, y0: under, y1: under + th * k, d: 999 });
-            ctx.translate(tagX, under); ctx.scale(k, k);
-            ctx.fillStyle = "rgba(15,14,12,0.8)"; roundRect(ctx, -tw / 2, 0, tw, th, 6); ctx.fill();
-            const l0 = -(nw + lw + ck) / 2;
-            ctx.font = F1; ctx.fillStyle = "#f4efe6"; ctx.fillText(name, l0, 8.6);
-            if (lvTxt) { ctx.font = F2; ctx.fillStyle = "rgba(244,239,230,0.72)"; ctx.fillText(lvTxt, l0 + nw + 5, 8.8); }
-            if (done) { const q = l0 + nw + lw + 5; ctx.strokeStyle = GOOD; ctx.lineWidth = 1.7; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.beginPath(); ctx.moveTo(q, 8.4); ctx.lineTo(q + 2.2, 10.8); ctx.lineTo(q + 6.4, 5.6); ctx.stroke(); }
-            if (todo) {
-              ctx.save(); roundRect(ctx, -tw / 2, 0, tw, th, 6); ctx.clip(); ctx.fillStyle = ACCENT; ctx.fillRect(-tw / 2, 16, tw, 12); ctx.restore();
-              ctx.font = "800 8.5px 'JetBrains Mono', ui-monospace, monospace"; ctx.textAlign = "center"; ctx.fillStyle = "#1a1206"; ctx.fillText(todo, 0, 22.4); ctx.textAlign = "left";
+            const under = empty ? baseY + 4 : wy(p.c, p.r) + Math.min(58, Math.max(44, buildingPic(b.id, lv, p.flip).box.b - 8));
+            const todo = left ? `${left} to do` : "", tick = (X, Y) => { ctx.strokeStyle = OK; ctx.lineWidth = 1.6; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X + 2.2, Y + 2.4); ctx.lineTo(X + 6.4, Y - 2.8); ctx.stroke(); };
+            ctx.save(); ctx.textBaseline = "middle";
+            if (near < 1 && (todo || done)) {
+              ctx.save(); ctx.globalAlpha = 1 - near; ctx.translate(baseX, under); ctx.scale(k, k); ctx.font = F2;
+              const w = todo ? ctx.measureText(todo).width + 9 : 13;
+              ctx.fillStyle = NAVY + "0.7)"; roundRect(ctx, -w / 2, 0, w, 11.5, 5.7); ctx.fill();
+              if (todo) { ctx.textAlign = "center"; ctx.fillStyle = DUE; ctx.fillText(todo, 0, 6.1); } else tick(-3.2, 5.9);
+              ctx.restore();
+              newHits.push({ id: b.id, x0: baseX - (w / 2 + 6) * k, x1: baseX + (w / 2 + 6) * k, y0: under, y1: under + 18 * k, d: 999 });
+            }
+            if (near > 0) {
+              ctx.globalAlpha = near;
+              ctx.font = F1; const name = (empty ? `Build ${b.name}` : b.name).toUpperCase(), nw = ctx.measureText(name).width;
+              ctx.font = F2; const lvTxt = empty ? "" : `LV ${lv}`, lw = lvTxt ? ctx.measureText(lvTxt).width + 5 : 0, ck = done ? 11 : 0;
+              const dw = todo ? ctx.measureText(todo).width + 12 : 0, tw = Math.max(nw + lw + ck + 12, dw), th = todo ? 26 : 15;
+              // nudge a tag that would be cut off by the edge of the screen
+              const vw = view.current, half = (tw / 2 + 4) * k, x0 = -vw.x / vw.z + half, x1 = (W / dpr - vw.x) / vw.z - half;
+              const tagX = Math.max(baseX - 60, Math.min(baseX + 60, Math.max(x0, Math.min(x1, baseX)))), l0 = -(nw + lw + ck) / 2;
+              newHits.push({ id: b.id, x0: tagX - half, x1: tagX + half, y0: under, y1: under + (th + 5) * k, d: 999 });
+              ctx.translate(tagX, under); ctx.scale(k, k);
+              ctx.fillStyle = NAVY + "0.74)"; roundRect(ctx, -tw / 2, 0, tw, th, 5); ctx.fill();
+              ctx.font = F1; ctx.fillStyle = INK; ctx.fillText(name, l0, 8.1);
+              ctx.font = F2; if (lvTxt) { ctx.fillStyle = SOFT; ctx.fillText(lvTxt, l0 + nw + 5, 8.3); }
+              if (done) tick(l0 + nw + lw + 5, 8);
+              if (todo) { ctx.save(); roundRect(ctx, -tw / 2, 0, tw, th, 5); ctx.clip(); ctx.fillStyle = "rgba(233,189,120,0.2)"; ctx.fillRect(-tw / 2, 15, tw, 11); ctx.restore(); ctx.textAlign = "center"; ctx.fillStyle = DUE; ctx.fillText(todo, 0, 20.7); ctx.textAlign = "left"; }
             }
             ctx.restore();
           });
@@ -4351,7 +4391,7 @@ function ShopSheet({ coins, data, onBuy, onEdit, onClose }) {
         <div key={g}>
           <div style={{ ...T.label, margin: "22px 0 10px" }}>{g}</div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
-            {SHOP_ITEMS.filter(i => i.kind === g).map(i => {
+            {SHOP_ITEMS.filter(i => i.kind === g && !i.retired).map(i => {
               const can = coins >= i.price;
               return (
                 <button key={i.id} onClick={() => can && onBuy(i.id)} style={{ background: BG_UP, border: `1px solid ${HAIR}`, borderRadius: 16,
@@ -6289,6 +6329,12 @@ export default function App() {
   // the layout changes). Things you bought are never touched.
   useEffect(() => {
     if (!data || data.town.starter === STARTER_VERSION) return;
+    // the last change only added the well: put it in and leave everything else as it is
+    if (data.town.starter === 7) {
+      update(d => { const [kind, c, r] = WELL_SPOT, has = decorOf(d).some(x => x.kind === kind || (x.c === c && x.r === r));
+        return { ...d, town: { ...d.town, starter: STARTER_VERSION, decor: has ? decorOf(d) : [...decorOf(d), { id: "s-well", kind, c, r, free: true }] } }; });
+      return;
+    }
     update(d => ({ ...d, town: { ...d.town, starter: STARTER_VERSION,
       decor: settleDecor(decorOf(d).filter(x => !x.free)) } }));
   }, [data && data.town.starter]);
