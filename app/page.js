@@ -1288,255 +1288,241 @@ function useSave() {
 //  buildings, trees and villagers are sorted front-to-back every frame so
 //  whatever is nearer the bottom of the screen is drawn on top.
 // ═══════════════════════════════════════════════════════════════════════════
-const GRID = 42;                    // tiles along each side
+const GRID = 42;                    // tiles along each side (decorations snap to these)
 const TW2 = 32, TH2 = 16;           // half a tile, in pixels
 const PLOT = 5;                     // every building sits on 5 x 5 tiles, room to grow
-// Each building's plot (its top corner, in tiles), spread out in a ring round
-// the square so a level 5 never crowds its neighbour. The door is on the
-// front-left face, so the path leaves from the tile just outside it.
+// The village is a garden island, taller than it is wide so all of it fits on
+// a phone: the Town Hall at the top, a square with a cherry tree below it, and
+// a main street with three buildings down each side.
 const MAP_PLOTS = {
-  hall:    { c: 10, r: 10 },
-  inn:     { c: 20, r: 6  },
-  dojo:    { c: 6,  r: 20 },
-  library: { c: 30, r: 12 },
-  ramen:   { c: 12, r: 30 },
-  bath:    { c: 33, r: 24 },
-  clinic:  { c: 24, r: 33 },
+  hall:    { c: 9,  r: 9  },
+  inn:     { c: 10, r: 16 }, library: { c: 16, r: 10 },
+  dojo:    { c: 17, r: 23 }, bath:    { c: 23, r: 17 },
+  ramen:   { c: 24, r: 30 }, clinic:  { c: 30, r: 24 },
 };
-const HUB = { c: 21, r: 21 };
-const GATE = { c: 21 };                // where the road leaves through the front wall        // the village square every path meets at
-const doorOf = (p) => ({ c: p.c + 2, r: p.r + PLOT + 1 });
-
-// Beyond the village field the grass carries on into a treeline, so wherever
-// you drag there is never empty space.
-const EXT = 3;
-const WORLD_H = 1900;                 // the field plus a thin band of trees
-const ORIGIN_X = (GRID + 2 * EXT) * TW2, ORIGIN_Y = WORLD_H / 2 - GRID * TH2;
+const WORLD_W = 1000, WORLD_H = 1300;
+const ORIGIN_X = 500, ORIGIN_Y = -72;
 const wx = (c, r) => ORIGIN_X + (c - r) * TW2;
 const wy = (c, r) => ORIGIN_Y + (c + r) * TH2;
-const WORLD_W = (GRID + 2 * EXT) * TW2 * 2;
-// How far you can drag: the field and only a little of the trees round it.
-const VIEW_BOX = { x0: wx(0, GRID) - 110, x1: wx(GRID, 0) + 110, y0: wy(0, 0) - 120, y1: wy(GRID, GRID) + 110 };
-const FOREST_FILL = "#5b9440";
+// Places on the map are written as (x, y) from the middle of the island.
+const MID = { x: 500, y: 600 };
+const at = (x, y) => [MID.x + x, MID.y + y];
+const VIEW_BOX = { x0: MID.x - 385, x1: MID.x + 385, y0: MID.y - 500, y1: MID.y + 630 };
+const WATER = "#4d8c94";
 
 // Small, repeatable randomness, so the map is the same every time you open it.
 function rnd(a, b, salt) { return roll(`${a},${b},${salt}`); }
 
-function footprintSet() {
-  const s = new Set();
-  for (const p of Object.values(MAP_PLOTS))
-    for (let c = p.c; c < p.c + PLOT; c++) for (let r = p.r; r < p.r + PLOT; r++) s.add(c + "," + r);
-  return s;
-}
-// Tiles hidden behind a building's walls and roof, from where you look at
-// the map. Paths avoid them, so villagers don't vanish behind buildings.
-function hiddenSet() {
-  const s = new Set();
-  for (const p of Object.values(MAP_PLOTS)) {
-    const bx = wx(p.c + PLOT / 2, p.r + PLOT / 2), by = wy(p.c + PLOT, p.r + PLOT);
-    for (let c = p.c - 10; c < p.c + PLOT; c++) for (let r = p.r - 10; r < p.r + PLOT; r++) {
-      const X = wx(c + 0.5, r + 0.5), Y = wy(c + 0.5, r + 0.5);
-      if (Math.abs(X - bx) < 175 && Y < by - 6 && Y > by - 300) s.add(c + "," + r);
+// A smooth line through some points, as closely spaced points.
+function smooth(pts, closed) {
+  const out = [], n = pts.length, g = (i) => closed ? pts[(i + n) % n] : pts[Math.max(0, Math.min(n - 1, i))];
+  for (let i = 0; i < (closed ? n : n - 1); i++) {
+    const a = g(i - 1), b = g(i), c = g(i + 1), d = g(i + 2);
+    const steps = Math.max(4, Math.round(Math.hypot(c[0] - b[0], c[1] - b[1]) / 5));
+    for (let k = 0; k < steps; k++) {
+      const t = k / steps, t2 = t * t, t3 = t2 * t;
+      out.push([0, 1].map(q => 0.5 * (2 * b[q] + (c[q] - a[q]) * t + (2 * a[q] - 5 * b[q] + 4 * c[q] - d[q]) * t2 + (3 * b[q] - a[q] - 3 * c[q] + d[q]) * t3)));
     }
   }
-  return s;
+  if (!closed) out.push(pts[n - 1]);
+  return out;
 }
-// Cheapest walk on the grid from a to b, around buildings, and avoiding tiles
-// you couldn't see someone walking on.
-function walkPath(a, b, blocked, hidden) {
-  const key = (c, r) => c + "," + r;
-  const dist = new Map([[key(a.c, a.r), 0]]), prev = new Map();
-  const open = [{ ...a, d: 0 }];
-  while (open.length) {
-    open.sort((x, y) => x.d - y.d);
-    const t = open.shift();
-    if (t.c === b.c && t.r === b.r) break;
-    for (const [dc, dr] of [[1,0],[-1,0],[0,1],[0,-1]]) {
-      const n = { c: t.c + dc, r: t.r + dr };
-      if (n.c < 2 || n.r < 2 || n.c >= GRID - 2 || n.r >= GRID - 2) continue;
-      const k = key(n.c, n.r);
-      if (blocked.has(k)) continue;
-      const nd = t.d + 1 + (hidden.has(k) ? 40 : 0);
-      if (dist.has(k) && dist.get(k) <= nd) continue;
-      dist.set(k, nd); prev.set(k, t); open.push({ ...n, d: nd });
-    }
+const ISLAND = smooth([[0, -412], [130, -404], [250, -362], [326, -280], [350, -170], [340, -40], [352, 90], [340, 220], [352, 350],
+  [338, 430], [280, 506], [170, 542], [40, 538], [-80, 544], [-190, 530], [-288, 480], [-342, 400], [-352, 300], [-338, 190],
+  [-352, 60], [-340, -60], [-350, -180], [-322, -286], [-246, -364], [-126, -405]].map(p => at(...p)), true);
+const PLAZA = { x: MID.x, y: MID.y - 12, rx: 96, ry: 48 };
+const POND = { x: MID.x + 176, y: MID.y + 458, rx: 104, ry: 40 };
+const POND_EDGE = smooth([[-104, 2], [-70, -30], [-10, -36], [50, -30], [98, -14], [100, 14], [54, 32], [8, 26], [-40, 38], [-88, 26]]
+  .map(([x, y]) => [POND.x + x, POND.y + y]), true);
+function inside(poly, X, Y) {
+  let q = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > Y) !== (yj > Y) && X < ((xj - xi) * (Y - yi)) / (yj - yi) + xi) q = !q;
   }
-  const out = [];
-  for (let t = b; t; t = prev.get(key(t.c, t.r))) { out.unshift({ c: t.c, r: t.r }); if (t.c === a.c && t.r === a.r) break; }
-  return out[0] && out[0].c === a.c && out[0].r === a.r ? out : [a, b];
+  return q;
 }
 
-// A natural mix of trees: mostly green, cherry blossom here and there.
-// Light green trees, the odd cherry blossom, and bushes. Nothing else.
-const TREE_MIX = (x) => x < 0.72 ? "tree-4" : x < 0.82 ? "tree-2" : "bush";
-// The fixed layout: paths, and the few trees inside the village.
+// The streets. Villagers walk along exactly these lines.
 const MAP_LAYOUT = (() => {
-  const blocked = footprintSet(), hidden = hiddenSet();
-  const routes = {};
-  const pathSet = new Set();
-  for (let c = HUB.c - 1; c <= HUB.c + 1; c++) for (let r = HUB.r - 1; r <= HUB.r + 1; r++) pathSet.add(c + "," + r);
-  // the road from the square out through the gate in the wall
-  for (let r = HUB.r; r < GRID + EXT + 2; r++) { pathSet.add(GATE.c + "," + r); pathSet.add((GATE.c + 1) + "," + r); }
-  for (const [id, p] of Object.entries(MAP_PLOTS)) {
-    routes[id] = walkPath(doorOf(p), HUB, blocked, hidden);
-    routes[id].forEach(t => pathSet.add(t.c + "," + t.r));
-  }
-  const props = [];     // everything in the field is a decoration you can remove (see starterDecor)
-  return { routes, pathSet, props, blocked, hidden };
+  const blocked = new Set();
+  for (const p of Object.values(MAP_PLOTS))
+    for (let c = p.c; c < p.c + PLOT; c++) for (let r = p.r; r < p.r + PLOT; r++) blocked.add(c + "," + r);
+  const street = smooth([[0, 34], [6, 80], [2, 160], [-6, 250], [0, 330], [2, 406], [-30, 460], [-96, 498], [-170, 535]].map(p => at(...p)));
+  const near = (Y) => { let k = 0; street.forEach((p, i) => { if (Math.abs(p[1] - Y) < Math.abs(street[k][1] - Y)) k = i; }); return k; };
+  // each building's own path, from its steps to the square or the street
+  const spurs = {};
+  const ring = (a) => [PLAZA.x + PLAZA.rx * 0.74 * Math.cos(a), PLAZA.y + PLAZA.ry * 0.74 * Math.sin(a)];
+  const toRing = (id, a, pts) => { spurs[id] = { a, line: smooth([...pts.map(p => at(...p)), ring(a)]) }; };
+  const toStreet = (id, y, pts) => { const j = near(MID.y + y); spurs[id] = { j, line: smooth([...pts.map(p => at(...p)), street[j]]) }; };
+  toRing("hall", -Math.PI / 2, [[-44, -238], [-34, -206], [-8, -160], [0, -110]]);
+  toRing("inn", Math.PI * 0.97, [[-238, -114], [-214, -72], [-168, -40], [-120, -20]]);
+  toRing("library", Math.PI * 0.03, [[148, -114], [140, -78], [122, -46], [96, -22]]);
+  toStreet("dojo", 196, [[-238, 110], [-214, 150], [-150, 176], [-70, 180]]);
+  toStreet("bath", 182, [[148, 110], [130, 146], [76, 166]]);
+  toStreet("ramen", 414, [[-238, 334], [-214, 376], [-150, 404], [-70, 414]]);
+  toStreet("clinic", 398, [[148, 334], [130, 370], [76, 390]]);
+  // what always stands there: the cherry tree in the square, and the gate
+  const props = [
+    { kind: "tree-2", x: PLAZA.x, y: PLAZA.y + 3, sc: 1.5 },
+    { kind: "gate", x: MID.x - 158, y: MID.y + 529, foot: [127, 188] },
+  ];
+  return { blocked, street, spurs, ring, props };
 })();
 
 // ── STARTER DECORATIONS ────────────────────────────────────────────────────
-// What a lived-in village has before you buy anything: lamps along the
-// paths, a pond, a few benches, rocks, light green trees in small groups and
-// the odd cherry blossom. Every piece can be removed like anything you buy.
+// Placed by hand, in groups: trees frame the shore, lamps line the street,
+// flowers sit beside the buildings. Every piece can be removed.
+const STARTER_SPOTS = [
+  // the shore, top to bottom
+  ["tree-2", -128, -368], ["tree-4", -166, -346], ["tree-4", 128, -366], ["tree-1", 168, -342],
+  ["tree-4", -300, -232], ["bush", -316, -196], ["tree-4", 300, -232], ["bush", 318, -196],
+  ["tree-1", -306, -20], ["tree-4", -306, 24], ["tree-2", 306, -16], ["tree-4", 310, 28],
+  ["tree-4", -304, 206], ["tree-2", -306, 250], ["tree-5", 306, 200], ["tree-5", 310, 240],
+  ["tree-4", -300, 420], ["tree-4", -258, 460], ["bush", -224, 484],
+  // the square
+  ["lantern", -100, -58], ["lantern", 100, -58], ["lantern", -84, 54], ["lantern", 84, 54],
+  // lamps down the street
+  ["street-lamp", 44, 104], ["street-lamp", -44, 232], ["street-lamp", 42, 296], ["street-lamp", -58, 448],
+  // beside the buildings
+  ["flowers-1", -96, -214], ["flowers-1", 92, -214], ["flowers-4", -80, 130], ["flowers-1", 84, 112], ["flowers-4", -80, 324], ["flowers-1", 86, 326],
+  // round the pond
+  ["tree-2", 292, 420], ["rock", 70, 482], ["flowers-4", 272, 482], ["bench", 128, 516], ["rock", 236, 510],
+];
 function starterDecor() {
-  const taken = new Set([...MAP_LAYOUT.blocked, ...MAP_LAYOUT.pathSet]);
-  const out = [];
-  let n = 0;
-  const ok = (c, r) => c >= 1 && r >= 1 && c < GRID - 1 && r < GRID - 1 && !taken.has(c + "," + r);
-  const put = (kind, c, r) => { if (!ok(c, r)) return false; taken.add(c + "," + r); out.push({ id: "s" + (n++), kind, c, r, free: true }); return true; };
-  const roomy = (c, r, d) => { for (let i = -d; i <= d; i++) for (let j = -d; j <= d; j++) if (!ok(c + i, r + j)) return false; return true; };
-  // the square: four stone lanterns and two benches
-  put("lantern", HUB.c - 2, HUB.r - 2); put("lantern", HUB.c + 2, HUB.r - 2);
-  put("lantern", HUB.c - 2, HUB.r + 2); put("lantern", HUB.c + 2, HUB.r + 2);
-  put("bench", HUB.c + 2, HUB.r); put("bench", HUB.c, HUB.r + 2);
-  // street lamps along every path, on alternating sides
-  for (const route of Object.values(MAP_LAYOUT.routes)) {
-    for (let i = 3; i < route.length - 2; i += 6) {
-      const a = route[i], b = route[i + 1] || a;
-      const along = b.c !== a.c;          // walking along c: lamp goes beside it in r
-      const side = (i / 6) % 2 ? 1 : -1;
-      put("street-lamp", a.c + (along ? 0 : side), a.r + (along ? side : 0));
+  const seen = new Set();
+  return STARTER_SPOTS.map(([kind, x, y], i) => ({ id: "s" + i, kind, ...tileAt(...at(x, y)), free: true }))
+    .filter(d => { const k = d.c + "," + d.r; if (seen.has(k) || !onLand(d.c, d.r)) return false; seen.add(k); return true; });
+}
+// The new island has a different shape, so anything you bought that would now
+// be in the water or under a building moves to the nearest open spot.
+function settleDecor(items) {
+  const starter = starterDecor(), used = new Set(), out = [];
+  // not where a roof or a name tag would cover it
+  const covered = (c, r) => Object.values(MAP_PLOTS).some(p => {
+    const dx = wx(c + 0.5, r + 0.5) - wx(p.c + PLOT / 2, p.r + PLOT / 2), dy = wy(c + 0.5, r + 0.5) - wy(p.c + PLOT, p.r + PLOT);
+    return Math.abs(dx) < 118 && dy > -225 && dy < 62;
+  });
+  for (const d of items) {
+    let best = null;
+    for (let c = 0; c < GRID; c++) for (let r = 0; r < GRID; r++) {
+      if (used.has(c + "," + r) || !onLand(c, r) || covered(c, r)) continue;
+      const far = Math.hypot(c - d.c, r - d.r);
+      if (!best || far < best.far) best = { c, r, far };
     }
+    const spot = best || d;
+    used.add(spot.c + "," + spot.r); out.push({ ...d, c: spot.c, r: spot.r });
   }
-  // a koi pond in the first roomy spot near the square, with rocks round it
-  const pondSpots = [[HUB.c + 7, HUB.r - 2], [HUB.c + 6, HUB.r + 6], [HUB.c - 7, HUB.r - 2], [HUB.c - 6, HUB.r - 6]];
-  for (const [c, r] of pondSpots) {
-    if (roomy(c, r, 2)) {
-      put("pond", c, r);
-      for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) taken.add((c + i) + "," + (r + j));
-      [[1, 1], [-1, 1], [1, -1]].forEach(([i, j]) => taken.add((c + i) + "," + (r + j)));
-      taken.add((c + 1) + "," + r); taken.add(c + "," + (r + 1)); taken.add((c - 1) + "," + r); taken.add(c + "," + (r - 1));
-      out.push({ id: "s" + (n++), kind: "rock", c: c + 3, r: r + 1, free: true });
-      out.push({ id: "s" + (n++), kind: "rock", c: c - 1, r: r + 3, free: true });
-      out.push({ id: "s" + (n++), kind: "flowers-4", c: c - 3, r: r + 1, free: true });
-      break;
-    }
+  return [...out, ...starter.filter(d => !used.has(d.c + "," + d.r))];
+}
+const STARTER_VERSION = 4;
+
+// ── THE GROUND ─────────────────────────────────────────────────────────────
+// Water, island, streets, square, pond and bridge. Flat calm colours, so the
+// buildings are what you look at. Drawn once and kept.
+const GROUND_SCALE = 2;
+function drawGroundArt(x) {
+  const trace = (pts, dy = 0, close = true) => { x.beginPath(); pts.forEach(([X, Y], i) => i ? x.lineTo(X, Y + dy) : x.moveTo(X, Y + dy)); if (close) x.closePath(); };
+  const oval = (X, Y, rx, ry) => { x.beginPath(); x.ellipse(X, Y, rx, ry, 0, 0, 7); };
+  x.lineJoin = "round"; x.lineCap = "round";
+  x.fillStyle = WATER; x.fillRect(0, 0, WORLD_W, WORLD_H);
+  // shallows
+  trace(ISLAND, 14); x.strokeStyle = "rgba(142,200,196,0.20)"; x.lineWidth = 74; x.stroke();
+  x.strokeStyle = "rgba(160,214,206,0.30)"; x.lineWidth = 38; x.stroke();
+  // ripples
+  x.strokeStyle = "rgba(220,242,238,0.28)"; x.lineWidth = 2;
+  for (let i = 0; i < 90; i++) {
+    const X = rnd(i, 1, "rip") * WORLD_W, Y = rnd(i, 2, "rip") * WORLD_H, w = 8 + rnd(i, 3, "rip") * 14;
+    if (inside(ISLAND, X, Y) || inside(ISLAND, X, Y - 50) || inside(ISLAND, X + 40, Y) || inside(ISLAND, X - 40, Y)) continue;
+    x.beginPath(); x.moveTo(X - w, Y); x.quadraticCurveTo(X - w / 2, Y - 4, X, Y); x.quadraticCurveTo(X + w / 2, Y + 4, X + w, Y); x.stroke();
   }
-  // bushes and a flower patch beside each building
+  // the bank: foam, stone, earth
+  trace(ISLAND, 21); x.strokeStyle = "rgba(236,248,244,0.65)"; x.lineWidth = 5; x.stroke();
+  x.fillStyle = "#6d6656"; x.fill();
+  trace(ISLAND, 13); x.fillStyle = "#93866c"; x.fill();
+  trace(ISLAND, 5); x.fillStyle = "#6b8a4b"; x.fill();
+  // grass
+  trace(ISLAND); x.fillStyle = "#88ab62"; x.fill();
+  x.save(); trace(ISLAND); x.clip();
+  x.strokeStyle = "#9cbd74"; x.lineWidth = 9; x.stroke();
+  x.fillStyle = "rgba(160,194,118,0.38)";
+  [[0, -290, 200, 70], [-215, 20, 130, 46], [220, 30, 120, 44], [-210, 262, 128, 46], [214, 272, 124, 44], [-60, 500, 190, 52], [30, 120, 90, 70]]
+    .forEach(([a, b, c, d]) => { const [X, Y] = at(a, b); oval(X, Y, c, d); x.fill(); });
+  // small tufts, evenly sprinkled
+  x.strokeStyle = "rgba(92,124,62,0.55)"; x.lineWidth = 1.6;
+  for (let gx = 0; gx < 20; gx++) for (let gy = 0; gy < 32; gy++) {
+    if (rnd(gx, gy, "tf") > 0.4) continue;
+    const X = 130 + gx * 38 + rnd(gx, gy, "tx") * 26, Y = 180 + gy * 32 + rnd(gx, gy, "ty") * 22;
+    x.beginPath(); x.moveTo(X - 4, Y - 4); x.lineTo(X - 1, Y); x.moveTo(X, Y - 6); x.lineTo(X, Y); x.moveTo(X + 4, Y - 4); x.lineTo(X + 1, Y); x.stroke();
+  }
+  // little drifts of wildflowers near the shore
+  [[-318, 120, "#f6e08a"], [326, 128, "#ffffff"], [-60, -350, "#ffffff"], [230, -330, "#f6e08a"], [-222, -330, "#ffffff"], [-330, 372, "#ffffff"], [322, 396, "#f6e08a"], [40, 548, "#ffffff"]]
+    .forEach(([a, b, col], k) => { for (let i = 0; i < 11; i++) { const [X, Y] = at(a + (rnd(k, i, "wx") - 0.5) * 60, b + (rnd(k, i, "wy") - 0.5) * 34); x.fillStyle = col; oval(X, Y, 2.2, 1.7); x.fill(); } });
+  x.restore();
+
+  // streets: drawn squashed, because we look down at an angle
+  const SQ = 0.62;
+  const lines = [MAP_LAYOUT.street, ...Object.values(MAP_LAYOUT.spurs).map(q => q.line)];
+  const lay = (w, col, dy = 0) => {
+    x.save(); x.scale(1, SQ); x.strokeStyle = col;
+    lines.forEach((l, i) => { x.beginPath(); l.forEach(([X, Y], k) => k ? x.lineTo(X, (Y + dy) / SQ) : x.moveTo(X, (Y + dy) / SQ)); x.lineWidth = w * (i ? 0.78 : 1); x.stroke(); });
+    x.restore();
+    oval(PLAZA.x, PLAZA.y + dy, PLAZA.rx + (w - 40) / 2, PLAZA.ry + (w - 40) / 3); x.fillStyle = col; x.fill();
+  };
+  lay(48, "#73934f", 2); lay(46, "#b9a47c"); lay(39, "#dfcfa8");
+  x.fillStyle = "rgba(176,154,112,0.55)";
+  lines.forEach((l, i) => l.forEach(([X, Y], k) => { if (k % 5) return; oval(X + (rnd(i, k, "px") - 0.5) * 24, Y + (rnd(i, k, "py") - 0.5) * 12, 1.8, 1.2); x.fill(); }));
+  // the square: rings of paving round the cherry tree
+  oval(PLAZA.x, PLAZA.y, PLAZA.rx - 4, PLAZA.ry - 2); x.fillStyle = "#d6cdb8"; x.fill();
+  x.strokeStyle = "rgba(140,126,100,0.55)"; x.lineWidth = 1.5;
+  const rings = [1, 0.76, 0.52];
+  rings.forEach(k => { oval(PLAZA.x, PLAZA.y, (PLAZA.rx - 4) * k, (PLAZA.ry - 2) * k); x.stroke(); });
+  for (let q = 0; q < 2; q++) { const n = q ? 14 : 20; for (let i = 0; i < n; i++) {
+    const a = ((i + q * 0.5) / n) * Math.PI * 2, A = rings[q], B = rings[q + 1], X = PLAZA.rx - 4, Y = PLAZA.ry - 2;
+    x.beginPath(); x.moveTo(PLAZA.x + X * A * Math.cos(a), PLAZA.y + Y * A * Math.sin(a)); x.lineTo(PLAZA.x + X * B * Math.cos(a), PLAZA.y + Y * B * Math.sin(a)); x.stroke();
+  } }
+  oval(PLAZA.x, PLAZA.y + 4, 38, 19); x.fillStyle = "#8d8778"; x.fill();
+  oval(PLAZA.x, PLAZA.y, 38, 19); x.fillStyle = "#bab3a2"; x.fill();
+  oval(PLAZA.x, PLAZA.y, 31, 15); x.fillStyle = "#7d9f58"; x.fill();
+
+  // the pond
+  trace(POND_EDGE, 3); x.strokeStyle = "#6f8d4c"; x.lineWidth = 15; x.stroke();
+  trace(POND_EDGE); x.strokeStyle = "#a9a292"; x.lineWidth = 12; x.stroke();
+  x.fillStyle = "#3f7f8c"; x.fill();
+  x.save(); trace(POND_EDGE); x.clip();
+  trace(POND_EDGE, 6); x.fillStyle = "#5fa3a8"; x.fill();
+  oval(POND.x + 6, POND.y + 8, 62, 18); x.fillStyle = "#6fb1b3"; x.fill();
+  x.restore();
+  x.strokeStyle = "rgba(90,82,68,0.45)"; x.lineWidth = 1.5;
+  for (let i = 0; i < POND_EDGE.length; i += 4) { const [X, Y] = POND_EDGE[i], a = Math.atan2(Y - POND.y, X - POND.x); x.beginPath(); x.moveTo(X - 5 * Math.cos(a), Y - 5 * Math.sin(a)); x.lineTo(X + 5 * Math.cos(a), Y + 5 * Math.sin(a)); x.stroke(); }
+  [[-62, 2, 9], [-46, 12, 7], [66, -4, 9], [52, 6, 6]].forEach(([a, b, r]) => {
+    x.fillStyle = "#4f8a4a"; x.beginPath(); x.ellipse(POND.x + a, POND.y + b, r, r * 0.55, 0, 0.5, 6.0); x.lineTo(POND.x + a, POND.y + b); x.fill(); });
+  x.fillStyle = "#f7c6d9"; oval(POND.x - 62, POND.y, 3.5, 2.6); x.fill(); oval(POND.x + 66, POND.y - 6, 3.5, 2.6); x.fill();
+
+  // the bridge off the island, through the gate
+  const b0 = at(-176, 538), dir = [-2, 1], side = [15, 7.5], n = 24;
+  const bp = (t, k, up = 0) => [b0[0] + dir[0] * t * 10 + side[0] * k * 1.5, b0[1] + dir[1] * t * 10 + side[1] * k * 1.5 - up];
+  const quad = (a, b, c, d, col) => { x.beginPath(); x.moveTo(...a); x.lineTo(...b); x.lineTo(...c); x.lineTo(...d); x.closePath(); x.fillStyle = col; x.fill(); };
+  quad(bp(0, -1, -20), bp(n, -1, -20), bp(n, 1, -20), bp(0, 1, -20), "rgba(30,70,78,0.35)");
+  quad(bp(0, 1, -7), bp(n, 1, -7), bp(n, 1), bp(0, 1), "#5d4229");
+  quad(bp(0, -1), bp(n, -1), bp(n, 1), bp(0, 1), "#a57a4c");
+  x.strokeStyle = "rgba(84,56,30,0.6)"; x.lineWidth = 1.5;
+  for (let i = 0; i <= n; i++) { x.beginPath(); x.moveTo(...bp(i, -1)); x.lineTo(...bp(i, 1)); x.stroke(); }
+  for (const k of [-1, 1]) {
+    x.strokeStyle = "#8e3b2c"; x.lineWidth = 4; x.beginPath(); x.moveTo(...bp(1, k, 15)); x.lineTo(...bp(n, k, 15)); x.stroke();
+    for (let i = 1; i <= n; i += 4) { x.beginPath(); x.moveTo(...bp(i, k)); x.lineTo(...bp(i, k, 19)); x.stroke(); }
+  }
+  // soft shade on the grass where each building stands
   for (const p of Object.values(MAP_PLOTS)) {
-    put("bush", p.c - 1, p.r + 1);
-    put("bush", p.c + PLOT, p.r + 1);
-    put("flowers-" + (1 + ((p.c + p.r) % 4)), p.c + PLOT, p.r + 3);
+    const X = wx(p.c + PLOT / 2, p.r + PLOT / 2), Y = wy(p.c + PLOT / 2, p.r + PLOT / 2);
+    const g = x.createRadialGradient(0, 0, 40, 0, 0, 132);
+    g.addColorStop(0, "rgba(46,66,32,0.42)"); g.addColorStop(0.7, "rgba(46,66,32,0.26)"); g.addColorStop(1, "rgba(46,66,32,0)");
+    x.save(); x.translate(X + 6, Y + 22); x.scale(1, 0.52); x.fillStyle = g; x.beginPath(); x.arc(0, 0, 132, 0, 7); x.fill(); x.restore();
   }
-  // small groups of trees around the edges and in open spots
-  for (let k = 0; k < 60 && out.filter(o => o.kind.startsWith("tree")).length < 12; k++) {
-    const c = 2 + Math.floor(rnd(k, 0, "gc") * (GRID - 4)), r = 2 + Math.floor(rnd(k, 1, "gr") * (GRID - 4));
-    if (Math.abs(c - HUB.c) + Math.abs(r - HUB.r) < 8) continue;
-    if (c < 3 || r < 3 || c > GRID - 4 || r > GRID - 4) continue;   // keep clear of the wall
-    if (!roomy(c, r, 1)) continue;
-    const size = 1 + Math.floor(rnd(k, 2, "gs") * 2);
-    const spots = [[0, 0], [1, 0], [0, 1], [1, 1], [-1, 0]].slice(0, size);
-    spots.forEach(([i, j], q) => put(rnd(k, q, "pink") < 0.15 ? "tree-2" : "tree-4", c + i, r + j));
-    if (rnd(k, 3, "rk") < 0.35) put("rock", c - 1, r + 1);
-  }
-  return out;
-}
-const STARTER_VERSION = 3;
-
-// ── THE VILLAGE WALL ──────────────────────────────────────────────────────
-// A low Japanese wall all the way round: white plaster on a stone base with
-// a dark tiled cap, posts every few tiles, and a red gate where the road
-// leaves. Drawn once, onto the ground.
-// The real wall pieces, when they've loaded. Offsets come from how the
-// pieces were drawn: each is placed relative to a grass tile's top-left
-// corner on screen (which is its top point minus 32 across, 22 down).
-function drawWallArt(x) {
-  const w1 = IMG.get("/wall-1.png"), w2 = IMG.get("/wall-2.png"), wc = IMG.get("/wall-corner.png"), gt = IMG.get("/gate.png");
-  if (!(w1 && w1.ok && w2 && w2.ok)) return false;
-  const tl = (c, r) => ({ x: wx(c, r) - 32, y: wy(c, r) - 22 });
-  const pieces = [];
-  const add = (img, c, r, dx, dy) => { const p = tl(c, r); pieces.push({ img, x: p.x + dx, y: p.y + dy }); };
-  for (let i = 0; i < GRID; i++) {
-    add(w2.img, i, 0, 16, -32);                      // back right edge
-    add(w1.img, 0, i, -16, -32);                     // back left edge
-  }
-  pieces.sort((a, b) => a.y - b.y).forEach(p => x.drawImage(p.img, Math.round(p.x), Math.round(p.y)));
-  const front = [];
-  for (let i = 0; i < GRID; i++) {
-    front.push({ img: w1.img, ...(() => { const p = tl(GRID - 1, i); return { x: p.x + 16, y: p.y - 16 }; })() });   // front right edge
-    if (i === GATE.c || i === GATE.c + 1) continue;                                                                   // the gate goes here
-    front.push({ img: w2.img, ...(() => { const p = tl(i, GRID - 1); return { x: p.x - 16, y: p.y - 16 }; })() });   // front left edge
-  }
-  if (gt && gt.ok) { const p = tl(GATE.c, GRID - 1); front.push({ img: gt.img, x: p.x - 96, y: p.y - 130, gate: true }); }
-  front.sort((a, b) => a.y - b.y).forEach(p => x.drawImage(p.img, Math.round(p.x), Math.round(p.y)));
-  if (wc && wc.ok) for (const [c, r] of [[0, 0], [GRID, 0], [0, GRID], [GRID, GRID]])
-    x.drawImage(wc.img, Math.round(wx(c, r) - 16), Math.round(wy(c, r) - 58));
-  return true;
-}
-function drawWall(x) {
-  if (drawWallArt(x)) return;
-  const H = 22, CAP = 6;
-  const seg = (c0, r0, c1, r1) => {
-    const X0 = wx(c0, r0), Y0 = wy(c0, r0), X1 = wx(c1, r1), Y1 = wy(c1, r1);
-    // stone base
-    x.fillStyle = "#7d796f";
-    x.beginPath(); x.moveTo(X0, Y0); x.lineTo(X1, Y1); x.lineTo(X1, Y1 - 7); x.lineTo(X0, Y0 - 7); x.closePath(); x.fill();
-    // plaster
-    x.fillStyle = "#e9e2d2";
-    x.beginPath(); x.moveTo(X0, Y0 - 7); x.lineTo(X1, Y1 - 7); x.lineTo(X1, Y1 - H); x.lineTo(X0, Y0 - H); x.closePath(); x.fill();
-    // tiled cap with a little overhang
-    x.fillStyle = "#3a3e46";
-    x.beginPath(); x.moveTo(X0 - 2, Y0 - H + 1); x.lineTo(X1 + 2, Y1 - H + 1); x.lineTo(X1 + 2, Y1 - H - CAP); x.lineTo(X0 - 2, Y0 - H - CAP); x.closePath(); x.fill();
-    x.fillStyle = "#555a63";
-    x.fillRect(Math.min(X0, X1), Math.min(Y0, Y1) - H - CAP, 0, 0);
-    x.strokeStyle = "rgba(0,0,0,0.25)"; x.lineWidth = 1;
-    x.beginPath(); x.moveTo(X0, Y0 - 7); x.lineTo(X1, Y1 - 7); x.stroke();
-  };
-  const post = (c, r) => {
-    const X = wx(c, r), Y = wy(c, r);
-    x.fillStyle = "#5b4632"; x.fillRect(X - 3, Y - H - 4, 6, H + 4);
-    x.fillStyle = "#2e3138"; x.fillRect(X - 5, Y - H - CAP - 4, 10, 5);
-  };
-  // back edges first, then front edges, so the front sits on top
-  for (let i = 0; i < GRID; i++) seg(i, 0, i + 1, 0);              // top-right edge
-  for (let i = 0; i < GRID; i++) seg(0, i, 0, i + 1);              // top-left edge
-  for (let i = 0; i <= GRID; i += 3) { post(i, 0); post(0, i); }
-  for (let i = 0; i < GRID; i++) seg(GRID, i, GRID, i + 1);        // bottom-right edge
-  for (let i = 0; i < GRID; i++) {                                 // bottom-left edge, with the gate
-    if (i >= GATE.c - 1 && i <= GATE.c + 2) continue;
-    seg(i, GRID, i + 1, GRID);
-  }
-  for (let i = 0; i <= GRID; i += 3) { post(GRID, i); if (i < GATE.c - 1 || i > GATE.c + 3) post(i, GRID); }
-  // the gate: two red posts and a beam
-  const g0 = { X: wx(GATE.c - 1, GRID), Y: wy(GATE.c - 1, GRID) }, g1 = { X: wx(GATE.c + 3, GRID), Y: wy(GATE.c + 3, GRID) };
-  x.fillStyle = "#b8452f";
-  x.fillRect(g0.X - 4, g0.Y - 58, 8, 58); x.fillRect(g1.X - 4, g1.Y - 58, 8, 58);
-  x.strokeStyle = "#b8452f"; x.lineWidth = 7; x.beginPath(); x.moveTo(g0.X - 10, g0.Y - 50); x.lineTo(g1.X + 10, g1.Y - 50); x.stroke();
-  x.strokeStyle = "#2e3138"; x.lineWidth = 6; x.beginPath(); x.moveTo(g0.X - 16, g0.Y - 60); x.lineTo(g1.X + 16, g1.Y - 60); x.stroke();
 }
 
-// Little pixel flowers dotted on the grass, drawn straight onto the ground.
-const FLOWER_COLORS = ["#f7c6d9", "#ffffff", "#ffd75e", "#c9a2f2", "#ff8f8f", "#9fd3ff"];
-function drawFlowers(x, X, Y, c, r) {
-  const n = 2 + Math.floor(rnd(c, r, "fn") * 4);
-  const col = FLOWER_COLORS[Math.floor(rnd(c, r, "fc") * FLOWER_COLORS.length)];
-  for (let i = 0; i < n; i++) {
-    const fx = Math.round(X + (rnd(c, r, "fx" + i) - 0.5) * 34), fy = Math.round(Y + 16 + (rnd(c, r, "fy" + i) - 0.5) * 16);
-    x.fillStyle = "#3f7a2c"; x.fillRect(fx, fy + 2, 1, 2);
-    x.fillStyle = col; x.fillRect(fx - 1, fy, 3, 2); x.fillRect(fx, fy - 1, 1, 4);
-    x.fillStyle = "#ffe9a0"; x.fillRect(fx, fy, 1, 1);
-  }
-}
-function drawTuft(x, X, Y, c, r) {
-  const fx = Math.round(X + (rnd(c, r, "tx") - 0.5) * 30), fy = Math.round(Y + 16 + (rnd(c, r, "ty") - 0.5) * 12);
-  x.fillStyle = "rgba(40,90,30,0.55)";
-  x.fillRect(fx, fy - 3, 1, 4); x.fillRect(fx + 2, fy - 4, 1, 5); x.fillRect(fx + 4, fy - 2, 1, 3);
-}
-
-// ── IMAGES ─────────────────────────────────────────────────────────────────
-// Loaded once and kept. For each one we also measure where the picture
-// actually is inside its square (its "box"), so a building can be stood with
+// ── PICTURES ──
+// Each picture is measured when it loads, so a building can be stood with
 // its base exactly on its plot whatever empty space the file has round it.
 const IMG = new Map();
 function getImg(src, onLoad) {
@@ -1604,7 +1590,28 @@ function ruinCopy(e) {
   return e.ruin;
 }
 
-const DIRS = { "1,0": "south-east", "-1,0": "north-west", "0,1": "south-west", "0,-1": "north-east" };
+// The leafy pictures are a very bright green; this copy is toned down so they
+// sit with the calmer ground.
+const SOFTEN = new Set(["tree-4", "tree-5", "bush", "flowers-1", "flowers-4"]);
+function artOf(kind, e) {
+  if (!SOFTEN.has(kind)) return e.img;
+  if (e.soft) return e.soft;
+  try {
+    const cv = document.createElement("canvas"); cv.width = e.img.width; cv.height = e.img.height;
+    const x = cv.getContext("2d"); x.drawImage(e.img, 0, 0);
+    const im = x.getImageData(0, 0, cv.width, cv.height), d = im.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 1] < d[i] * 0.98 || d[i + 1] < d[i + 2] * 1.1) continue;      // only the greens
+      const g = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+      d[i] = (d[i] * 0.6 + g * 0.4) * 0.82; d[i + 1] = (d[i + 1] * 0.72 + g * 0.28) * 0.86; d[i + 2] = (d[i + 2] * 0.6 + g * 0.4) * 0.8;
+    }
+    x.putImageData(im, 0, 0); e.soft = cv;
+  } catch { e.soft = e.img; }
+  return e.soft;
+}
+
+const DIRS = ["east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east"];
+const facing = (dx, dy) => DIRS[(Math.round(Math.atan2(dy * 2, dx) / (Math.PI / 4)) + 8) % 8];
 
 // ── VILLAGERS WALKING ──────────────────────────────────────────────────────
 // Each one goes from a building to the square to another building, steps
@@ -1622,10 +1629,20 @@ function pickTarget(w, built, k) {
   if (needs.length && roll(w.id + k + "n") < 0.5) return needs[0].home;
   return opts[Math.floor(roll(w.id + k + "o") * opts.length)].id;
 }
+// The walk between two buildings, along the streets. Two on the main street go
+// straight between each other; otherwise it's round the square.
 function planRoute(from, to) {
-  const a = MAP_LAYOUT.routes[from] || [doorOf(MAP_PLOTS.hall)];
-  const b = MAP_LAYOUT.routes[to] || [doorOf(MAP_PLOTS.hall)];
-  return [...a, ...[...b].reverse().slice(1)];
+  const { spurs, street, ring } = MAP_LAYOUT, A = spurs[from] || spurs.hall, B = spurs[to] || spurs.hall;
+  const back = [...B.line].reverse();
+  if (A.j != null && B.j != null) {
+    const mid = A.j <= B.j ? street.slice(A.j, B.j + 1) : street.slice(B.j, A.j + 1).reverse();
+    return [...A.line, ...mid, ...back];
+  }
+  const S = Math.PI / 2, a0 = A.j != null ? S : A.a, a1 = B.j != null ? S : B.a;
+  let turn = a1 - a0; while (turn > Math.PI) turn -= Math.PI * 2; while (turn < -Math.PI) turn += Math.PI * 2;
+  const n = Math.max(1, Math.round(Math.abs(turn) * 12)), arc = [];
+  for (let i = 0; i <= n; i++) arc.push(ring(a0 + (turn * i) / n));
+  return [...A.line, ...(A.j != null ? street.slice(0, A.j).reverse() : []), ...arc, ...(B.j != null ? street.slice(0, B.j) : []), ...back];
 }
 
 // Which tile a point on the map is over.
@@ -1633,12 +1650,18 @@ function tileAt(X, Y) {
   const u = (X - ORIGIN_X) / TW2, v = (Y - ORIGIN_Y) / TH2;
   return { c: Math.floor((u + v) / 2), r: Math.floor((v - u) / 2) };
 }
+// Dry, open ground: on the island, not under a building, in the pond or on the cherry tree.
+function onLand(c, r) {
+  if (MAP_LAYOUT.blocked.has(c + "," + r)) return false;
+  const X = wx(c + 0.5, r + 0.5), Y = wy(c + 0.5, r + 0.5);
+  if (![[-14, 0], [14, 0], [0, -8], [0, 10]].every(([a, b]) => inside(ISLAND, X + a, Y + b))) return false;
+  if (inside(POND_EDGE, X, Y) || inside(POND_EDGE, X, Y - 8)) return false;
+  return Math.hypot(X - PLAZA.x, (Y - PLAZA.y) * 2) > 42;
+}
 // Can a decoration go on this tile?
 function canPlace(data, c, r) {
-  if (c < 1 || r < 1 || c >= GRID - 1 || r >= GRID - 1) return false;
-  if (MAP_LAYOUT.blocked.has(c + "," + r)) return false;
+  if (!onLand(c, r)) return false;
   if (decorOf(data).some(d => d.c === c && d.r === r)) return false;
-  if (MAP_LAYOUT.props.some(p => p.c === c && p.r === r)) return false;
   return true;
 }
 
@@ -1664,20 +1687,18 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
     const cv = ref.current; if (!cv) return;
     const ctx = cv.getContext("2d");
     let raf = 0, last = performance.now(), alive = true;
-    const redraw = () => { groundCache.current = null; };
-    ["wall-1", "wall-2", "wall-corner", "gate", "grass-1", "grass-3", "path", "tree-1", "tree-2", "tree-3", "tree-4", "tree-5", "rock", "bush", "lantern",
-      "flowers-1", "flowers-2", "flowers-3", "flowers-4", "grass-tuft"].forEach(n => getImg(`/${n}.png`, redraw));
-    SHOP_ITEMS.forEach(it => getImg(`/${it.id}.png`, redraw));
-    for (let i = 1; i <= 4; i++) for (const d of Object.values(DIRS)) getImg(`/villager-${i}-walk-${d}.png`);
+    getImg("/gate.png");
+    SHOP_ITEMS.forEach(it => getImg(`/${it.id}.png`));
+    for (let i = 1; i <= 4; i++) for (const d of DIRS) getImg(`/villager-${i}-walk-${d}.png`);
 
     const fit = () => {
       const r = cv.getBoundingClientRect();
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
       if (!view.current.ready) {
-        const zMin = Math.max(r.width / (VIEW_BOX.x1 - VIEW_BOX.x0), r.height / (VIEW_BOX.y1 - VIEW_BOX.y0));
-        const z = Math.max(zMin * 1.08, Math.min(1.1, r.width / (GRID * TW2 * 2 * 0.4)));
-        view.current = { z, x: r.width / 2 - wx(HUB.c - 2, HUB.r - 2) * z, y: r.height / 2 - wy(HUB.c - 2, HUB.r - 2) * z, ready: true };
+        // open on the whole village, between the panels at the top and bottom
+        const z = Math.min(r.width / 716, (r.height - 100) / 1030);
+        view.current = { z, x: r.width / 2 - MID.x * z, y: r.height / 2 - 8 - (MID.y + 54) * z, ready: true };
       }
       clampView();
     };
@@ -1687,81 +1708,10 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
 
     const drawGround = () => {
       const g = document.createElement("canvas");
-      g.width = WORLD_W; g.height = WORLD_H;
+      g.width = WORLD_W * GROUND_SCALE; g.height = WORLD_H * GROUND_SCALE;
       const x = g.getContext("2d");
-      x.imageSmoothingEnabled = false;
-      x.fillStyle = FOREST_FILL; x.fillRect(0, 0, WORLD_W, WORLD_H);
-      const t1 = IMG.get("/grass-1.png"), t3 = IMG.get("/grass-3.png"), tp = IMG.get("/path.png");
-      // grass tiles, back to front, right out to every corner of the map
-      const span = GRID + 2 * EXT + 40;
-      for (let s = -2 * span; s < 2 * span; s++) {
-        for (let c = -span; c < span; c++) {
-          const r = s - c; if (r < -span || r >= span) continue;
-          const X = wx(c, r), Y = wy(c, r);
-          if (X < -70 || X > WORLD_W + 70 || Y < -40 || Y > WORLD_H + 10) continue;
-          const isPath = MAP_LAYOUT.pathSet.has(c + "," + r);
-          const outside = c < 0 || r < 0 || c >= GRID || r >= GRID;
-          const plain = t3 && t3.ok && rnd(c, r, "g") < 0.82;
-          const t2 = IMG.get("/grass-2.png");
-          void outside; void t2;
-          const e = isPath ? tp : plain ? t3 : t1;
-          if (e && e.ok) x.drawImage(e.img, X - 32, Y - 22);
-          else {
-            x.fillStyle = isPath ? "#c9a777" : ((c + r) % 2 ? "#5d8f3e" : "#57873a");
-            x.beginPath(); x.moveTo(X, Y); x.lineTo(X + TW2, Y + TH2); x.lineTo(X, Y + TH2 * 2); x.lineTo(X - TW2, Y + TH2); x.closePath(); x.fill();
-          }
-        }
-      }
-      // a few flower patches and tufts on the grass (not on paths or under buildings)
-      const fl = [1, 2, 3, 4].map(i => IMG.get(`/flowers-${i}.png`)), tuft = IMG.get("/grass-tuft.png");
-      for (let c = -EXT - 6; c < GRID + EXT + 6; c++) for (let r = -EXT - 6; r < GRID + EXT + 6; r++) {
-        const k = c + "," + r;
-        if (MAP_LAYOUT.pathSet.has(k) || MAP_LAYOUT.blocked.has(k)) continue;
-        const X = wx(c + 0.5, r + 0.5), Y = wy(c + 0.5, r + 0.5);
-        if (X < 0 || X > WORLD_W || Y < 0 || Y > WORLD_H) continue;
-        const q = rnd(c, r, "fl");
-        const out = c < 0 || r < 0 || c >= GRID || r >= GRID;
-        const yellow = IMG.get("/flowers-3.png");
-        const e = out ? (q < 0.38 ? yellow : q < 0.46 ? tuft : null) : (q < 0.035 ? tuft : null);
-        if (e && e.ok && e.box) { const bx = (e.box.l + e.box.r) / 2; x.drawImage(e.img, X - bx * 0.8, Y + 6 - e.box.b * 0.8, e.img.width * 0.8, e.img.height * 0.8); }
-      }
-      // a soft edge round the village field
-      x.save();
-      x.beginPath();
-      x.rect(0, 0, WORLD_W, WORLD_H);
-      x.moveTo(wx(0, 0), wy(0, 0)); x.lineTo(wx(0, GRID), wy(0, GRID)); x.lineTo(wx(GRID, GRID), wy(GRID, GRID)); x.lineTo(wx(GRID, 0), wy(GRID, 0)); x.closePath();
-      x.fillStyle = "rgba(20,40,14,0.0)"; x.fill("evenodd");
-      x.restore();
-      // the treeline: sparse near the village, thicker far away
-      const imgOf = (k) => IMG.get(`/${k}.png`);
-      const inField = (c, r) => c >= 0 && r >= 0 && c < GRID && r < GRID;
-      const drawTrees = (drawingFront) => {
-      const R = GRID + 2 * EXT + 30;
-        for (let s = -2 * R; s < 2 * R; s++) {
-          for (let c = -R; c < R; c++) {
-            const r = s - c; if (r < -R || r >= R) continue;
-            if (inField(c, r)) continue;
-            const X = wx(c + 0.5, r + 0.5), Y = wy(c + 0.5, r + 0.5);
-            if (X < -60 || X > WORLD_W + 60 || Y < -20 || Y > WORLD_H + 140) continue;
-            const dist = Math.max(-c, -r, c - GRID + 1, r - GRID + 1, 0);
-            const density = dist <= 2 ? 0.01 : 0.025;
-            const front = c >= GRID || r >= GRID;
-            if (front !== drawingFront) continue;
-            if (rnd(c, r, "forest") > density) continue;
-            const pick = rnd(c, r, "kind");
-            const kind = TREE_MIX(rnd(c, r, "mix"));
-            const e = imgOf(kind);
-            if (!e || !e.ok || !e.box) continue;
-            const isTree = kind.startsWith("tree");
-            const sc = (isTree ? 1.15 : 0.85) * (0.85 + rnd(c, r, "sz") * 0.3);
-            const bx = (e.box.l + e.box.r) / 2, by = e.box.b;
-            x.drawImage(e.img, X - bx * sc + (rnd(c, r, "jx") - 0.5) * 14, Y + 4 - by * sc, e.img.width * sc, e.img.height * sc);
-          }
-        }
-        };
-      drawTrees(false);
-      drawWall(x);
-      drawTrees(true);
+      x.scale(GROUND_SCALE, GROUND_SCALE);
+      drawGroundArt(x);
       groundCache.current = g;
     };
 
@@ -1773,10 +1723,13 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
       const W = cv.width, H = cv.height, dpr = W / cv.getBoundingClientRect().width || 1;
       const v = view.current;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = FOREST_FILL; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = WATER; ctx.fillRect(0, 0, W, H);
       ctx.setTransform(v.z * dpr, 0, 0, v.z * dpr, v.x * dpr, v.y * dpr);
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(groundCache.current, 0, 0);
+      ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(groundCache.current, 0, 0, WORLD_W, WORLD_H);
+      ctx.imageSmoothingEnabled = v.z * dpr < 2;      // crisp pixels up close, no jagged edges from afar
+      const shade = (X, Y, w) => { ctx.fillStyle = "rgba(40,58,28,0.28)"; ctx.beginPath(); ctx.ellipse(X, Y, w, w * 0.45, 0, 0, 7); ctx.fill(); };
+      const glows = [];
 
       // everything that stands up, sorted back to front
       const items = [];
@@ -1850,16 +1803,18 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
         } });
       }
       // your decorations
+      for (const d of decorOf(D)) if (d.kind === "street-lamp" || d.kind === "lantern") glows.push([wx(d.c + 0.5, d.r + 0.5), wy(d.c + 0.5, d.r + 0.5) - 34]);
       const M = live.current.mode;
       for (const d of decorOf(D)) {
         const e = IMG.get(`/${d.kind}.png`);
         if (!e || !e.ok) continue;
         const X = wx(d.c + 0.5, d.r + 0.5), Y = wy(d.c + 0.5, d.r + 0.5);
         const flat = d.kind === "stone-path" || d.kind === "pond";
-        const sc = d.kind === "pond" ? 2.3 : d.kind.startsWith("tree") ? 1.15 : d.kind.startsWith("flowers") ? 0.8 : 0.9;
+        const sc = d.kind === "pond" ? 1.6 : d.kind.startsWith("tree") ? 1.15 : d.kind.startsWith("flowers") ? 0.8 : 0.9;
         items.push({ depth: flat ? d.c + d.r - 0.4 : d.c + d.r + 1, draw: () => {
           const bx = e.box ? (e.box.l + e.box.r) / 2 : e.img.width / 2, by = e.box ? e.box.b : e.img.height;
-          ctx.drawImage(e.img, X - bx * sc, Y + (d.kind === "pond" ? 40 : flat ? 12 : 6) - by * sc, e.img.width * sc, e.img.height * sc);
+          if (!flat) shade(X, Y + 3, d.kind.startsWith("tree") ? 22 : d.kind === "street-lamp" ? 8 : 15);
+          ctx.drawImage(artOf(d.kind, e), X - bx * sc, Y + (d.kind === "pond" ? 28 : flat ? 12 : 6) - by * sc, e.img.width * sc, e.img.height * sc);
           if (M && M.kind === "edit") {
             ctx.strokeStyle = "rgba(242,169,59,0.9)"; ctx.lineWidth = 2; ctx.setLineDash([4, 3]);
             ctx.beginPath(); ctx.moveTo(wx(d.c, d.r), wy(d.c, d.r)); ctx.lineTo(wx(d.c + 1, d.r), wy(d.c + 1, d.r));
@@ -1887,12 +1842,11 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
       for (const pr of MAP_LAYOUT.props) {
         const e = IMG.get(`/${pr.kind}.png`);
         if (!e || !e.ok) continue;
-        const X = wx(pr.c + 0.5, pr.r + 0.5), Y = wy(pr.c + 0.5, pr.r + 0.5);
-        const s = pr.kind.startsWith("tree") ? 1.15 : pr.kind.startsWith("flowers") || pr.kind === "grass-tuft" ? 0.8 : 0.85;
-        const sway = pr.kind.startsWith("tree") ? Math.sin(now / 900 + pr.c * 1.7 + pr.r) * 0.6 : 0;
-        items.push({ depth: pr.c + pr.r + 1, draw: () => {
-          const bx = e.box ? (e.box.l + e.box.r) / 2 : e.img.width / 2, by = e.box ? e.box.b : e.img.height;
-          ctx.drawImage(e.img, X - bx * s + sway, Y + 4 - by * s, e.img.width * s, e.img.height * s);
+        const sc = pr.sc || 1;
+        items.push({ depth: (pr.y - ORIGIN_Y) / TH2, draw: () => {
+          const fx = pr.foot ? pr.foot[0] : e.box ? (e.box.l + e.box.r) / 2 : e.img.width / 2, fy = pr.foot ? pr.foot[1] : e.box ? e.box.b - 3 : e.img.height;
+          if (!pr.foot) shade(pr.x, pr.y, 24);
+          ctx.drawImage(e.img, pr.x - fx * sc, pr.y - fy * sc, e.img.width * sc, e.img.height * sc);
         } });
       }
       // villagers
@@ -1906,15 +1860,15 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
           if (to === from) to = from === "hall" ? (pickTarget(w, S.built, k + 1)) : "hall";
           w.route = planRoute(from, to); w.to = to; w.t = 0;
         }
-        w.t += dt * 1.6;                          // tiles per second
+        w.t += dt * 7;                            // steps are about 5 pixels apart
         const i = Math.floor(w.t);
         if (i >= w.route.length - 1) { w.at = w.to; w.route = null; w.wait = 2 + roll(w.id + now) * 5; continue; }
         const a = w.route[i], b = w.route[i + 1], f = w.t - i;
-        const c = a.c + (b.c - a.c) * f + 0.5, r = a.r + (b.r - a.r) * f + 0.5;
-        const dir = DIRS[(b.c - a.c) + "," + (b.r - a.r)] || "south";
-        const e = IMG.get(`/villager-${w.look}-walk-${dir}.png`);
-        const X = wx(c, r), Y = wy(c, r);
-        items.push({ depth: c + r, draw: () => {
+        const ahead = w.route[Math.min(w.route.length - 1, i + 4)];
+        const e = IMG.get(`/villager-${w.look}-walk-${facing(ahead[0] - a[0], ahead[1] - a[1])}.png`);
+        const lane = ((w.seed * 5) % 13) - 6;       // so they don't walk in single file
+        const X = a[0] + (b[0] - a[0]) * f + lane, Y = a[1] + (b[1] - a[1]) * f + lane * 0.4;
+        items.push({ depth: (Y - ORIGIN_Y) / TH2, draw: () => {
           ctx.fillStyle = "rgba(0,0,0,0.25)";
           ctx.beginPath(); ctx.ellipse(X, Y + 1, 9, 4, 0, 0, 7); ctx.fill();
           if (e && e.ok) {
@@ -1929,7 +1883,6 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
       }
       items.sort((a, b) => a.depth - b.depth);
       items.forEach(it => it.draw());
-      labels.forEach(f => f());
       hits.current = newHits;
       cv.__map = { view: view.current, hits: newHits, tile: (c, r) => ({ x: wx(c + 0.5, r + 0.5), y: wy(c + 0.5, r + 0.5) }), can: (c, r) => canPlace(live.current.data, c, r) };   // lets the tests find buildings
 
@@ -1939,7 +1892,16 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
       if (dark > 0) {
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.fillStyle = `rgba(14,22,58,${dark})`; ctx.fillRect(0, 0, W, H);
+        ctx.setTransform(v.z * dpr, 0, 0, v.z * dpr, v.x * dpr, v.y * dpr);
+        ctx.globalCompositeOperation = "lighter";
+        for (const [X, Y] of glows) {
+          const g = ctx.createRadialGradient(X, Y, 0, X, Y, 62);
+          g.addColorStop(0, `rgba(255,190,96,${dark * 1.3})`); g.addColorStop(1, "rgba(255,170,80,0)");
+          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(X, Y, 62, 0, 7); ctx.fill();
+        }
+        ctx.globalCompositeOperation = "source-over";
       }
+      labels.forEach(f => f());      // after the dark, so names stay readable at night
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
@@ -1953,12 +1915,12 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
     const cv = ref.current; if (!cv) return;
     const r = cv.getBoundingClientRect(), v = view.current;
     const bw = VIEW_BOX.x1 - VIEW_BOX.x0, bh = VIEW_BOX.y1 - VIEW_BOX.y0;
-    const zMin = Math.max(r.width / bw, r.height / bh);
+    const zMin = Math.min(r.width / bw, r.height / bh);
     v.z = Math.max(zMin, Math.min(2.2, v.z));
-    const minX = r.width - VIEW_BOX.x1 * v.z, maxX = -VIEW_BOX.x0 * v.z;
-    const minY = r.height - VIEW_BOX.y1 * v.z, maxY = -VIEW_BOX.y0 * v.z;
-    v.x = Math.max(minX, Math.min(maxX, v.x));
-    v.y = Math.max(minY, Math.min(maxY, v.y));
+    // stay over the island; if it all fits one way, keep it centred that way
+    const hold = (pos, size, a, b) => size >= (b - a) * v.z ? size / 2 - ((a + b) / 2) * v.z : Math.max(size - b * v.z, Math.min(-a * v.z, pos));
+    v.x = hold(v.x, r.width, VIEW_BOX.x0, VIEW_BOX.x1);
+    v.y = hold(v.y, r.height, VIEW_BOX.y0, VIEW_BOX.y1);
   };
   const zoomAt = (px, py, factor) => {
     const v = view.current;
@@ -2028,7 +1990,7 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
   return (
     <canvas ref={ref} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
       onWheel={onWheel} aria-label="Village map"
-      style={{ width: "100%", height, display: "block", touchAction: "none", cursor: "grab", background: FOREST_FILL }}/>
+      style={{ width: "100%", height, display: "block", touchAction: "none", cursor: "grab", background: WATER }}/>
   );
 }
 function roundRect(ctx, x, y, w, h, r) {
@@ -4666,7 +4628,7 @@ export default function App() {
   useEffect(() => {
     if (!data || data.town.starter === STARTER_VERSION) return;
     update(d => ({ ...d, town: { ...d.town, starter: STARTER_VERSION,
-      decor: [...decorOf(d).filter(x => !x.free), ...starterDecor()] } }));
+      decor: settleDecor(decorOf(d).filter(x => !x.free)) } }));
   }, [data && data.town.starter]);
   useEffect(() => { const it = setInterval(() => setClock(Date.now()), 30000); return () => clearInterval(it); }, []);
 
