@@ -914,13 +914,15 @@ function Icon({ name, size = 22, color = "currentColor", stroke = 1.8 }) {
     time: <><path d="M4 20V10M10 20V4M16 20v-7M21 20H3" {...p}/></>,
     door: <><path d="M6 21V4.5A1.5 1.5 0 0 1 7.5 3h9A1.5 1.5 0 0 1 18 4.5V21M3.5 21h17" {...p}/><circle cx="14.5" cy="12.5" r="1" fill={color} stroke="none"/></>,
     calendar: <><rect x="3.5" y="5" width="17" height="15.5" rx="2.5" {...p}/><path d="M3.5 10h17M8 3v4M16 3v4" {...p}/></>,
-    settings: <><circle cx="12" cy="12" r="3" {...p}/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7" {...p}/></>,
+    settings: <><path d="M4 7h9M17 7h3M4 17h3M11 17h9" {...p}/><circle cx="15" cy="7" r="2.2" {...p}/><circle cx="9" cy="17" r="2.2" {...p}/></>,
     close: <><path d="M6 6l12 12M18 6 6 18" {...p}/></>,
     lock: <><rect x="5" y="11" width="14" height="9.5" rx="2" {...p}/><path d="M8 11V8a4 4 0 0 1 8 0v3" {...p}/></>,
     pause: <><path d="M9 5v14M15 5v14" {...p}/></>,
     back: <><path d="M15 5 8 12l7 7" {...p}/></>,
     next: <><path d="m9 5 7 7-7 7" {...p}/></>,
     plus: <><path d="M12 5v14M5 12h14" {...p}/></>,
+    sun: <><circle cx="12" cy="12" r="4.2" {...p}/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4" {...p}/></>,
+    moon: <><path d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.2 8.2 0 1 0 10.2 10.2z" {...p}/></>,
     news: <><path d="M5 4h11a2 2 0 0 1 2 2v13a1 1 0 0 0 1 1H6a2 2 0 0 1-2-2V5a1 1 0 0 1 1-1z" {...p}/><path d="M18 9h2v9a2 2 0 0 1-2 2M8 8h6M8 12h6M8 16h4" {...p}/></>,
     bulb: <><path d="M9 18h6M10 21h4" {...p}/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z" {...p}/></>,
     tasks: <><path d="M9 6h11M9 12h11M9 18h11" {...p}/><path d="m3.5 6 1.2 1.2L7 5M3.5 12l1.2 1.2L7 11" {...p}/><circle cx="5" cy="18" r="1.3" {...p}/></>,
@@ -1096,7 +1098,7 @@ function drawBuilding(x, id, lv, flip) {
     const win = (side, at, c, ww, a, b) => {
       const p0 = c - ww / 2, p1 = c + ww / 2;
       pane(side, at, p0 - 0.05, p1 + 0.05, a - 2, b + 2, trim);
-      pane(side, at, p0, p1, a, b, old ? "#5a5140" : id === "library" ? "#7b5a3c" : "#ffe9b0", false);
+      pane(side, at, p0, p1, a, b, id === "library" && !old ? "#7b5a3c" : "#ffe9b0", false);
       if (old) { line([P(...(side === "y" ? [p0, at] : [at, p0]), a), P(...(side === "y" ? [p1, at] : [at, p1]), b)], "#8d7552", 3); return; }
       if (id === "library") { const cs = ["#c8553d", "#e0b04c", "#5b8f7a", "#e9dcc0", "#5f79b8"]; const n = Math.round(ww * 11);
         for (let i = 0; i < n; i++) for (const row of [0, 1]) { const q = p0 + (i + 0.15) * ww / n; pane(side, at, q, q + ww / n * 0.75, a + row * (b - a) / 2 + 1, a + row * (b - a) / 2 + (b - a) * (0.3 + 0.1 * ((i * 7 + row) % 3) / 2), cs[(i * 3 + row * 2 + k) % 5], false); } return; }
@@ -1108,7 +1110,8 @@ function drawBuilding(x, id, lv, flip) {
       // the door
       const dw = id === "dojo" ? 0.62 : 0.46, dz = z + 31;
       pane("y", f, -dw - 0.08, dw + 0.08, z, dz + 3, trim);
-      pane("y", f, -dw, dw, z, dz, old ? "#3a2f25" : "#5b3d28");
+      pane("y", f, -dw, dw, z, dz, old ? "#4a3626" : "#5b3d28");
+      if (old) pane("y", f, -dw * 0.55, dw * 0.55, z, dz - 3, "#fbe7b4");
       if (!old) { pane("y", f, -dw, -dw * 0.42, z, dz, "#fbe7b4"); pane("y", f, dw * 0.42, dw, z, dz, "#fbe7b4"); line([P(-dw * 0.7, f, z), P(-dw * 0.7, f, dz)], trim, 1); line([P(dw * 0.7, f, z), P(dw * 0.7, f, dz)], trim, 1);
         for (let i = 0; i < 4; i++) pane("y", f + 0.03, -dw + i * dw / 2 + 0.02, -dw + (i + 1) * dw / 2 - 0.02, dz - 11, dz + 1, cloth); }
       if (id === "ramen" && !old) { const n = 10; for (let i = 0; i < n; i++) if (Math.abs(i - 4.5) > 2.6) pane("y", f + 0.05, -w + i * w / 5 + 0.03, -w + (i + 1) * w / 5 - 0.03, dz - 1, dz + 9, i % 2 ? cloth : "#fdf3dd"); }
@@ -1155,6 +1158,7 @@ function drawBuilding(x, id, lv, flip) {
 
   // things that hang and stand out front, more of them as it levels up
   const lamp = id === "ramen" ? "#dc4532" : id === "clinic" ? "#eef0d8" : "#f2c25a";
+  if (old) lantern(0.78, F + 0.34, base + 28, lamp, 4.6);
   if (lv >= 1) for (const s of [-1, 1]) lantern(s * 0.78, F + 0.34, base + 30, lamp, 5);
   if (lv >= 3) for (const s of [-1, 1]) lantern(s * (W + 0.2), F + 0.34, base + 30, lamp, 5);
   if (lv >= 4) for (const s of [-1, 1]) {          // tall banners by the steps
@@ -1223,10 +1227,17 @@ const ART = new Map();
 const ART_SCALE = 2.5;
 const ART_BOX = { b: [320, 372, 160, 290], t: [96, 110, 48, 84] };      // width, height, and where (0, 0) is
 // ── EVENING LIGHT ──────────────────────────────────────────────────────────
-// It is always dusk here. Every picture is dimmed and cooled once, when it is
-// first drawn; anything the colour of lamplight (windows, doors, lamps) stays
-// lit and gets a soft glow. k: 0 = as drawn, 1 = full evening.
-const DUSK = [0.47, 0.49, 0.63], BLOSSOM = [0.80, 0.72, 0.80];
+// The town has two skies, night and day; the sun/moon button on the map swaps
+// them. Every picture is tinted once for the sky it's under. At night anything
+// the colour of lamplight (windows, doors, lamps) stays lit and gets a soft
+// glow. k: 0 = as drawn, 1 = the full effect.
+let SKY = "night";                                    // set by the app from your settings
+const setSky = (v) => { if (v === SKY) return; SKY = v; ART.clear(); };
+const skyOf = (data) => data && data.settings && data.settings.sky === "day" ? "day" : "night";
+const TINTS = {
+  night: { all: [0.60, 0.60, 0.72], blossom: [0.86, 0.77, 0.84], people: [0.68, 0.65, 0.74], fade: 0.2 },
+  day:   { all: [0.95, 0.92, 0.88], blossom: [1.0, 0.97, 0.97], people: [0.97, 0.95, 0.92], fade: 0.2 },
+};
 function toDusk(cv, k, tint, lights) {
   const x = cv.getContext("2d"), im = x.getImageData(0, 0, cv.width, cv.height), d = im.data;
   const glow = x.createImageData(cv.width, cv.height), q = glow.data, T = tint.map(v => 1 + (v - 1) * k);
@@ -1237,7 +1248,7 @@ function toDusk(cv, k, tint, lights) {
       const v = r / 255; d[i] = 255 * v; d[i + 1] = (118 + g * 0.2) * v; d[i + 2] = (34 + b * 0.18) * v;
       q[i] = d[i]; q[i + 1] = d[i + 1] * 0.62; q[i + 2] = d[i + 2] * 0.45; q[i + 3] = d[i + 3];
     } else {
-      const m = r * 0.3 + g * 0.59 + b * 0.11, s = 0.22 * k;
+      const m = r * 0.3 + g * 0.59 + b * 0.11, s = TINTS[SKY].fade * k;
       d[i] = (r + (m - r) * s) * T[0]; d[i + 1] = (g + (m - g) * s) * T[1]; d[i + 2] = (b + (m - b) * s) * T[2];
     }
   }
@@ -1264,8 +1275,8 @@ function paintArt(kind, draw, k = 1, name = "") {
   const [w, h, ox, oy] = ART_BOX[kind], cv = document.createElement("canvas");
   cv.width = w * ART_SCALE; cv.height = h * ART_SCALE;
   const x = cv.getContext("2d"); x.scale(ART_SCALE, ART_SCALE); x.translate(ox, oy);
-  const lit = kind === "b" || LIT_THINGS.has(name); x.lights = lit ? [] : null; draw(x);
-  toDusk(cv, k, name === "tree-2" ? BLOSSOM : DUSK, lit ? x.lights : null);
+  const lit = SKY === "night" && (kind === "b" || LIT_THINGS.has(name)); x.lights = lit ? [] : null; draw(x);
+  toDusk(cv, k, TINTS[SKY][name === "tree-2" ? "blossom" : "all"], lit ? x.lights : null);
   // measure what was actually drawn, for taps and for trimming
   const d = x.getImageData(0, 0, cv.width, cv.height).data; let l = cv.width, r = 0, t = cv.height, b = 0;
   for (let Y = 0; Y < cv.height; Y += 2) for (let X = 0; X < cv.width; X += 2) if (d[(Y * cv.width + X) * 4 + 3] > 90) { if (X < l) l = X; if (X > r) r = X; if (Y < t) t = Y; if (Y > b) b = Y; }
@@ -1278,6 +1289,7 @@ const thingPic = (kind) => keepArt("t:" + kind, "t", x => drawThing(x, kind), ki
 const ART_URL = new Map();
 function artUrl(key, kind, draw, name) {
   if (typeof document === "undefined") return "";
+  key = SKY + key;
   if (!ART_URL.has(key)) {
     const e = paintArt(kind, draw, 0.5, name), s = ART_SCALE, B = e.box, cv = document.createElement("canvas");
     cv.width = Math.ceil((B.r - B.l + 6) * s); cv.height = Math.ceil((B.b - B.t + 6) * s);
@@ -1607,7 +1619,9 @@ const ORIGIN_X = MID.x, ORIGIN_Y = MID.y - GRID * TH2;
 const wx = (c, r) => ORIGIN_X + (c - r) * TW2;
 const wy = (c, r) => ORIGIN_Y + (c + r) * TH2;
 const VIEW_BOX = { x0: MID.x - 500, x1: MID.x + 500, y0: MID.y - 700, y1: MID.y + 580 };
-const LAND = "#33493f";              // the grass at dusk, past the edge of the picture
+const LAND = { night: "#3d5342", day: "#7f9764" };      // the grass past the edge of the picture
+// Lampposts beside every front walk. They're part of the town, not decorations.
+const LAMPS = Object.values(MAP_PLOTS).flatMap(p => [{ c: p.c - 1.2, r: p.r + 3.02, lc: p.c - 1.2, lr: p.r + 3.9 }, { c: p.c + 3.02, r: p.r - 1.2, lc: p.c + 3.9, lr: p.r - 1.2 }]);
 
 // Small, repeatable randomness, so the map is the same every time you open it.
 function rnd(a, b, salt) { return roll(`${a},${b},${salt}`); }
@@ -1710,16 +1724,17 @@ function drawGroundArt(x) {
   }
   // streets: kerb, then packed earth, then a line of worn flagstones
   const A = -14, Z = 56;
+  const stone = SKY === "day" ? { kerb: "#c9c0ae", road: "#b3a996", flag: "#c4baa6", line: "rgba(128,118,100,0.5)", square: "#c8bfae" } : { kerb: "#a3a2a0", road: "#7c7c86", flag: "#8f8e96", line: "rgba(92,92,106,0.6)", square: "#94929a" };
   const all = (w, col, dy) => STREETS.forEach(q => { quad(q - w, A, q + w, Z, col, dy); quad(A, q - w, Z, q + w, col, dy); });
-  all(STREET_W + 0.05, "#5c7550", 4); all(STREET_W + 0.05, "#a3a2a0"); all(STREET_W - 0.06, "#7c7c86");
+  all(STREET_W + 0.05, "#5c7550", 4); all(STREET_W + 0.05, stone.kerb); all(STREET_W - 0.06, stone.road);
   for (const q of STREETS) for (let i = A; i < Z; i++) for (const way of [0, 1]) {
     const t = i + 0.5, cross = STREETS.some(k => Math.abs(k - t) < 1.1); if (cross) continue;
     for (const k of [0, 1]) { const u = t - 0.25 + k * 0.5, off = (rnd(i, q, "f" + way + k) - 0.5) * 0.24, a = 0.2, b = 0.27;
-      way ? quad(u - a, q + off - b, u + a, q + off + b, "#8f8e96") : quad(q + off - b, u - a, q + off + b, u + a, "#8f8e96"); edge("rgba(92,92,106,0.6)", 1); }
+      way ? quad(u - a, q + off - b, u + a, q + off + b, stone.flag) : quad(q + off - b, u - a, q + off + b, u + a, stone.flag); edge(stone.line, 1); }
   }
   // where two streets cross: a paved square
   for (const a of STREETS) for (const b of STREETS) {
-    quad(a - 0.8, b - 0.8, a + 0.8, b + 0.8, "#94929a"); edge("rgba(92,90,104,0.7)", 1.4);
+    quad(a - 0.8, b - 0.8, a + 0.8, b + 0.8, stone.square); edge("rgba(92,90,104,0.7)", 1.4);
     for (const k of [-0.4, 0, 0.4]) { ln(at(a + k, b - 0.8), at(a + k, b + 0.8), "rgba(92,90,104,0.5)", 1); ln(at(a - 0.8, b + k), at(a + 0.8, b + k), "rgba(92,90,104,0.5)", 1); }
   }
   // the front walk: slabs from the bottom step out to the street
@@ -1745,7 +1760,7 @@ function drawGroundArt(x) {
     for (let i = 0; i < 7; i++) for (let j = 0; j < 9; j++) { const [X, Y] = at(c + 0.2 + i * (n - 0.4) / 6, r + 0.2 + j * (n - 0.4) / 8); ln([X, Y], [X - 2.5, Y - 6], "#6fa04a", 1.6); ln([X, Y], [X + 2.5, Y - 6.5], "#93bf5f", 1.6); }
   }
 }
-// Evening over the ground: dim and cool it, then put the light back in —
+// The light on the ground. By day, a mellow haze. By night: dim and cool it, then put the light back in —
 // warm pools at the doors, lanterns mirrored in the wet stone.
 function duskOnGround(x) {
   const at = (c, r) => [wx(c, r), wy(c, r)];
@@ -1753,20 +1768,45 @@ function duskOnGround(x) {
   const trees = [...MAP_LAYOUT.woods.filter(t => t.kind === "tree-2").map(t => [t.x, t.y]), ...STARTER_SPOTS.filter(t => t[0] === "tree-2").map(t => at(t[1] + 0.5, t[2] + 0.5))];
   trees.forEach(([X, Y], i) => { for (let k = 0; k < 34; k++) { const a = rnd(i, k, "pa") * 7, d = Math.sqrt(rnd(i, k, "pd")) * 58; x.fillStyle = k % 3 ? "rgba(255,196,216,0.85)" : "rgba(255,226,236,0.9)"; x.beginPath(); x.ellipse(X + Math.cos(a) * d, Y + Math.sin(a) * d * 0.5, 2.1, 1.3, a, 0, 7); x.fill(); } });
   x.save();
-  x.globalCompositeOperation = "multiply"; x.fillStyle = "rgb(94,110,146)"; x.fillRect(0, 0, WORLD_W, WORLD_H);
+  x.globalCompositeOperation = "multiply"; x.fillStyle = SKY === "day" ? "rgb(242,234,218)" : "rgb(116,128,158)"; x.fillRect(0, 0, WORLD_W, WORLD_H);
+  if (SKY === "day") {
+    // patches of warm sun on the lawns
+    x.globalCompositeOperation = "soft-light";
+    for (const p of Object.values(MAP_PLOTS)) { const X = wx(p.c, p.r) - 60, Y = wy(p.c, p.r) + 20; x.save(); x.translate(X, Y); x.scale(1, 0.5); const g = x.createRadialGradient(0, 0, 0, 0, 0, 170); g.addColorStop(0, "rgba(255,240,196,0.55)"); g.addColorStop(1, "rgba(255,240,196,0)"); x.fillStyle = g; x.beginPath(); x.arc(0, 0, 170, 0, 7); x.fill(); x.restore(); }
+    x.restore(); return;
+  }
   x.globalCompositeOperation = "lighter";
   const pool = (X, Y, rx, ry, rgb, a) => { x.save(); x.translate(X, Y); x.scale(1, ry / rx); const g = x.createRadialGradient(0, 0, 0, 0, 0, rx); g.addColorStop(0, `rgba(${rgb},${a})`); g.addColorStop(0.5, `rgba(${rgb},${a * 0.35})`); g.addColorStop(1, `rgba(${rgb},0)`); x.fillStyle = g; x.beginPath(); x.arc(0, 0, rx, 0, 7); x.fill(); x.restore(); };
   for (const p of Object.values(MAP_PLOTS)) {
     const [X, Y] = p.flip ? at(p.c + 3.1, p.r) : at(p.c, p.r + 3.1);
-    pool(X, Y, 120, 58, "255,150,70", 0.36); pool(wx(p.c, p.r), wy(p.c, p.r) + 10, 170, 84, "255,150,80", 0.12);
-    pool(X, Y + 26, 15, 46, "255,170,90", 0.34);
+    pool(X, Y, 120, 58, "255,150,70", 0.2); pool(wx(p.c, p.r), wy(p.c, p.r) + 10, 170, 84, "255,150,80", 0.12);
+    pool(X, Y + 26, 15, 46, "255,170,90", 0.18);
   }
   for (const a of STREETS) for (const b of STREETS) { const [X, Y] = at(a, b); pool(X, Y, 118, 56, "255,86,52", 0.26); for (let i = -2; i <= 2; i++) pool(X + i * 32, Y + 8 + rnd(a, i, "rf") * 8, 6, 30, i % 2 ? "255,96,58" : "255,150,90", 0.4); }
+  // lampposts: a wide pool on the road, bright in the middle, and its shine in the stone
+  for (const l of LAMPS) { const [X, Y] = at(l.lc, l.lr); pool(X, Y, 132, 66, "255,158,78", 0.42); pool(X, Y, 62, 31, "255,186,112", 0.2); pool(X, Y + 14, 9, 40, "255,190,120", 0.2); }
   // candles floating on the pond
   const [PX, PY] = at(POND.c, POND.r);
   for (const [a, b] of [[-26, -14], [22, -22], [30, 18], [-84, -6], [82, 10]]) { pool(PX + a, PY + b, 34, 18, "255,170,90", 0.5); pool(PX + a, PY + b + 9, 5, 16, "255,180,100", 0.45); }
   x.restore();
   for (const [a, b] of [[-26, -14], [22, -22], [30, 18], [-84, -6], [82, 10]]) { x.fillStyle = "#ffdf9e"; x.fillRect(PX + a - 3.5, PY + b - 8, 7, 8); x.fillStyle = "#e58f45"; x.fillRect(PX + a - 3.5, PY + b - 2, 7, 2); }
+}
+// Little pictures of light, made once, so the map can place them cheaply.
+const GLOWS = new Map();
+function glowPic(key, size, draw) {
+  if (!GLOWS.has(key)) { const cv = document.createElement("canvas"); cv.width = cv.height = size * 2.5; const x = cv.getContext("2d"); x.scale(2.5, 2.5); x.translate(size / 2, size / 2); draw(x); GLOWS.set(key, cv); }
+  return GLOWS.get(key);
+}
+function lightAt(x, X, Y, rx, ry, a) {              // a soft warm pool, added to what's there
+  const pic = glowPic("pool", 64, g => { const q = g.createRadialGradient(0, 0, 0, 0, 0, 32); q.addColorStop(0, "rgba(255,190,110,0.8)"); q.addColorStop(0.4, "rgba(255,168,88,0.3)"); q.addColorStop(1, "rgba(255,150,70,0)"); g.fillStyle = q; g.fillRect(-32, -32, 64, 64); });
+  x.globalAlpha = a; x.drawImage(pic, X - rx, Y - ry, rx * 2, ry * 2); x.globalAlpha = 1;
+}
+function hungLamp(x, X, Y) {
+  const pic = glowPic("red" + SKY, 60, g => {
+    if (SKY === "night") return lampGlow(g, 0, 0, 5.6, "#dc4532");
+    g.fillStyle = "#c4493b"; g.beginPath(); g.ellipse(0, 0, 5.6, 7, 0, 0, 7); g.fill(); g.fillStyle = "rgba(255,226,200,0.35)"; g.beginPath(); g.ellipse(-1.6, 0, 2, 5.4, 0, 0, 7); g.fill(); g.fillStyle = "#3a2c2a"; g.fillRect(-3, -8, 6, 1.8); g.fillRect(-3, 6.3, 6, 1.8);
+  });
+  x.drawImage(pic, X - 30, Y - 30, 60, 60);
 }
 // A string of paper lanterns across a street corner, on two poles.
 function drawGarland(x, c, r, now) {
@@ -1774,14 +1814,14 @@ function drawGarland(x, c, r, now) {
   x.fillStyle = "#231c22"; for (const s of [-1, 1]) x.fillRect(X + s * w - 1.6, Y - top - 5, 3.2, top + 5);
   const sag = (u) => Y - top + 13 * (1 - u * u);
   x.strokeStyle = "#1b161c"; x.lineWidth = 1.3; x.beginPath(); x.moveTo(X - w, Y - top); for (let i = -9; i <= 10; i++) x.lineTo(X + w * i / 10, sag(i / 10)); x.stroke();
-  for (let i = -2; i <= 2; i++) { const u = i * 0.36, sway = Math.sin(now / 1300 + i * 0.9 + c * 2 + r) * 1.1; lampGlow(x, X + w * u + sway, sag(u) + 9, 5.6, "#dc4532"); }
+  for (let i = -2; i <= 2; i++) { const u = i * 0.36, sway = Math.sin(now / 1300 + i * 0.9 + c * 2 + r) * 1.1; hungLamp(x, X + w * u + sway, sag(u) + 9); }
 }
 // The red gate over the street into town.
 function drawGate(x) {
   const a = [wx(9, 15.95), wy(9, 15.95)], b = [wx(9, 18.05), wy(9, 18.05)];
   const bar = (h, over, w, col) => { const dx = b[0] - a[0], dy = b[1] - a[1]; x.beginPath(); x.moveTo(a[0] - dx * over, a[1] - dy * over - h); x.lineTo(b[0] + dx * over, b[1] + dy * over - h); x.strokeStyle = col; x.lineWidth = w; x.lineCap = "butt"; x.stroke(); };
-  for (const [X, Y] of [a, b]) { x.fillStyle = "#454854"; x.beginPath(); x.ellipse(X, Y, 9, 5, 0, 0, 7); x.fill(); x.fillStyle = "#8f2f2c"; x.fillRect(X - 4.5, Y - 84, 9, 84); x.fillStyle = "#6d2428"; x.fillRect(X + 1, Y - 84, 3.5, 84); x.fillStyle = "#3b2f33"; x.fillRect(X - 5.5, Y - 9, 11, 9); }
-  bar(62, 0.1, 7, "#832b2b"); bar(84, 0.24, 9, "#9a3430"); bar(91, 0.3, 7, "#211d28");
+  for (const [X, Y] of [a, b]) { x.fillStyle = (SKY === "day" ? "#96907f" : "#454854"); x.beginPath(); x.ellipse(X, Y, 9, 5, 0, 0, 7); x.fill(); x.fillStyle = (SKY === "day" ? "#bb4635" : "#8f2f2c"); x.fillRect(X - 4.5, Y - 84, 9, 84); x.fillStyle = (SKY === "day" ? "#96362b" : "#6d2428"); x.fillRect(X + 1, Y - 84, 3.5, 84); x.fillStyle = "#3b2f33"; x.fillRect(X - 5.5, Y - 9, 11, 9); }
+  bar(62, 0.1, 7, (SKY === "day" ? "#aa3d30" : "#832b2b")); bar(84, 0.24, 9, (SKY === "day" ? "#c24c39" : "#9a3430")); bar(91, 0.3, 7, (SKY === "day" ? "#4a4044" : "#211d28"));
 }
 
 // ── PICTURES ───────────────────────────────────────────────────────────────
@@ -1823,10 +1863,11 @@ function getImg(src, onLoad) {
 }
 // A villager's pictures, dimmed to match the evening. Made once each.
 function duskSprite(e) {
-  if (e.dusk) return e.dusk;
+  if (e.dusk && e.sky === SKY) return e.dusk;
+  e.sky = SKY;
   try {
     const cv = document.createElement("canvas"); cv.width = e.img.width; cv.height = e.img.height;
-    const x = cv.getContext("2d"); x.drawImage(e.img, 0, 0); toDusk(cv, 0.72, [0.52, 0.5, 0.62], null); e.dusk = cv;
+    const x = cv.getContext("2d"); x.drawImage(e.img, 0, 0); toDusk(cv, 1, TINTS[SKY].people, null); e.dusk = cv;
   } catch { e.dusk = e.img; }
   return e.dusk;
 }
@@ -1894,7 +1935,7 @@ function canPlace(data, c, r) {
   return true;
 }
 
-function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDecor }) {
+function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlace, onPickDecor }) {
   const ref = useRef(null);
   const view = useRef({ x: 0, y: 0, z: 0.6, ready: false });
   const live = useRef({ sim, data, dk, mode });
@@ -1903,6 +1944,8 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
   const walkers = useRef([]);
   const groundCache = useRef(null);
   const [, bump] = useState(0);
+  const sky = skyOf(data);
+  useEffect(() => { groundCache.current = null; }, [sky]);      // a new sky: draw the ground again
   const hits = useRef([]);
 
   // keep the walker list in step with who lives in the village
@@ -1951,12 +1994,12 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
       const W = cv.width, H = cv.height, dpr = W / cv.getBoundingClientRect().width || 1;
       const v = view.current;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = LAND; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = LAND[SKY]; ctx.fillRect(0, 0, W, H);
       ctx.setTransform(v.z * dpr, 0, 0, v.z * dpr, v.x * dpr, v.y * dpr);
       ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
       ctx.drawImage(groundCache.current, 0, 0, WORLD_W, WORLD_H);
       ctx.imageSmoothingEnabled = v.z * dpr < 2;      // crisp pixels up close, no jagged edges from afar
-      const shade = (X, Y, w) => { ctx.fillStyle = "rgba(8,12,22,0.34)"; ctx.beginPath(); ctx.ellipse(X, Y, w, w * 0.45, 0, 0, 7); ctx.fill(); };
+      const shade = (X, Y, w) => { ctx.fillStyle = SKY === "day" ? "rgba(46,54,34,0.24)" : "rgba(8,12,22,0.34)"; ctx.beginPath(); ctx.ellipse(X, Y, w, w * 0.45, 0, 0, 7); ctx.fill(); };
       const glows = [];
 
       // everything that stands up, sorted back to front
@@ -2062,9 +2105,24 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
         items.push({ depth: (t.y - ORIGIN_Y) / TH2, draw: () => { shade(t.x, t.y, 20 * t.sc); ctx.drawImage(e.cv, t.x - e.ox * t.sc, t.y - e.oy * t.sc, e.w * t.sc, e.h * t.sc); } });
       }
       items.push({ depth: 26.5, draw: () => drawGate(ctx) });
+      // the lampposts, each with a faint cone of light down to the road
+      const post = thingPic("street-lamp"), night = SKY === "night";
+      for (const l of LAMPS) {
+        const X = wx(l.c, l.r), Y = wy(l.c, l.r), LX = wx(l.lc, l.lr), LY = wy(l.lc, l.lr);
+        items.push({ depth: l.c + l.r, draw: () => {
+          ctx.drawImage(post.cv, X - post.ox * 1.1, Y - post.oy * 1.1, post.w * 1.1, post.h * 1.1);
+          if (!night) return;
+          const g = ctx.createLinearGradient(X, Y - 46, LX, LY); g.addColorStop(0, "rgba(255,206,130,0.30)"); g.addColorStop(1, "rgba(255,190,110,0)");
+          ctx.globalCompositeOperation = "lighter"; ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(X - 4, Y - 46); ctx.lineTo(X + 4, Y - 46); ctx.lineTo(LX + 44, LY + 4); ctx.lineTo(LX - 44, LY + 4); ctx.closePath(); ctx.fill(); ctx.globalCompositeOperation = "source-over";
+        } });
+        if (night) glows.push([X, Y - 46, 46]);
+      }
+      // lamps you placed light the ground round them too
+      if (night) { ctx.globalCompositeOperation = "lighter"; for (const d of decorOf(D)) if (d.kind === "street-lamp" || d.kind === "lantern") lightAt(ctx, wx(d.c + 0.5, d.r + 0.5), wy(d.c + 0.5, d.r + 0.5) + 6, 92, 46, 0.62); ctx.globalCompositeOperation = "source-over"; }
       for (const a of STREETS) for (const c of STREETS) if (Math.abs(a - c) < 9) items.push({ depth: a + c, draw: () => drawGarland(ctx, a, c, now) });
       // villagers
       for (const w of walkers.current) {
+        w.X = null;                                // indoors: can't be tapped
         if (!w.route) {
           w.wait -= dt;
           if (w.wait > 0) continue;
@@ -2082,6 +2140,7 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
         const e = IMG.get(`/villager-${w.look}-walk-${facing(ahead[0] - a[0], ahead[1] - a[1])}.png`);
         const lane = ((w.seed * 5) % 13) - 6;       // so they don't walk in single file
         const X = a[0] + (b[0] - a[0]) * f + lane, Y = a[1] + (b[1] - a[1]) * f + lane * 0.4;
+        w.X = X; w.Y = Y;
         items.push({ depth: (Y - ORIGIN_Y) / TH2, draw: () => {
           ctx.fillStyle = "rgba(0,0,0,0.25)";
           ctx.beginPath(); ctx.ellipse(X, Y + 1, 9, 4, 0, 0, 7); ctx.fill();
@@ -2098,15 +2157,13 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
       items.sort((a, b) => a.depth - b.depth);
       items.forEach(it => it.draw());
       hits.current = newHits;
-      cv.__map = { view: view.current, hits: newHits, tile: (c, r) => ({ x: wx(c + 0.5, r + 0.5), y: wy(c + 0.5, r + 0.5) }), can: (c, r) => canPlace(live.current.data, c, r) };   // lets the tests find buildings
+      cv.__map = { view: view.current, hits: newHits, people: walkers.current.filter(w => w.X != null).map(w => ({ id: w.id, name: w.v.name, x: w.X, y: w.Y })), sky: SKY, tile: (c, r) => ({ x: wx(c + 0.5, r + 0.5), y: wy(c + 0.5, r + 0.5) }), can: (c, r) => canPlace(live.current.data, c, r) };   // lets the tests find buildings
 
       // lamplight, on top of everything that isn't in front of it
       ctx.globalCompositeOperation = "lighter";
-      for (const [X, Y, R] of glows) {
+      if (SKY === "night") for (const [X, Y, R] of glows) {
         if (newHits.some(h => X > h.x0 + 12 && X < h.x1 - 12 && Y > h.y0 + 14 && Y < h.y1 - 60)) continue;   // that lamp is behind a roof
-        const g = ctx.createRadialGradient(X, Y, 0, X, Y, R);
-        g.addColorStop(0, "rgba(255,176,90,0.42)"); g.addColorStop(0.4, "rgba(255,160,80,0.14)"); g.addColorStop(1, "rgba(255,150,70,0)");
-        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(X, Y, R, 0, 7); ctx.fill();
+        lightAt(ctx, X, Y, R, R, 0.5);
       }
       ctx.globalCompositeOperation = "source-over";
       // petals drifting down, slowly
@@ -2114,12 +2171,12 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
         const t = now / 1000, sp = 11 + rnd(i, 1, "pt") * 13, X = MID.x - 420 + (rnd(i, 2, "pt") * 900 + t * sp * 0.55) % 900 + Math.sin(t * 0.7 + i) * 16;
         const Y = MID.y - 640 + (rnd(i, 3, "pt") * 1180 + t * sp) % 1180, turn = t * (0.5 + rnd(i, 4, "pt")) + i;
         ctx.save(); ctx.translate(X, Y); ctx.rotate(turn); ctx.scale(1, 0.45 + 0.4 * Math.abs(Math.sin(turn * 1.3)));
-        ctx.fillStyle = i % 3 ? "rgba(244,178,202,0.8)" : "rgba(255,216,228,0.85)"; ctx.beginPath(); ctx.ellipse(0, 0, 3.4, 2.3, 0, 0, 7); ctx.fill(); ctx.restore();
+        ctx.fillStyle = i % 3 ? (SKY === "day" ? "rgba(240,160,186,0.9)" : "rgba(244,178,202,0.8)") : "rgba(255,222,232,0.9)"; ctx.beginPath(); ctx.ellipse(0, 0, 3.4, 2.3, 0, 0, 7); ctx.fill(); ctx.restore();
       }
-      // night gathers at the edges
+      // the edges fall away, so your eye stays on the town
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       const vg = ctx.createRadialGradient(W / 2, H * 0.52, Math.min(W, H) * 0.42, W / 2, H * 0.52, Math.hypot(W, H) * 0.58);
-      vg.addColorStop(0, "rgba(9,11,24,0)"); vg.addColorStop(1, "rgba(9,11,24,0.62)"); ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+      const edgeCol = SKY === "day" ? "74,62,44" : "9,11,24"; vg.addColorStop(0, `rgba(${edgeCol},0)`); vg.addColorStop(1, `rgba(${edgeCol},${SKY === "day" ? 0.26 : 0.5})`); ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
       ctx.setTransform(v.z * dpr, 0, 0, v.z * dpr, v.x * dpr, v.y * dpr);
       labels.forEach(f => f());      // after the dark, so names stay readable at night
       raf = requestAnimationFrame(frame);
@@ -2201,6 +2258,10 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
         if (d) onPickDecor(d);
         return;
       }
+      // someone walking past, if the tap was on or right next to them
+      const reach = Math.max(18, 19 / v.z);
+      const near = walkers.current.filter(w => w.X != null).map(w => ({ w, d: Math.hypot(w.X - X, (w.Y - 15 - Y) * 0.85) })).filter(q => q.d < reach).sort((a, b) => a.d - b.d)[0];
+      if (near && onVillager) { haptic(8); onVillager(near.w.id); return; }
       const hit = hits.current.filter(h => X >= h.x0 && X <= h.x1 && Y >= h.y0 && Y <= h.y1).sort((a, b) => b.d - a.d)[0];
       if (hit) onOpen(hit.id);
     }
@@ -2210,7 +2271,7 @@ function VillageCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDec
   return (
     <canvas ref={ref} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
       onWheel={onWheel} aria-label="Village map"
-      style={{ width: "100%", height, display: "block", touchAction: "none", cursor: "grab", background: LAND }}/>
+      style={{ width: "100%", height, display: "block", touchAction: "none", cursor: "grab", background: LAND[SKY] }}/>
   );
 }
 function roundRect(ctx, x, y, w, h, r) {
@@ -2247,7 +2308,7 @@ function leftToday(data, id, dk) {
 const glass = { background: "rgba(12,12,10,0.62)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)",
   border: "1px solid rgba(244,239,230,0.12)" };
 
-function VillageScreen({ data, sim, today, onOpen, onSettings, onHelp, onReport, onVillager, onSick, status, update }) {
+function VillageScreen({ data, sim, today, onTap, onEdit, onNew, onOpen, onSettings, onHelp, onReport, onVillager, onSick, status, update }) {
   const pause = activePause(data, today);
   const isNew = data.town.founded === today;
   const [needOpen, setNeedOpen] = useState(null);
@@ -2267,7 +2328,7 @@ function VillageScreen({ data, sim, today, onOpen, onSettings, onHelp, onReport,
     <div style={{ padding: "0 16px 30px" }}>
       {/* THE MAP, edge to edge, with the numbers floating on it */}
       <div style={{ margin: "0 -16px", position: "relative" }}>
-        <VillageCanvas data={data} sim={sim} dk={today} onOpen={onOpen} update={update}
+        <VillageCanvas data={data} sim={sim} dk={today} onOpen={onOpen} onVillager={onVillager} update={update}
           mode={mode} onPlace={place} onPickDecor={setSell}
           height="max(420px, calc(100dvh - 150px - env(safe-area-inset-top, 0px)))"/>
         <div style={{ position: "absolute", top: 12, left: 12, right: 12, display: "flex", alignItems: "flex-start", gap: 8, pointerEvents: "none" }}>
@@ -2292,6 +2353,13 @@ function VillageScreen({ data, sim, today, onOpen, onSettings, onHelp, onReport,
             </button>
           </div>
         </div>
+        {!mode && (
+          <button onClick={() => { haptic(8); update(d => ({ ...d, settings: { ...d.settings, sky: skyOf(d) === "day" ? "night" : "day" } })); }}
+            aria-label={skyOf(data) === "day" ? "Switch to night" : "Switch to day"}
+            style={{ position: "absolute", top: 64, right: 12, width: 44, height: 44, borderRadius: 22, ...glass, color: ACCENT, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <Icon name={skyOf(data) === "day" ? "moon" : "sun"} size={21}/>
+          </button>
+        )}
         <div style={{ position: "absolute", left: 12, right: 12, bottom: 12, ...glass, borderRadius: 18, display: "flex" }}>
           <HudStat label="Happiness" value={sim.happy} color={needColor(sim.happy)} bar={sim.happy} onClick={() => setInfo(true)}/>
           <div style={{ width: 1, background: HAIR, margin: "10px 0" }}/>
@@ -2314,7 +2382,7 @@ function VillageScreen({ data, sim, today, onOpen, onSettings, onHelp, onReport,
           </div>
         )}
       </div>
-      <div style={{ ...T.label, textAlign: "center", margin: "12px 0 4px", fontSize: 9.5 }}>Drag · pinch · tap a building</div>
+      <div style={{ ...T.label, textAlign: "center", margin: "12px 0 4px", fontSize: 9.5 }}>Tap a building or a villager · drag · pinch</div>
       <Tip id="village" data={data} update={update}/>
 
       {isNew && (
@@ -2332,10 +2400,12 @@ function VillageScreen({ data, sim, today, onOpen, onSettings, onHelp, onReport,
           const built = sim.built.has(n.home);
           const v = sim.needAvg[n.id];
           return <NumTile key={n.id} label={n.name} labelColor={n.color} value={built ? v : "-"} color={built ? needColor(v) : FAINT} bar={built ? v : 0}
-            sub={built ? `${buildingById(n.home).name} · tap` : "Not built"} onClick={() => setNeedOpen(n.id)}/>;
+            sub={!built ? "Not built" : leftToday(data, n.home, today) ? `${leftToday(data, n.home, today)} to do` : "Nothing left"} onClick={() => setNeedOpen(n.id)}/>;
         })}
       </div>
-      {needOpen && <NeedInfo data={data} sim={sim} id={needOpen} value={sim.needAvg[needOpen]} onClose={() => setNeedOpen(null)}/>}
+      <button onClick={() => setNeedOpen("all")} style={{ ...BTN.ghost, width: "100%", marginTop: 10 }}>See every habit by meter</button>
+      {needOpen && <MeterSheet data={data} sim={sim} start={needOpen} today={today} onTap={onTap} onEdit={onEdit} onNew={onNew}
+        onOpen={(id) => { setNeedOpen(null); onOpen(id); }} onClose={() => setNeedOpen(null)}/>}
       {shop && <ShopSheet coins={coins} data={data} onClose={() => setShop(false)}
         onBuy={(item) => { setShop(false); setMode({ kind: "place", item }); }} onEdit={() => { setShop(false); setMode({ kind: "edit" }); }}/>}
       {sell && <Confirm title={`Remove the ${(shopItem(sell.kind) || { name: "item" }).name.toLowerCase()}?`} danger={false} yes="Remove"
@@ -2433,15 +2503,30 @@ function BuildingSheet({ data, sim, id, dk, onClose, onTap, onEdit, onNew }) {
   const xp = isHall ? sim.ledger.total : sim.ledger.xp[id];
   const bd = band(xp, isHall ? HALL_XP : BUILD_XP);
   const [peek, setPeek] = useState(null);
-  const habits = data.tasks.filter(t => !t.archived && t.home === id);
   const tn = tonightOf(data, id, dk, bd.lv);
   const last = sim.nights.find(n => n.dk === addDays(dk, -1) && n.shops && n.shops[id]);
   const keeper = (data.town.keepers || {})[id];
   const kv = keeper && sim.villagers.find(v => v.id === keeper.id);
   const need = b.need ? NEEDS.find(n => n.id === b.need) : null;
   const shown = peek == null ? bd.lv : peek;
+  const [more, setMore] = useState(isHall);
   return (
     <Sheet title={b.name} onClose={onClose} full>
+      {!isHall && <>
+        <div style={{ display: "flex", alignItems: "center", gap: 14, margin: "0 0 14px" }}>
+          <BuildingArt id={id} lv={bd.lv} size={104}/>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ ...T.label, color: ACCENT }}>Level {bd.lv} · {LEVEL_NAMES[bd.lv]}</div>
+            <div style={{ margin: "8px 0 6px" }}><Bar pct={bd.pct} color={b.color} h={7}/></div>
+            <div style={{ ...T.label, fontSize: 9 }}>{bd.to == null ? "Fully built" : `${bd.need} XP to level ${bd.lv + 1}`}</div>
+            {need && sim.built.has(id) && <div style={{ ...T.body, fontSize: 13, marginTop: 6 }}><NeedWord id={need.id}/> is at <b style={{ color: needColor(sim.needAvg[need.id]) }}>{sim.needAvg[need.id]}</b></div>}
+          </div>
+        </div>
+        {tn && <div style={{ ...T.body, margin: "0 0 12px", color: STATE_COLOR[tn.state] }}>● {tn.text}</div>}
+        <HabitsHere data={data} home={id} dk={dk} onTap={onTap} onEdit={onEdit} onNew={onNew}/>
+        <button onClick={() => setMore(!more)} aria-expanded={more} style={{ ...BTN.quiet, width: "100%", margin: "22px 0 14px", color: SOLID }}>{more ? "Hide details" : `Levels, shopkeeper and how it works`}</button>
+      </>}
+      {more && <>
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", marginTop: 4 }}>
         <div style={{ position: "relative" }}>
           <BuildingArt id={id} lv={shown} size={210}/>
@@ -2485,7 +2570,6 @@ function BuildingSheet({ data, sim, id, dk, onClose, onTap, onEdit, onNew }) {
         </div>
         <div style={{ margin: "10px 0 8px" }}><Bar pct={bd.pct} color={b.color} h={8}/></div>
         <div style={T.label}>{bd.to == null ? "Fully built." : `${bd.need} XP to level ${bd.lv + 1}`} · missed habits take XP back</div>
-        {tn && <div style={{ ...T.body, marginTop: 12, color: STATE_COLOR[tn.state] }}>● {tn.text}</div>}
       </div>
 
       {/* EVERY LEVEL, side by side */}
@@ -2528,11 +2612,6 @@ function BuildingSheet({ data, sim, id, dk, onClose, onTap, onEdit, onNew }) {
         </>
       )}
 
-      {!isHall && <>
-        <div style={{ ...T.label, margin: "20px 0 4px" }}>Habits here</div>
-        {habits.length === 0 && <div style={{ ...T.body, padding: "10px 0" }}>None yet.</div>}
-        {habits.map((t, i) => <HabitRow key={t.id} t={t} dk={dk} last={i === habits.length - 1} onTap={() => onTap(t.id)} onEdit={() => onEdit(t.id)}/>)}
-        <button onClick={() => onNew(id)} style={{ ...BTN.outline, width: "100%", marginTop: 16 }}>Add a habit here</button>
       </>}
     </Sheet>
   );
@@ -2640,6 +2719,74 @@ function NeedInfo({ data, sim, id, value, who, onClose }) {
           ? <>Each night your <BWord id={b.id}/> habits decide it, for every villager at once. At level {lv}: all done <b style={{ color: GOOD }}>+{GAIN[lv] - DECAY}</b>, half done about <b style={{ color: SOLID }}>0</b>, none done <b style={{ color: BAD }}>−{DECAY}</b>. Days with nothing due here: no change. Level the {b.name} up and every night counts for more.</>
           : <>You haven't built the <BWord id={b.id}/> yet, so this bar doesn't count. Add a habit to the {b.name} to start.</>}</div>
       </div>}/>
+  );
+}
+
+// The habits in one building, ready to log: today's first, the rest below.
+function HabitsHere({ data, home, dk, onTap, onEdit, onNew, slim }) {
+  const all = data.tasks.filter(t => !t.archived && t.home === home);
+  const now = all.filter(t => isWeekly(t) || isDueOn(t, dk)), later = all.filter(t => !now.includes(t));
+  const count = now.filter(t => !t.vice && !isWeekly(t)), done = count.filter(t => isDoneOn(t, dk)).length;
+  const rows = (list) => list.map((t, i) => <HabitRow key={t.id} t={t} dk={dk} last={i === list.length - 1} onTap={() => onTap(t.id)} onEdit={() => onEdit(t.id)}/>);
+  return (
+    <>
+      <div style={{ ...CARD, padding: "12px 14px 4px" }}>
+        <div style={{ display: "flex", alignItems: "baseline" }}>
+          <div style={{ ...T.label, color: ACCENT, flex: 1 }}>Today</div>
+          {count.length > 0 && <div style={{ ...T.label, color: done === count.length ? GOOD : DIM }}>{done === count.length ? "All done" : `${done} of ${count.length} done`}</div>}
+        </div>
+        {now.length ? rows(now) : <div style={{ ...T.body, padding: "10px 0 12px" }}>{all.length ? "Nothing to do here today." : "No habits here yet."}</div>}
+      </div>
+      {!slim && now.length > 0 && <div style={{ ...T.label, fontSize: 9, margin: "8px 4px 0" }}>Hold a circle to log it · tap a name to edit</div>}
+      {later.length > 0 && <><div style={{ ...T.label, margin: "16px 0 6px" }}>Not today</div><div style={{ ...CARD, padding: "0 14px" }}>{rows(later)}</div></>}
+      {(!slim || !all.length) && <button onClick={() => onNew(home)} style={{ ...BTN.ghost, width: "100%", marginTop: 12 }}>Add a habit here</button>}
+    </>
+  );
+}
+
+// One meter (or all six): what it is, where it stands, and the habits behind it.
+function MeterSheet({ data, sim, start, today, onTap, onEdit, onNew, onOpen, onClose }) {
+  const [pick, setPick] = useState(start);
+  const n = NEEDS.find(x => x.id === pick);
+  const head = (q) => {
+    const built = sim.built.has(q.home), v = built ? sim.needAvg[q.id] : 0;
+    return (
+      <div style={{ margin: "0 0 10px" }}>
+        <div style={{ display: "flex", alignItems: "baseline", marginBottom: 7 }}>
+          <div style={{ ...T.h2, color: q.color, flex: 1 }}>{q.name}</div>
+          <div style={T.big(24, built ? needColor(v) : FAINT)}>{built ? v : "–"}</div>
+        </div>
+        <Bar pct={v} color={needColor(v)} h={6}/>
+      </div>
+    );
+  };
+  const words = () => {
+    const b = buildingById(n.home), lv = sim.ledger.levels[b.id], tn = sim.built.has(b.id) ? tonightOf(data, b.id, today, lv) : null;
+    return (
+      <>
+        {tn && <div style={{ ...T.body, margin: "0 0 12px", color: STATE_COLOR[tn.state] }}>● {tn.text}</div>}
+        <HabitsHere data={data} home={b.id} dk={today} onTap={onTap} onEdit={onEdit} onNew={onNew}/>
+        <div style={{ ...T.label, margin: "22px 0 8px" }}>What this meter is</div>
+        <div style={CARD}>
+          <div style={{ ...T.body, color: SOLID }}>100 means {n.full}, 0 means {n.empty}.{n.about ? ` ${n.about}` : ""}</div>
+          <div style={{ ...T.body, marginTop: 8 }}>{tn || sim.built.has(b.id)
+            ? <>Your {b.name} habits move it every night, for every villager. At level {lv}: all done <b style={{ color: GOOD }}>+{GAIN[lv] - DECAY}</b>, half done about <b style={{ color: SOLID }}>0</b>, none done <b style={{ color: BAD }}>−{DECAY}</b>.</>
+            : <>You haven't built the {b.name} yet, so this meter doesn't count. Add a habit above to build it.</>}</div>
+        </div>
+        <button onClick={() => onOpen(b.id)} style={{ ...BTN.ghost, width: "100%", marginTop: 12 }}>Open the {b.name}</button>
+      </>
+    );
+  };
+  return (
+    <Sheet title="Meters" onClose={onClose} full>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 18 }}>
+        {[{ id: "all", name: "All" }, ...NEEDS].map(q => <button key={q.id} onClick={() => setPick(q.id)} style={{ ...BTN.chip(pick === q.id), padding: "8px 12px" }}>{q.name}</button>)}
+      </div>
+      {!n && <div style={{ ...T.label, fontSize: 9, margin: "-6px 0 16px" }}>Hold a circle to log it · tap a name to edit</div>}
+      {n ? <>{head(n)}{words()}</> : NEEDS.map(q => (
+        <div key={q.id} style={{ marginBottom: 28 }}>{head(q)}<HabitsHere slim data={data} home={q.home} dk={today} onTap={onTap} onEdit={onEdit} onNew={onNew}/></div>
+      ))}
+    </Sheet>
   );
 }
 
@@ -3149,7 +3296,7 @@ function Onboarding({ sim, onDone }) {
 
 // ── SMALL ONE-TIME TIPS ────────────────────────────────────────────────────
 const TIPS = {
-  village: "Tap a building to see its habits. Drag and pinch to look around. The light bulb explains everything.",
+  village: "Tap a building to do its habits, or a villager to see how they are. The sun and moon button switches day and night.",
   habits: "Hold a circle until the ring fills to log a habit. Tap the name to edit it.",
   train: "Time a habit here and it earns double XP today.",
   tasks: "Tasks are one-off to-dos. Board for what you're doing, Lists for bigger plans.",
@@ -4852,6 +4999,7 @@ export default function App() {
   }, [data && data.town.starter]);
   useEffect(() => { const it = setInterval(() => setClock(Date.now()), 30000); return () => clearInterval(it); }, []);
 
+  setSky(skyOf(data));
   const today = data ? todayKey(dayStartOf(data), clock) : null;
   const shownDay = dk && today && dk <= today ? dk : today;
   const sim = useMemo(() => data ? simulate(data, today) : null, [data, today]);
@@ -4890,6 +5038,7 @@ export default function App() {
             </div>
           )}
           {tab === "village" && <VillageScreen data={data} sim={sim} today={today} status={status} update={update}
+            onTap={(id) => tap(id, today)} onEdit={(id) => setEdit({ id })} onNew={(home) => setEdit({ home })}
             onOpen={setOpen} onSettings={() => setSettings(true)} onHelp={() => setHelp(true)} onReport={() => setReport({ dk: null, from: "village" })}
             onVillager={setVillager} onSick={() => setSickOpen(true)}/>}
           {tab === "tasks" && <TasksScreen data={data} update={update}/>}
