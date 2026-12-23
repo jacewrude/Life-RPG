@@ -1064,9 +1064,14 @@ const FRONT = 0.95;                 // where the front walls stand, in tiles fro
 const PLINTH = { hall: 16, ramen: 5, inn: 8, clinic: 8, dojo: 10, library: 9, bath: 7 };
 const plinthOf = (id, lv) => lv < 2 ? (id === "hall" ? 11 : 6) : PLINTH[id] + (id === "hall" ? (lv - 2) * 4 : lv >= 4 ? 3 : 0);
 
+// How far a flight of steps reaches, for a floor that high (in tiles).
+const stairRun = (h) => Math.ceil(h / 5.5) * 0.19;
 function drawBuilding(x, id, lv, flip) {
   x.save(); if (flip) x.scale(-1, 1);
   const pen = isoPen(x, flip), { P, lit, poly, line, pane, box, sign, roof, lantern, on } = pen;
+  // Drawn a second time with the see-through parts in two marker colours (front
+  // wall, side wall), to learn exactly which pixels are glass or open doorway.
+  const glass = (side, at, a, b, z0, z1, col) => poly(on(side, at, a, b, z0, z1), x.marking ? (side === "y" ? "#ff00ff" : "#00ffff") : lit(side, col), false);
   const L = LOOKS[id], F = FRONT, base = plinthOf(id, lv), old = lv === 0;
   let seed = 0; const rr = () => rnd(id + lv, seed++, "bd");
   const sx = flip ? -1 : 1;
@@ -1133,14 +1138,19 @@ function drawBuilding(x, id, lv, flip) {
     const wall = o.wall || L.wall, trim = o.trim || L.trim, col = o.roof || L.roof, bz = o.base ?? base, n = o.floors || 1;
     let { x0, x1, y0, y1 } = o, z = (o.z || 0) + bz, R = null, zTop = z; const stone = old ? "#87857a" : o.stone || "#a9a496";
     if (bz) {
-      box(x0 - 0.2, y0 - 0.12, x1 + 0.2, y1 + 0.24, o.z || 0, z, stone, lighter(stone, 0.26));
-      for (let q = 5; q < bz; q += 5) { line([P(x0 - 0.2, y1 + 0.24, q), P(x1 + 0.2, y1 + 0.24, q), P(x1 + 0.2, y0 - 0.12, q)], "rgba(60,56,46,0.32)", 0.9); }
-      const rows = Math.ceil(bz / 5); for (let q = 0; q < rows; q++) for (let a = x0 - 0.2 + (q % 2) * 0.2 + 0.2; a < x1 + 0.1; a += 0.42) line([P(a, y1 + 0.24, q * 5), P(a, y1 + 0.24, Math.min(bz, q * 5 + 5))], "rgba(60,56,46,0.25)", 0.8);
+      const px = o.join ? x0 : x0 - 0.2; box(px, y0 - 0.12, x1 + 0.2, y1 + 0.24, o.z || 0, z, stone, lighter(stone, 0.26));
+      for (let q = 5; q < bz; q += 5) { line([P(px, y1 + 0.24, q), P(x1 + 0.2, y1 + 0.24, q), P(x1 + 0.2, y0 - 0.12, q)], "rgba(60,56,46,0.32)", 0.9); }
+      const rows = Math.ceil(bz / 5); for (let q = 0; q < rows; q++) for (let a = px + (q % 2) * 0.2 + 0.2; a < x1 + 0.1; a += 0.42) line([P(a, y1 + 0.24, q * 5), P(a, y1 + 0.24, Math.min(bz, q * 5 + 5))], "rgba(60,56,46,0.25)", 0.8);
     }
-    if (o.door && x.wins) x.room = { a: P(x0 + 0.3, y1 - 0.16, z), b: P(x1 - 0.16, y1 - 0.16, z), c: P(x1 - 0.16, y0 + 0.3, z), door: (0 - x0 - 0.3) / (x1 - x0 - 0.46), sx };
+    if (o.door) x.room = { a: P(x0 + 0.28, y1 - 0.14, z), b: P(x1 - 0.1, y1 - 0.14, z), b2: P(x1 - 0.14, y1 - 0.1, z), c: P(x1 - 0.14, y0 + 0.28, z), door: (0 - x0 - 0.28) / (x1 - x0 - 0.38), side: !old, sx };
     if (o.door) {
-      const st = bz > 14 ? 4 : bz > 7 ? 3 : 2, sw = o.sw || 0.46, run = 0.7 / 3 * st / st;
-      for (let i = 0; i < st; i++) box(-sw, y1 + 0.24, sw, y1 + 0.24 + (st - i) * run, 0, bz * (i + 1) / (st + 1), darker(stone, 0.06), lighter(stone, 0.46));
+      const st = Math.ceil(bz / 5.5), sw = o.sw || 0.46, run = 0.19, ya = y1 + 0.24, yb = ya + st * run, cheek = (a) => {
+        const a0 = a - 0.065, a1 = a + 0.065, top = bz + 3, c = darker(stone, 0.05);
+        pane("y", yb + 0.05, a0, a1, 0, 5, c); poly([P(a1, ya, 0), P(a1, yb + 0.05, 0), P(a1, yb + 0.05, 5), P(a1, ya + 0.1, top), P(a1, ya, top)], lit("x", c)); poly([P(a0, yb + 0.05, 5), P(a1, yb + 0.05, 5), P(a1, ya + 0.1, top), P(a0, ya + 0.1, top)], lighter(stone, 0.4)); poly([P(a0, ya, top), P(a1, ya, top), P(a1, ya + 0.1, top), P(a0, ya + 0.1, top)], lighter(stone, 0.46));
+      };
+      cheek(-sw - 0.065);
+      for (let i = 0; i < st; i++) { const z0 = bz * i / (st + 0.4), z2 = bz * (i + 1) / (st + 0.4), b = yb - i * run; pane("y", b, -sw, sw, z0, z2, darker(stone, 0.1)); poly([P(-sw, ya, z2), P(sw, ya, z2), P(sw, b, z2), P(-sw, b, z2)], lighter(stone, 0.46)); }
+      cheek(sw + 0.065);
     }
     for (let k = 0; k < n; k++) {
       const h = k ? (o.upper || 30) : (o.tall || 42), z1 = z + h, last = k === n - 1, len = y1 - y0, wd = x1 - x0, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
@@ -1150,22 +1160,20 @@ function drawBuilding(x, id, lv, flip) {
       else if (!k && !o.plain) { pane("y", y1, x0, x1, z, z + 9, mixHex(trim, wall, 0.18)); pane("x", x1, y0, y1, z, z + 9, mixHex(trim, wall, 0.18)); }
       const win = (side, at, c, ww, a, b, kind) => {
         const p0 = c - ww / 2, p1 = c + ww / 2, pt = (q, zz) => side === "y" ? P(q, at, zz) : P(at, q, zz);
-        pane(side, at, p0 - 0.05, p1 + 0.05, a - 2, b + 2, trim); pane(side, at, p0, p1, a, b, kind === "books" ? "#7b5a3c" : "#ffe9b0", false);
-        if (x.wins && o.door && !k && kind !== "books") x.wins.push(on(side, at, p0, p1, a, b));
+        pane(side, at, p0 - 0.05, p1 + 0.05, a - 2, b + 2, trim); (o.door && !k && kind !== "books" && !old ? glass : pane)(side, at, p0, p1, a, b, kind === "books" ? "#7b5a3c" : "#ffe9b0", false);
         if (kind === "books") { const cs = ["#c8553d", "#e0a548", "#5b8f7a", "#e9dcc0", "#5f79b8", "#8b5a8f"], m = Math.max(3, Math.round(ww * 12)), rows = Math.max(2, Math.round((b - a) / 9)); for (let i = 0; i < m; i++) for (let r = 0; r < rows; r++) { const q = p0 + (i + 0.12) * ww / m, y = a + r * (b - a) / rows; pane(side, at, q, q + ww / m * 0.78, y + 1, y + (b - a) / rows * (0.62 + 0.3 * rr()), cs[Math.floor(rr() * 6)], false); } return; }
         line([pt(c, a), pt(c, b)], trim, 1.1); if (k) line([pt(p0, (a + b) / 2), pt(p1, (a + b) / 2)], trim, 1.2); if (k && ww > 0.55) for (const q of [0.25, 0.75]) line([pt(p0 + ww * q, a), pt(p0 + ww * q, b)], trim, 0.9);
       };
       const kind = o.win;
       if (!k && o.open) {
         // the whole front stands open: you see right inside
-        const a0 = x0 + 0.14, a1 = x1 - 0.14, t = z1 - 8; pane("y", y1, a0, a1, z, t, "#ffe3a4", false);
-        if (x.wins) x.wins.push(on("y", y1, a0, a1, z, t));
+        const a0 = x0 + 0.14, a1 = x1 - 0.14, t = z1 - 8; glass("y", y1, a0, a1, z, t, "#ffe3a4");
         if (o.open === "shop") { pane("y", y1, a0, a1, z, z + 14, "#b07a48", false); for (let a = a0 + 0.2; a < a1; a += 0.2) line([P(a, y1, z), P(a, y1, z + 14)], "rgba(80,44,22,0.4)", 0.8); line([P(a0, y1, z + 14), P(a1, y1, z + 14)], "#7d4a2f", 1.6); for (let a = a0 + 0.06; a < a1 - 0.05; a += 0.12) if (a < a0 + 0.5 || a > a1 - 0.5) { pane("y", y1, a, a + 0.07, z + 14, z + 18 + rr() * 5, ["#7d3b2a", "#4d6b52", "#a3763c", "#33505e"][Math.floor(rr() * 4)], false); } }
         else { for (let a = a0 + 0.3; a < a1; a += 0.42) line([P(a, y1, z), P(a, y1, t)], "#c08a4c", 1); pane("y", y1, a0, a1, z, z + 5, "#a87646", false); }
       } else if (!k && o.door) {
         const dw = o.dw || 0.44, dz = z + 30;
-        pane("y", y1, -dw - 0.08, dw + 0.08, z, dz + 3, trim); pane("y", y1, -dw, dw, z, dz, "#54381f");
-        pane("y", y1, -dw, -dw * 0.4, z, dz, "#fbe7b4"); pane("y", y1, dw * 0.4, dw, z, dz, "#fbe7b4"); if (x.wins) x.wins.push(on("y", y1, -dw, dw, z, dz)); for (const q of [-0.7, 0.7]) line([P(q * dw, y1, z), P(q * dw, y1, dz)], trim, 1);
+        pane("y", y1, -dw - 0.08, dw + 0.08, z, dz + 3, trim); glass("y", y1, -dw, dw, z, dz, "#54381f");
+        glass("y", y1, -dw, -dw * 0.4, z, dz, "#fbe7b4"); glass("y", y1, dw * 0.4, dw, z, dz, "#fbe7b4"); for (const q of [-0.7, 0.7]) line([P(q * dw, y1, z), P(q * dw, y1, dz)], trim, 1);
         for (const s of [-1, 1]) { const e = s < 0 ? x0 : x1, side = (s * dw + e) / 2 + s * 0.03, ww = Math.min(0.8, Math.abs(e - s * dw) - 0.24); if (ww > 0.2) win("y", y1, side, ww, z + 10, z + 31); }
       } else { const m = Math.max(1, Math.round(wd / 0.95)); for (let i = 0; i < m; i++) win("y", y1, x0 + wd * (i + 0.5) / m, wd / m * 0.62, z + (k ? 8 : 10), z + (k ? 23 : 31), kind); }
       { const m = Math.max(1, Math.round(len / 1.05)); for (let i = 0; i < m; i++) win("x", x1, y0 + len * (i + 0.5) / m, len / m * (k ? 0.58 : 0.68), z + (k ? 8 : 10), z + (k ? 23 : 31), kind); }
@@ -1178,8 +1186,9 @@ function drawBuilding(x, id, lv, flip) {
         poly([P(x0 - 0.2, y1 + 0.2, z), P(x1 + 0.2, y1 + 0.2, z), P(x1 + 0.2, y1, z), P(x0, y1, z)], "#7d5a3c"); poly([P(x1 + 0.2, y0, z), P(x1 + 0.2, y1 + 0.2, z), P(x1, y1, z), P(x1, y0, z)], "#6d4c32");
         for (const q of [4, 9]) line([P(x0 - 0.2, y1 + 0.2, z + q), P(x1 + 0.2, y1 + 0.2, z + q), P(x1 + 0.2, y0, z + q)], trim, q > 5 ? 2.4 : 1.2);
         for (let a = x0 - 0.2; a <= x1 + 0.2; a += 0.22) line([P(a, y1 + 0.2, z), P(a, y1 + 0.2, z + 9)], trim, 1.1); for (let b = y0; b <= y1 + 0.2; b += 0.22) line([P(x1 + 0.2, b, z), P(x1 + 0.2, b, z + 9)], trim, 1.1);
+        if (o.rail) o.rail(k, z, z1, { x0, x1, y0, y1 });
       }
-      const v = o.over ?? 0.3, E = [x0 - v, y0 - v, x1 + v, y1 + v], opt = { trim, wall, gold: 0 };
+      const v = o.over ?? 0.3, E = [o.join ? x0 : x0 - v, y0 - v, x1 + v, y1 + v], opt = { trim, wall, gold: 0 };
       if (last) {
         const g = o.gable, I = g === "x" ? [E[0], cy, E[2], cy] : g === "y" ? [cx, E[1], cx, E[3]] : wd > len ? [cx - (wd - len) / 2 - 0.25, cy, cx + (wd - len) / 2 + 0.25, cy] : [cx, cy - (len - wd) / 2 - 0.2, cx, cy + (len - wd) / 2 + 0.2];
         if (o.roofless) { zTop = z1; break; }
@@ -1195,7 +1204,17 @@ function drawBuilding(x, id, lv, flip) {
     const r = [9, 9, 10.5, 11.5, 12.5, 13.5][lv]; c.beginPath(); c.arc(0, 0, r + 2, 0, 7); c.fillStyle = old ? "#6b5c45" : lv >= 5 ? "#e8bb4a" : darker(L.trim, 0.1); c.fill();
     c.beginPath(); c.arc(0, 0, r, 0, 7); c.fillStyle = old ? mixHex(L.cloth, "#7d7460", 0.55) : L.cloth; c.fill(); crest(c, id, r);
   });
-  const noren = (a0, a1, z, len, y = F + 0.05) => { const n = Math.max(3, Math.round((a1 - a0) / 0.2)); for (let i = 0; i < n; i++) pane("y", y, a0 + (a1 - a0) * i / n + 0.012, a0 + (a1 - a0) * (i + 1) / n - 0.012, z - len, z, id === "ramen" && i % 2 ? "#f6ead2" : L.cloth); };
+  // a split door curtain on a pole: every panel falls in soft folds with an uneven hem
+  const noren = (a0, a1, z, len, y = F + 0.06) => {
+    const n = Math.max(3, Math.round((a1 - a0) / 0.24)), m = 6;
+    for (let i = 0; i < n; i++) { const c = id === "ramen" && i % 2 ? "#ece0c8" : L.cloth, p0 = a0 + (a1 - a0) * i / n + 0.012, p1 = a0 + (a1 - a0) * (i + 1) / n - 0.012, ph = i * 1.9, wave = (u) => Math.sin(u * 7.5 + ph);
+      for (let j = 0; j < m; j++) { const u0 = j / m, u1 = (j + 1) / m, q0 = p0 + (p1 - p0) * u0, q1 = p0 + (p1 - p0) * u1, sh = Math.cos((u0 + 0.5 / m) * 7.5 + ph), k0 = 0.035 * wave(u0), k1 = 0.035 * wave(u1), hem = (u) => len + 1.1 * Math.sin(u * 3.14) + 0.7 * wave(u); poly([P(q0, y, z), P(q1, y, z), P(q1 + 0.004, y + k1, z - hem(u1)), P(q0, y + k0, z - hem(u0))], lit("y", sh > 0 ? lighter(c, sh * 0.16) : darker(c, -sh * 0.3)), false); }
+      line([P(p0, y + 0.01, z - len + 2.2), P((p0 + p1) / 2, y + 0.02, z - len + 1.6), P(p1, y + 0.01, z - len + 2.2)], "rgba(255,248,232,0.4)", 0.8);
+    }
+    line([P(a0 - 0.05, y + 0.02, z + 0.6), P(a1 + 0.05, y + 0.02, z + 0.6)], "#3f2b20", 2.4); line([P(a0 - 0.05, y + 0.02, z + 1.2), P(a1 + 0.05, y + 0.02, z + 1.2)], "#8a6244", 1);
+  };
+  // bedding folded over a railing
+  const quilt = (y, a0, a1, z, len, c) => { const m = 5; for (let j = 0; j < m; j++) { const q0 = a0 + (a1 - a0) * j / m, q1 = a0 + (a1 - a0) * (j + 1) / m, sh = Math.cos(j * 1.7 + a0 * 5) * 0.12; poly([P(q0, y, z), P(q1, y, z), P(q1, y + 0.02, z - len - Math.sin((j + 1) * 1.3) * 0.7), P(q0, y + 0.02, z - len - Math.sin(j * 1.3) * 0.7)], lit("y", sh > 0 ? lighter(c, sh) : darker(c, -sh)), false); } for (const t of [0.3, 0.72]) line([P(a0 + 0.02, y + 0.02, z - len * t), P(a1 - 0.02, y + 0.02, z - len * t)], "rgba(255,250,238,0.55)", 1); poly([P(a0, y - 0.1, z + 1), P(a1, y - 0.1, z + 1), P(a1, y + 0.01, z), P(a0, y + 0.01, z)], lighter(c, 0.3), false); };
   const lampCol = id === "ramen" ? "#dc4532" : "#f2c25a";
   const shadow = (x0, y0, x1, y1) => { x.beginPath(); [P(x0 - 0.3, y0), P(x1 + 0.75, y0 + 0.2), P(x1 + 0.75, y1 + 0.5), P(x0 - 0.2, y1 + 0.42)].forEach((q, i) => i ? x.lineTo(...q) : x.moveTo(...q)); x.closePath(); x.fillStyle = "rgba(38,48,24,0.22)"; x.fill(); };
 
@@ -1262,11 +1281,17 @@ function drawBuilding(x, id, lv, flip) {
     if (umb) { const [U, V] = P(x0 + 0.16, y0 + 0.16, 6); cyl(U, V, 1.5, 47, "#5c3d29"); const n = 14; for (let i = 0; i < n; i++) { const t0 = i / n * 6.283, t1 = (i + 1) / n * 6.283; if (Math.sin((t0 + t1) / 2) < -0.78) continue; x.beginPath(); x.moveTo(U, V - 54); x.lineTo(U + Math.cos(t0) * 27, V - 41 + Math.sin(t0) * 11); x.lineTo(U + Math.cos(t1) * 27, V - 41 + Math.sin(t1) * 11); x.closePath(); x.fillStyle = mixHex("#cfc0a0", "#8d7c60", (Math.cos(t0 - 0.6) + 1) / 2 * 0.1 + (Math.cos(t0) > 0 ? 0.28 : 0)); x.fill(); x.strokeStyle = "rgba(80,56,36,0.45)"; x.lineWidth = 0.7; x.stroke(); } x.beginPath(); x.ellipse(U, V - 41, 27, 11, 0, 0, Math.PI); x.strokeStyle = "#a8483a"; x.lineWidth = 2; x.stroke(); } }
   // clipped hedge in a stone trough
   function hedge(x0, y0, x1, y1) { box(x0, y0, x1, y1, 0, 5, "#a9a496"); const n = Math.max(1, Math.round((x1 - x0) / 0.22)); for (let i = 0; i < n; i++) { const [X, Y] = P(x0 + (i + 0.5) * (x1 - x0) / n, (y0 + y1) / 2, 6); oval(X, Y - 5, 9, 7, "#476b38"); leaves(X, Y - 6, 9, 7.5, GREEN, 60); } }
-  function tub(a, b, r) { const [X, Y] = P(a, b); x.fillStyle = "#7a5537"; x.beginPath(); x.ellipse(X, Y, r, r * 0.5, 0, 0, Math.PI); x.lineTo(X - r, Y - 11); x.ellipse(X, Y - 11, r, r * 0.5, 0, Math.PI, 0, true); x.fill(); for (let i = -4; i < 5; i++) line([[X + i * r / 4.6, Y - 10 + r * 0.5 * Math.sqrt(1 - (i / 4.8) ** 2)], [X + i * r / 4.6, Y + r * 0.5 * Math.sqrt(1 - (i / 4.8) ** 2)]], "rgba(50,30,18,0.5)", 1); oval(X, Y - 11, r, r * 0.5, "#a87c50"); oval(X, Y - 11, r * 0.84, r * 0.4, "#5fb0b6"); oval(X - 2, Y - 10, r * 0.5, r * 0.2, "#93d0d2"); anim({ type: "steam", x: X, y: Y - 14, s: 0.9 }); }
-  function spring(a, b, rx, ry) {                        // a hot spring ringed with boulders
-    const [X, Y] = P(a, b); oval(X + 2, Y + 4, rx * 1.2, ry * 1.25, "rgba(40,44,30,0.35)"); oval(X, Y, rx * 1.05, ry * 1.08, "#57685f"); oval(X, Y, rx, ry, "#3d8c98"); oval(X, Y + 1.5, rx * 0.86, ry * 0.8, "#62b4ba"); oval(X - rx * 0.1, Y + 2, rx * 0.55, ry * 0.46, "#92d2d3");
-    const st = []; const n = Math.round(rx / 2.6); for (let i = 0; i < n; i++) { const t = i / n * 6.283 + rr() * 0.12; st.push([X + Math.cos(t) * rx * 1.08, Y + Math.sin(t) * ry * 1.12 + 2, 5 + rr() * 4, 5 + rr() * 5, ["#8f8b80", "#7b7a74", "#a19c8f"][i % 3]]); }
-    st.sort((p, q) => p[1] - q[1]).forEach(q => stoneAt(...q)); anim({ type: "pool", x: X, y: Y, rx: rx * 0.8, ry: ry * 0.75 }); for (const d of [-0.45, 0.1, 0.5]) anim({ type: "steam", x: X + d * rx, y: Y - 3, s: 1.1 + rx / 60 });
+  function tub(a, b, r) { const [X, Y] = P(a, b); x.fillStyle = "#7a5537"; x.beginPath(); x.ellipse(X, Y, r, r * 0.5, 0, 0, Math.PI); x.lineTo(X - r, Y - 11); x.ellipse(X, Y - 11, r, r * 0.5, 0, Math.PI, 0, true); x.fill(); for (let i = -4; i < 5; i++) line([[X + i * r / 4.6, Y - 10 + r * 0.5 * Math.sqrt(1 - (i / 4.8) ** 2)], [X + i * r / 4.6, Y + r * 0.5 * Math.sqrt(1 - (i / 4.8) ** 2)]], "rgba(50,30,18,0.5)", 1); oval(X, Y - 11, r, r * 0.5, "#a87c50"); oval(X, Y - 11, r * 0.86, r * 0.41, "#4a3222"); { const g = x.createRadialGradient(X, Y - 8, 1, X, Y - 10, r * 0.85); g.addColorStop(0, "#378a94"); g.addColorStop(0.7, "#5fadae"); g.addColorStop(1, "#8cc7be"); oval(X, Y - 9.6, r * 0.8, r * 0.35, g); } anim({ type: "steam", x: X, y: Y - 14, s: 0.9 }); }
+  function spring(a, b, rx, ry) {                        // a hot spring, made the same way as the village pond
+    const [X, Y] = P(a, b), key = id + rx, N = 11, at = Array.from({ length: N }, (_, i) => { const t = i / N * 6.283, d = 0.9 + rnd(key, i, "sp") * 0.18; return [Math.cos(t) * rx * d, Math.sin(t) * ry * d]; });
+    const shore = (k, dy = 0) => { const m = (i) => { const u = at[i % N], v = at[(i + 1) % N]; return [X + (u[0] + v[0]) / 2 * k, Y + dy + (u[1] + v[1]) / 2 * k]; }; x.beginPath(); x.moveTo(...m(N - 1)); for (let i = 0; i < N; i++) x.quadraticCurveTo(X + at[i][0] * k, Y + dy + at[i][1] * k, ...m(i)); x.closePath(); };
+    shore(1.3, 4); x.fillStyle = "rgba(74,82,50,0.45)"; x.fill(); shore(1.17, 2); x.fillStyle = "#7d725a"; x.fill(); shore(1.07, 1); x.fillStyle = "#5b523f"; x.fill();
+    x.save(); shore(1); x.clip(); x.save(); x.translate(X, Y); x.scale(1, ry / rx); const g = x.createRadialGradient(0, rx * 0.14, rx * 0.08, 0, 0, rx * 1.08); g.addColorStop(0, "#2b7b86"); g.addColorStop(0.5, "#3f959b"); g.addColorStop(0.8, "#6cb6b3"); g.addColorStop(1, "#a8d3c4"); x.fillStyle = g; x.fillRect(-rx * 1.2, -rx * 1.2, rx * 2.4, rx * 2.4); x.restore();
+    for (let i = 0; i < rx * 1.3; i++) { const t = rr() * 6.283, d = 0.82 + rr() * 0.16; oval(X + Math.cos(t) * rx * d, Y + Math.sin(t) * ry * d, 1 + rr() * 1.7, 0.8 + rr() * 0.8, i % 2 ? "rgba(214,222,198,0.4)" : "rgba(66,82,70,0.32)"); }
+    shore(1.05, -2.5); x.strokeStyle = "rgba(18,46,50,0.38)"; x.lineWidth = 6; x.stroke(); x.restore();
+    const n = Math.round(rx / 2.9), st = Array.from({ length: n }, (_, i) => { const t = i / n * 6.283 + rr() * 0.2, w = 4 + rr() * 5; return [X + Math.cos(t) * rx * 1.09, Y + Math.sin(t) * ry * 1.13 + 2.5, w, w * (0.75 + rr() * 0.35), ["#8d897e", "#7c7b74", "#9c978a"][i % 3], rr()]; });
+    st.sort((p, q) => p[1] - q[1]).forEach(q => { if (q[5] > 0.86) blades(x, q[0], q[1], 6, 13, ["#4f7a3f", "#6b9648", "#87ad5a"], "s" + q[0], 2); else boulder(x, q[0], q[1], q[2], q[3], q[4]); });
+    anim({ type: "pool", x: X, y: Y, rx: rx * 0.7, ry: ry * 0.6 }); for (const d of [-0.45, 0.1, 0.5]) anim({ type: "steam", x: X + d * rx, y: Y - 3, s: 1.1 + rx / 60 });
   }
   function chimney(a, b, z, h, w = 0.24) { box(a - w, b - w, a + w, b + w, z, z + h, "#a4604a", "#3a2b27"); for (let q = z + 5; q < z + h; q += 5) line([P(a - w, b + w, q), P(a + w, b + w, q), P(a + w, b - w, q)], "rgba(70,34,26,0.5)", 0.9); box(a - w - 0.07, b - w - 0.07, a + w + 0.07, b + w + 0.07, z + h, z + h + 4, "#6d4538", "#2c2220"); smoke(a, b, z + h + 6, 1); }
   function table(a, b, col, umb) {
@@ -1308,16 +1333,17 @@ function drawBuilding(x, id, lv, flip) {
   const big = lv - 2;                                       // 0..3
   if (id === "hall") {
     // the castle: a keep on a stone mound that gains a tier every level
-    const W = [1.3, 1.5, 1.66, 1.78][big], D = W * 1.75, B = F - D;
+    const W = [1.3, 1.45, 1.5, 1.6][big], D = W * 1.75, B = F - D;
     shadow(-W, B, W, F);
-    if (lv >= 4) { const t = (a, b) => block({ x0: a - 0.42, x1: a + 0.42, y0: b - 0.42, y1: b + 0.42, base: base * 0.7, floors: lv - 2, tall: 30, upper: 21, pitch: 26, over: 0.22, shrink: 0.9, gold: lv >= 5 ? 1 : 0, plain: true }); t(-W - 0.2, B + 0.5); }
+    const tower = (x0, y0, fl) => block({ x0, x1: x0 + 0.66, y0, y1: y0 + 0.66, floors: fl, tall: 31, upper: 21, pitch: 25, over: 0.2, shrink: 0.94, gold: lv >= 5 ? 1 : 0, plain: true, stone: "#a5a196" });
+    if (lv >= 4) tower(-W - 1.06, B + 0.3, lv - 2);
     const k = block({ x0: -W, x1: W, y0: B, y1: F, door: true, floors: [2, 3, 3, 4][big], tall: 40, upper: 27, pitch: [40, 42, 44, 46][big], over: 0.3, shrink: 0.79, gold: [0, 1, 1, 2][big], sw: 0.5 + big * 0.05, stone: "#a5a196" });
-    if (lv >= 4) block({ x0: W + 0.2, x1: W + 1.02, y0: -0.35, y1: 0.47, base: base * 0.7, floors: lv - 3, tall: 30, upper: 21, pitch: 26, over: 0.22, shrink: 0.9, gold: lv >= 5 ? 1 : 0, plain: true });
+    if (lv >= 4) tower(W + 0.4, F - 1.3, lv - 3);
     noren(-0.44, 0.44, base + 33, 10); badge(base + 41);
     for (const s of [-1, 1]) lantern(s * 0.78, F + 0.34, base + 26, lampCol, 5);
-    noticeBoard(-1.5, 1.95); flag(-1.05, 1.62, 66 + big * 7, 16, 34 + big * 3, L.cloth); if (lv >= 3) flag(1.05, 1.9, 66 + big * 7, 16, 34 + big * 3, L.cloth);
-    if (lv >= 4) { flag(-1.9, 1.35, 80, 16, 42, "#b53a2c"); flag(1.75, 1.75, 80, 16, 42, "#b53a2c"); } if (lv >= 3) hedge(0.66, 1.42, 1.3, 1.66);
-    if (lv >= 5) for (const s of [-1, 1]) put("lantern", s * 0.82, 2.25, 0.82);
+    noticeBoard(-1.5, 1.95); flag(-1.0, 1.75, 66 + big * 7, 16, 34 + big * 3, L.cloth); if (lv >= 3) flag(1.05, 1.9, 66 + big * 7, 16, 34 + big * 3, L.cloth);
+    if (lv >= 4) { flag(-1.9, 1.35, 80, 16, 42, "#b53a2c"); flag(1.88, 1.6, 80, 16, 42, "#b53a2c"); } if (lv >= 3) hedge(0.95, 1.4, 1.5, 1.64);
+    if (lv >= 5) for (const s of [-1, 1]) put("lantern", s * 0.95, 2.3, 0.82);
   } else if (id === "ramen") {
     // an open-front noodle bar, with a bowl on the roof that keeps getting bigger
     const W = [1.35, 1.5, 1.62, 1.7][big], B = F - [1.9, 2.1, 2.3, 2.4][big]; shadow(-W, B, W, F);
@@ -1335,8 +1361,8 @@ function drawBuilding(x, id, lv, flip) {
   } else if (id === "inn") {
     // a long guest house with balconies, bedding out to air, and a great moon lamp
     const W = [1.45, 1.6, 1.7, 1.75][big], B = F - [1.7, 1.8, 1.9, 1.95][big]; shadow(-W, B, W, F);
-    if (lv >= 4) block({ x0: -W - 0.1, x1: -W + 1.15, y0: B - 0.85, y1: B + 0.2, floors: lv - 1, tall: 40, upper: 28, pitch: 28, over: 0.28, shrink: 0.97, balcony: true });
-    const k = block({ x0: -W, x1: W, y0: B, y1: F, door: true, floors: [2, 2, 3, 3][big], balcony: true, tall: 40, upper: 29, pitch: [34, 32, 34, 34][big], over: 0.32, shrink: 0.97, gold: lv >= 5 ? 1 : 0, after: (q, z, z1, r) => { if (q) { const cs = ["#e8e0cc", "#6f94c4", "#d9695a", "#e2a94a"]; for (let i = 0; i < 4; i++) if ((i + q) % 4) { const a = r.x0 + 0.3 + i * 0.78; pane("y", r.y1 + 0.23, a, a + 0.42, z - 3, z + 9, cs[(i + q) % 4]); } } } });
+    if (lv >= 4) block({ x0: -W + 0.1, x1: -W + 1.2, y0: B - 1.45, y1: B - 0.45, floors: lv - 1, tall: 40, upper: 28, pitch: 28, over: 0.28, shrink: 0.97, balcony: true });
+    const k = block({ x0: -W, x1: W, y0: B, y1: F, door: true, floors: [2, 2, 3, 3][big], balcony: true, tall: 40, upper: 29, pitch: [34, 32, 34, 34][big], over: 0.32, shrink: 0.97, gold: lv >= 5 ? 1 : 0, rail: (q, z, z1, r) => { if (q) { const cs = ["#e8e0cc", "#6f94c4", "#d9695a", "#e2a94a"]; for (let i = 0; i < 4; i++) if ((i + q) % 4) { const a = r.x0 + 0.3 + i * 0.78; quilt(r.y1 + 0.23, a, a + 0.42, z + 9.5, 12.5, cs[(i + q) % 4]); } } } });
     noren(-0.44, 0.44, base + 32, 11); if (lv < 4) badge(base + 42);
     for (const s of [-1, 1]) lantern(s * 0.74, F + 0.34, base + 25, lampCol, 5); if (lv >= 3) for (const s of [-1, 1]) lantern(s * (W - 0.08), F + 0.36, base + 25, lampCol, 5);
     // the washing line
@@ -1362,15 +1388,15 @@ function drawBuilding(x, id, lv, flip) {
     for (let a = -W + 0.06; a <= W; a += (2 * W - 0.12) / 4) { const [X, Y] = P(a, F1 + 0.28, base), g = x.createLinearGradient(X - 4, 0, X + 4, 0); g.addColorStop(0, "#d0553f"); g.addColorStop(1, "#7d2a20"); x.fillStyle = g; x.fillRect(X - 3.6, Y - 38, 7.2, 39); x.fillStyle = "#3a2b28"; x.fillRect(X - 4.4, Y - 3, 8.8, 4); }
     badge(base + 45, F1 + 0.6); for (const s of [-1, 1]) lantern(s * 0.62, F1 + 0.62, base + 27, "#f2c25a", 5);
     if (lv === 2) { dummy(1.25, 1.7); trainingPost(1.95, 1.5); }
-    if (lv >= 3) { ring(0.85, 1.12, 2.25, 2.3); rack(-2.2, 1.55); dummy(-1.05, 1.5); trainingPost(-1.5, 2.15); }
+    if (lv >= 3) { ring(0.85, 1.28, 2.2, 2.42); rack(-2.2, 1.55); dummy(-1.05, 1.5); trainingPost(-1.5, 2.15); }
     if (lv >= 4) { trainingPost(-1.0, 2.25); drum(2.45, 0.35, 12); }
-    if (lv >= 4) { flag(-1.95, 2.45, 78, 17, 44, L.cloth); flag(0.72, 2.5, 78, 17, 44, L.cloth); }
+    if (lv >= 4) { flag(-1.95, 2.45, 78, 17, 44, L.cloth); flag(2.5, 1.25, 78, 17, 44, L.cloth); }
     if (lv >= 4) { const a = P(-0.72, 2.38), b = P(0.72, 2.38); for (const u of [a, b]) { x.fillStyle = "#c2432f"; x.fillRect(u[0] - 4, u[1] - 62, 8, 62); x.fillStyle = "#3a2b28"; x.fillRect(u[0] - 5, u[1] - 6, 10, 7); } const m = (e, h, w, c) => line([[a[0] - e * 1, a[1] - h - e * 0.5], [b[0] + e, b[1] - h + e * 0.5]], c, w); m(3, 46, 5, "#b23b29"); m(12, 62, 7, "#c94a35"); m(15, 67, 5, "#3b3338"); }
   } else if (id === "library") {
     // a tall book tower that ends in an observatory
     const W = [1.05, 1.1, 1.18, 1.25][big], B = F - W * 2, fl = [2, 3, 3, 3][big]; shadow(-W, B, W, F);
-    if (lv >= 4) block({ x0: W - 0.1, x1: W + 1.05, y0: B + 0.2, y1: F - 0.35, floors: 1, tall: 40, gable: "x", pitch: 26, over: 0.22, win: "books" });
     const k = block({ x0: -W, x1: W, y0: B, y1: F, door: true, floors: fl, tall: 46, upper: 34, gable: "y", pitch: 46, over: 0.24, shrink: 0.88, win: "books", roofless: lv >= 5 });
+    if (lv >= 4) block({ x0: W, x1: W + 1.0, y0: B + 0.45, y1: F - 0.5, join: true, floors: 1, tall: 34, gable: "x", pitch: 22, over: 0.2, win: "books" });
     if (lv >= 5) { const { x0, x1, y0, y1, cx, cy, top } = k; box(x0 - 0.18, y0 - 0.18, x1 + 0.18, y1 + 0.18, top, top + 7, "#6d5a4a", "#a89880"); for (let i = 0; i < 6; i++) { line([P(x0 - 0.18 + i * (x1 - x0 + 0.36) / 5, y1 + 0.18, top + 7), P(x0 - 0.18 + i * (x1 - x0 + 0.36) / 5, y1 + 0.18, top + 16)], "#e8bb4a", 1.8); line([P(x1 + 0.18, y0 - 0.18 + i * (y1 - y0 + 0.36) / 5, top + 7), P(x1 + 0.18, y0 - 0.18 + i * (y1 - y0 + 0.36) / 5, top + 16)], "#e8bb4a", 1.8); } dome(cx, cy, top + 8, 31); line([P(x0 - 0.18, y1 + 0.18, top + 16), P(x1 + 0.18, y1 + 0.18, top + 16), P(x1 + 0.18, y0 - 0.18, top + 16)], "#e8bb4a", 2); }
     noren(-0.44, 0.44, base + 33, 10); badge(base + 45); for (const s of [-1, 1]) lantern(s * 0.74, F + 0.34, base + 26, "#f2c25a", 4.8);
     // the bookstall outside, and somewhere to sit with what you bought
@@ -1382,13 +1408,19 @@ function drawBuilding(x, id, lv, flip) {
     if (lv >= 3) fence(W + 0.2, B - 0.05, 2.55, B - 0.05, 26); if (lv >= 4) fence(-2.35, 1.25, -2.35, 2.4, 22);
     chimney(-W * 0.6 + off, B + 0.45, base + 60, [16, 34, 50, 60][big] + (lv >= 4 ? 30 : 0), 0.22);
     const k = block({ x0: -W + off, x1: W + off, y0: B, y1: F1, door: true, floors: lv >= 4 ? 2 : 1, tall: 42, upper: 29, gable: "x", pitch: [36, 38, 36, 36][big], over: 0.32, shrink: 0.86, gold: lv >= 5 ? 1 : 0 });
-    // the curved porch over the door
-    { const z = base + 40, y = F1 + 0.62; for (const s of [-1, 1]) line([P(s * 0.6, y, 0), P(s * 0.6, y, z - 3)], L.trim, 4); const c = []; for (let i = 0; i <= 14; i++) { const u = i / 7 - 1; c.push([u * 0.85, z + 9 * Math.cos(u * 2.6) + 3 * u * u]); } poly([...c.map(([a, h]) => P(a, y + 0.1, h)), ...[...c].reverse().map(([a, h]) => P(a, F1, h))], darker(L.roof, 0.1)); line(c.map(([a, h]) => P(a, y + 0.1, h)), darker(L.roof, 0.35), 6); line(c.map(([a, h]) => P(a, y + 0.1, h + 1)), lighter(L.roof, 0.2), 2.6); badge(z - 1, y + 0.12); }
-    noren(-0.44, 0.44, base + 31, 13, F1 + 0.05); for (const s of [-1, 1]) lantern(s * 0.86, F1 + 0.5, base + 24, "#f2c25a", 4.8);
+    // a small tiled porch on two posts, the badge hung in its gable
+    noren(-0.44, 0.44, base + 30, 12, F1 + 0.06);
+    { const z = base + 33, y = F1 + 0.66, w = 0.76; for (const q of [-1, 1]) { const u = P(q * (w - 0.08), y, 0); box(q * (w - 0.08) - 0.09, y - 0.09, q * (w - 0.08) + 0.09, y + 0.09, 0, 4, "#a9a496"); x.fillStyle = L.trim; x.fillRect(u[0] - 2.4, u[1] - z, 4.8, z - 3); x.fillStyle = "rgba(255,240,214,0.18)"; x.fillRect(u[0] - 2.4, u[1] - z, 1.4, z - 3); }
+      pane("y", y + 0.05, -w, w, z - 5, z, L.trim); roof([-w - 0.16, F1 - 0.02, w + 0.16, y + 0.2], [0, F1 - 0.02, 0, y + 0.2], z - 1, 24, L.roof, { trim: L.trim, wall: L.wall, gable: "y", lift: 0, gold: lv >= 5 ? 1 : 0 });
+      sign("y", 0, y + 0.22, z + 8, (c) => { const r = 8.4; c.beginPath(); c.arc(0, 0, r + 1.8, 0, 7); c.fillStyle = lv >= 5 ? "#e8bb4a" : darker(L.trim, 0.1); c.fill(); c.beginPath(); c.arc(0, 0, r, 0, 7); c.fillStyle = L.cloth; c.fill(); crest(c, id, r); }); }
+    for (const s of [-1, 1]) lantern(s * 0.98, F1 + 0.5, base + 24, "#f2c25a", 4.8);
     if (lv === 2) { spring(1.55, 1.35, 27, 14); tub(-1.35, 1.75, 14); }
     if (lv === 3) { spring(1.85, 0.75, 36, 19); tub(-1.45, 1.75, 15); put("tree-5", 2.35, -0.6, 0.7); }
-    if (lv >= 4) { spring(1.9, 0.6, 42, 23); spring(-1.45, 1.85, 29, 14); put("tree-5", 2.45, -0.75, 0.8); put("bush", 0.95, 1.95, 0.62); }
-    if (lv >= 5) { const [X, Y] = P(2.15, -0.45); for (const q of [[X - 2, Y - 6, 24, 50], [X - 21, Y + 4, 15, 26], [X + 17, Y + 5, 15, 24]]) stoneAt(...q, "#7f7c73"); anim({ type: "falls", x: X - 2, y: Y - 48, w: 13, h: 52 }); put("lantern", 1.0, 2.2, 0.72); put("tree-2", -2.2, 0.75, 0.6); }
+    // the waterfall rock stands behind the pool, so the water laps over its foot
+    const fall = lv >= 5 ? P(2.0, -0.32) : null;
+    if (fall) { const [X, Y] = fall; for (const q of [[X + 13, Y - 6, 17, 42, "#75736c"], [X - 12, Y - 3, 11, 34, "#7f7c73"], [X, Y - 2, 13, 47, "#8a867b"], [X + 25, Y + 4, 11, 21, "#85827a"]]) boulder(x, ...q); leaves(X - 13, Y - 36, 8, 5, GREEN, 36); leaves(X + 17, Y - 47, 8, 5, GREEN, 36); }
+    if (lv >= 4) { spring(1.9, 0.6, 42, 23); if (fall) anim({ type: "falls", x: fall[0] - 1, y: fall[1] - 47, w: 11, h: 54 }); spring(-1.45, 1.85, 29, 14); put("tree-5", 2.45, -0.75, 0.8); put("bush", 0.95, 1.95, 0.62); }
+    if (lv >= 5) { put("lantern", 1.0, 2.2, 0.72); put("tree-2", -2.2, 0.75, 0.6); }
   }
   x.restore();
 }
@@ -1402,17 +1434,20 @@ function drawAnims(x, list, t, X0 = 0, Y0 = 0) {
       const up = o.type === "smoke", N = up ? 6 : 4, H = (up ? 62 : 30) * o.s, col = up ? (night ? "170,170,190" : "214,208,204") : (night ? "206,214,230" : "255,255,255");
       for (let i = 0; i < N; i++) { const p = (t * (up ? 0.16 : 0.26) + i / N + n * 0.37) % 1, r = (up ? 3.5 + p * 11 : 2.4 + p * 7) * o.s; const X1 = X + Math.sin(t * 0.9 + i * 2 + n) * 4 * p * o.s + (up ? p * 16 : 0), Y1 = Y - p * H; x.globalAlpha = Math.sin(p * Math.PI) * (up ? 0.34 : 0.42); x.drawImage(glowPic("puff" + col, 32, g => { const q = g.createRadialGradient(0, 0, 0, 0, 0, 16); q.addColorStop(0, `rgba(${col},0.95)`); q.addColorStop(1, `rgba(${col},0)`); g.fillStyle = q; g.fillRect(-16, -16, 32, 32); }), X1 - r, Y1 - r, r * 2, r * 2); } x.globalAlpha = 1;
     } else if (o.type === "flag" || o.type === "cloth") {
-      const c = night ? mixHex(o.col, "#2a2a4a", 0.32) : o.col, N = 7, sl = o.slope || 0, wv = (i, e) => Math.sin(t * 2.1 - i * 0.75 + n) * (o.type === "flag" ? 0.5 * i : 0.35 * i) * (e ? 1 : 0.8);
-      const a = [], b = []; for (let i = 0; i <= N; i++) { const y = Y + o.h * i / N; a.push([X + wv(i, 0), y]); b.push([X + o.w + wv(i, 1), y + o.w * sl]); }
-      x.beginPath(); a.forEach((q, i) => i ? x.lineTo(...q) : x.moveTo(...q)); [...b].reverse().forEach(q => x.lineTo(...q)); x.closePath(); x.fillStyle = c; x.fill(); x.strokeStyle = "rgba(20,12,16,0.35)"; x.lineWidth = 0.8; x.stroke();
-      x.beginPath(); a.forEach((q, i) => { const e = b[i], k = 0.62, u = [q[0] + (e[0] - q[0]) * k, q[1] + (e[1] - q[1]) * k]; i ? x.lineTo(...u) : x.moveTo(...u); }); [...b].reverse().forEach(q => x.lineTo(...q)); x.closePath(); x.fillStyle = "rgba(20,10,20,0.14)"; x.fill();
-      if (o.type === "flag") { const m = 3, q = a[m], e = b[m], r = Math.min(6.5, Math.abs(o.w) * 0.4); x.save(); x.translate((q[0] + e[0]) / 2, q[1] + 1); if (night) x.globalAlpha = 0.8; crest(x, o.id, r); x.restore(); }
+      const c = night ? mixHex(o.col, "#2a2a4a", 0.26) : o.col, N = 12, sl = o.slope || 0, amp = o.type === "flag" ? 0.3 : 0.2, ph = (i) => t * 2.1 - i * 0.62 + n, off = (i, u) => Math.sin(ph(i) - u * 0.5) * amp * i, pt = (i, u) => [X + o.w * u + off(i, u), Y + o.h * i / N + o.w * u * sl + Math.sin(ph(i)) * 0.25 * i * 0.2 + (i === N ? Math.sin(u * 5 + n) * 0.6 : 0)];
+      const g = x.createLinearGradient(0, Y, 0, Y + o.h); for (let k = 0; k <= 16; k++) { const i = k / 16 * N, sh = Math.cos(ph(i) - 0.7) * Math.min(1, i / 3 + 0.25) * 0.2; g.addColorStop(k / 16, sh > 0 ? lighter(c, sh * 0.8) : darker(c, -sh * 1.5)); }
+      x.beginPath(); for (let i = 0; i <= N; i++) i ? x.lineTo(...pt(i, 0)) : x.moveTo(...pt(0, 0)); x.lineTo(...pt(N, 0.5)); for (let i = N; i >= 0; i--) x.lineTo(...pt(i, 1)); x.closePath(); x.fillStyle = g; x.fill();
+      x.strokeStyle = "rgba(24,14,18,0.4)"; x.lineWidth = 0.8; x.beginPath(); for (let i = 0; i <= N; i++) i ? x.lineTo(...pt(i, 0)) : x.moveTo(...pt(0, 0)); x.lineTo(...pt(N, 0.5)); for (let i = N; i >= 0; i--) x.lineTo(...pt(i, 1)); x.stroke();
+      if (o.type === "flag") { for (const u of [0.12, 0.88]) { x.beginPath(); for (let i = 0; i <= N; i++) i ? x.lineTo(...pt(i, u)) : x.moveTo(...pt(0, u)); x.strokeStyle = "rgba(255,244,220,0.35)"; x.lineWidth = 0.8; x.stroke(); } const q = pt(4.6, 0.5); x.save(); x.translate(...q); if (night) x.globalAlpha = 0.8; crest(x, o.id, Math.min(6, Math.abs(o.w) * 0.36)); x.restore(); }
+      else { x.fillStyle = "#6b4a33"; for (const u of [0.12, 0.88]) { const q = pt(0, u); x.fillRect(q[0] - 0.8, q[1] - 1.8, 1.6, 3.6); } }
     } else if (o.type === "pool") {
-      for (let i = 0; i < 3; i++) { const p = (t * 0.22 + i / 3 + n * 0.21) % 1, a = rnd(n, i + Math.floor(t * 0.22 + i / 3 + n * 0.21) * 3, "pl") * 6.28; x.beginPath(); x.ellipse(X + Math.cos(a) * o.rx * 0.4, Y + Math.sin(a) * o.ry * 0.35, 2 + p * 13, 1 + p * 6, 0, 0, 7); x.strokeStyle = `rgba(226,246,248,${0.5 * (1 - p)})`; x.lineWidth = 1.1; x.stroke(); }
+      const u = t / 7 + n * 0.41, k = Math.floor(u), p = (u - k) * 2.2; if (p < 1) { const a = rnd(n, k, "pl") * 6.28; for (const d of [0, 0.25]) if (p > d) { x.beginPath(); x.ellipse(X + Math.cos(a) * o.rx * 0.4, Y + Math.sin(a) * o.ry * 0.35, (p - d) * 13, (p - d) * 5.6, 0, 0, 7); x.strokeStyle = `rgba(226,246,248,${0.42 * (1 - p)})`; x.lineWidth = 1; x.stroke(); } }
     } else if (o.type === "falls") {
-      const g = x.createLinearGradient(0, Y, 0, Y + o.h); g.addColorStop(0, night ? "rgba(150,196,216,0.9)" : "rgba(206,236,240,0.95)"); g.addColorStop(1, night ? "rgba(120,170,196,0.7)" : "rgba(170,216,224,0.85)"); x.fillStyle = g; x.beginPath(); x.moveTo(X - o.w * 0.36, Y); x.lineTo(X + o.w * 0.36, Y); x.lineTo(X + o.w * 0.6, Y + o.h); x.lineTo(X - o.w * 0.6, Y + o.h); x.fill();
-      for (let i = 0; i < 9; i++) { const p = (t * 0.9 + i * 0.113) % 1, a = X + (((i * 37) % 11) / 11 - 0.5) * o.w; x.beginPath(); x.moveTo(a, Y + p * o.h * 0.85); x.lineTo(a, Y + p * o.h * 0.85 + 6); x.strokeStyle = "rgba(255,255,255,0.65)"; x.lineWidth = 1.1; x.stroke(); }
-      for (let i = 0; i < 5; i++) { const p = (t * 0.8 + i / 5) % 1; x.beginPath(); x.ellipse(X + (i - 2) * 4, Y + o.h - p * 4, 2 + p * 5, 1.5 + p * 2.5, 0, 0, 7); x.fillStyle = `rgba(255,255,255,${0.45 * (1 - p)})`; x.fill(); }
+      // water slipping over the lip and spreading as it drops
+      const w = night ? "168,206,226" : "226,242,244", edge = (d, q) => X + d * o.w * (0.3 + 0.26 * q) + Math.sin(q * 7 + d * 2) * 0.7 + Math.sin(t * 3 + q * 9) * 0.35;
+      for (const [k, a] of [[1.15, 0.28], [0.95, 0.42], [0.6, 0.5]]) { const g = x.createLinearGradient(0, Y, 0, Y + o.h); g.addColorStop(0, `rgba(${w},${a})`); g.addColorStop(0.75, `rgba(${w},${a * 0.8})`); g.addColorStop(1, `rgba(${w},${a * 0.4})`); x.fillStyle = g; x.beginPath(); for (let i = 0; i <= 8; i++) x.lineTo(edge(-k, i / 8), Y + o.h * i / 8); for (let i = 8; i >= 0; i--) x.lineTo(edge(k, i / 8), Y + o.h * i / 8); x.closePath(); x.fill(); }
+      for (let i = 0; i < 16; i++) { const p = (t * (0.7 + (i % 5) * 0.07) + i * 0.137) % 1, d = ((i * 37) % 16) / 8 - 1; x.beginPath(); x.moveTo(edge(d * 0.9, p * 0.86), Y + p * o.h * 0.86); x.lineTo(edge(d * 0.9, p * 0.86 + 0.13), Y + (p * 0.86 + 0.13) * o.h); x.strokeStyle = `rgba(255,255,255,${0.5 * Math.sin(p * 3.14)})`; x.lineWidth = 0.9; x.lineCap = "round"; x.stroke(); }
+      for (let i = 0; i < 7; i++) { const p = (t * 0.7 + i / 7) % 1; x.beginPath(); x.ellipse(X + (i - 3) * 3.6, Y + o.h - p * 3, 2 + p * 5, 1.2 + p * 2.2, 0, 0, 7); x.fillStyle = `rgba(${w},${0.4 * (1 - p)})`; x.fill(); }
     }
   });
 }
@@ -1496,16 +1531,13 @@ const TINTS = {
   night: { all: [0.70, 0.70, 0.82], blossom: [0.93, 0.85, 0.91], people: [0.80, 0.77, 0.86], fade: 0.2 },
   day:   { all: [0.95, 0.92, 0.88], blossom: [1.0, 0.97, 0.97], people: [0.97, 0.95, 0.92], fade: 0.2 },
 };
-// Which parts of a building's picture are clear glass or open doorway, after
-// everything in front (lanterns, posts, planks) has been drawn. People inside
-// are shown through exactly these pixels. Half size, to save memory.
-const GLASS = ["#ffe9b0", "#ffe3a4", "#fbe7b4", "#54381f"].flatMap(c => [c, darker(c, 0.24)]).map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)));
-function glassMask(x, cv, ox, oy) {
-  const d = x.getImageData(0, 0, cv.width, cv.height).data, w = cv.width >> 1, h = cv.height >> 1, m = document.createElement("canvas"); m.width = w; m.height = h;
-  const g = m.getContext("2d"), im = g.createImageData(w, h), q = im.data;
-  for (let Y = 0; Y < h; Y++) for (let X = 0; X < w; X++) { const i = (Y * 2 * cv.width + X * 2) * 4; if (d[i + 3] < 250) continue; for (const c of GLASS) if (Math.abs(d[i] - c[0]) + Math.abs(d[i + 1] - c[1]) + Math.abs(d[i + 2] - c[2]) < 30) { q[(Y * w + X) * 4 + 3] = 255; break; } }
-  g.putImageData(im, 0, 0); g.globalCompositeOperation = "destination-in"; const s = ART_SCALE / 2; g.setTransform(s * x.room.sx, 0, 0, s, ox * s, oy * s);
-  g.beginPath(); for (const p of x.wins) { p.forEach((v, i) => i ? g.lineTo(...v) : g.moveTo(...v)); g.closePath(); } g.fill(); return m;
+// Which pixels of a building are glass or open doorway, once everything in front
+// of them has been drawn. Two masks: the front wall's and the side wall's.
+function glassMask(big, kind, draw) {
+  const [bw, bh, ox, oy] = ART_BOX[kind], S = ART_SCALE / 2, w = Math.round(bw * S), h = Math.round(bh * S), t = document.createElement("canvas"); t.width = w; t.height = h;
+  const g = t.getContext("2d", { willReadFrequently: true }); g.scale(S, S); g.translate(ox, oy); g.lights = null; g.anims = null; g.marking = true; draw(g);
+  const d = g.getImageData(0, 0, w, h).data;
+  return [0, 1].map(side => { const m = document.createElement("canvas"); m.width = w; m.height = h; const c = m.getContext("2d"), im = c.createImageData(w, h); let any = false; for (let i = 0; i < d.length; i += 4) { const on = d[i + 3] > 250 && d[i + 2] > 170 && (side ? d[i] < 60 && d[i + 1] > 170 : d[i] > 170 && d[i + 1] < 60); if (on) { im.data[i + 3] = 255; any = true; } } c.putImageData(im, 0, 0); return any ? m : null; });
 }
 function toDusk(cv, k, tint, lights, strict) {
   const x = cv.getContext("2d"), im = x.getImageData(0, 0, cv.width, cv.height), d = im.data;
@@ -1546,8 +1578,8 @@ function paintArt(kind, draw, k = 1, name = "") {
   const [w, h, ox, oy] = ART_BOX[kind], cv = document.createElement("canvas");
   cv.width = w * ART_SCALE; cv.height = h * ART_SCALE;
   const x = cv.getContext("2d"); x.scale(ART_SCALE, ART_SCALE); x.translate(ox, oy);
-  const lit = SKY === "night" && (kind === "b" || LIT_THINGS.has(name)); x.lights = lit ? [] : null; x.wins = []; x.anims = []; x.room = null; draw(x);
-  const glass = x.room ? glassMask(x, cv, ox, oy) : null;
+  const lit = SKY === "night" && (kind === "b" || LIT_THINGS.has(name)); x.lights = lit ? [] : null; x.anims = []; x.room = null; x.marking = false; draw(x);
+  const glass = x.room ? glassMask(cv, kind, draw) : null;
   toDusk(cv, k, TINTS[SKY][name === "tree-2" ? "blossom" : "all"], lit ? x.lights : null, kind === "b");
   // measure what was actually drawn, for taps and for trimming
   const d = x.getImageData(0, 0, cv.width, cv.height).data; let l = cv.width, r = 0, t = cv.height, b = 0;
@@ -1914,6 +1946,7 @@ const inPond = (X, Y) => { const a = (X - wx(POND.c, POND.r)) / 128, b = (Y - wy
 const PADDIES = [[-2.75, -2.75, "green"], [0.1, -2.75, "young"], [-2.75, 0.1, "gold"], [0.1, 0.1, "green"]];
 const PADDY = 2.6;
 const MILL = { c: 35.15, r: 27.15 };
+const RACE = [0.84, 1.24];           // the water channel in front of it, from its middle
 
 const MAP_LAYOUT = (() => {
   // tiles under each building and its steps
@@ -2074,7 +2107,7 @@ function drawField(x) {
     const step = kind === "young" ? 0.26 : 0.125, tuft = [];
     for (let i = step / 2 + 0.05; i < n - 0.05; i += step) for (let j = 0.1; j < n - 0.05; j += kind === "young" ? 0.2 : 0.14) {
       const u = c + i + (rnd(i, j, "ru" + a) - 0.5) * 0.04, v = r + j + (rnd(i, j, "rv" + b) - 0.5) * 0.05;
-      if (Math.max(Math.abs(u - MILL.c), Math.abs(v - MILL.r)) < 1.0) continue;
+      if (Math.max(Math.abs(u - MILL.c), Math.abs(v - MILL.r)) < 1.0 || (u < MILL.c + 1.8 && v > MILL.r + 0.55 && v < MILL.r + 1.5)) continue;
       if (kind === "gold" && i > n * 0.62) continue;                       // this strip has been cut
       tuft.push([...at(u, v, 3), u + v, i, j]);
     }
@@ -2088,6 +2121,10 @@ function drawField(x) {
       for (const j of [0.4, 1.1, 1.8, 2.4]) { const [X, Y] = at(c + n * 0.82, r + j, 3); x.beginPath(); x.ellipse(X + 2, Y + 1, 8, 3.5, 0, 0, 7); x.fillStyle = "rgba(50,38,18,0.35)"; x.fill(); for (let k = -6; k <= 6; k++) { x.beginPath(); x.moveTo(X + k * 1.15, Y + 1 - Math.abs(k) * 0.15); x.quadraticCurveTo(X + k * 0.2, Y - 10, X + k * 0.95, Y - 20 + Math.abs(k) * 0.6); x.strokeStyle = ["#c39c4a", "#d8b660", "#a78340"][(k + 6) % 3]; x.lineWidth = 1.7; x.stroke(); } x.strokeStyle = "#7d5a2c"; x.lineWidth = 2; x.beginPath(); x.moveTo(X - 3, Y - 10); x.lineTo(X + 3, Y - 9.6); x.stroke(); }
     }
   }
+  // the mill race: a stone-lined channel past the wheel, into the first paddy
+  { const r0 = MILL.r + RACE[0], r1 = MILL.r + RACE[1], c0 = C - H, c1 = MILL.c + 1.25;
+    quad(c0, r0 - 0.2, c1, r1 + 0.2, "#6b6250", 6.2); quad(c0, r0, c1, r1, "#4b4537", 6.2); quad(c0, r0 + 0.05, c1 + 0.12, r1, "#2f6f7a", 2.5); quad(c0, r0 + 0.16, c1 + 0.12, r1 - 0.03, "#4b929a", 2.5);
+    raceWall(x, 0); raceWall(x, 1); }
   // the yard round the mill
   { const m = MILL; quad(m.c - 0.95, m.r - 0.95, m.c + 0.95, m.r + 0.95, "#9a8a68", 6.5); for (let i = 0; i < 60; i++) { const [X, Y] = at(m.c + (rnd(i, 1, "my") - 0.5) * 1.8, m.r + (rnd(i, 2, "my") - 0.5) * 1.8, 6.5); x.beginPath(); x.ellipse(X, Y, 1.6, 1, 0, 0, 7); x.fillStyle = i % 2 ? "rgba(120,104,74,0.6)" : "rgba(178,164,128,0.6)"; x.fill(); } }
 }
@@ -2177,45 +2214,64 @@ function drawPond(x, t) {
   }
 }
 // The mill wheel, and wind crossing the rice.
+// The dressed stones along the channel: 0 = the far side, 1 = the near side and both ends.
+function raceWall(x, near, c = (h) => h) {
+  const c0 = FIELD.c - 2.85, c1 = MILL.c + 1.25, r0 = MILL.r + RACE[0], r1 = MILL.r + RACE[1], at = (u, v, z) => [wx(u, v), wy(u, v) - z], poly = (p, f) => { x.beginPath(); p.forEach((q, i) => i ? x.lineTo(...q) : x.moveTo(...q)); x.closePath(); x.fillStyle = c(f); x.fill(); };
+  const stone = (a, r, b, q, i, low) => { const h = 8.4 + rnd(i, near, "rc") * 1.4, col = ["#99958a", "#87847a", "#a6a296"][i % 3]; poly([at(a, q, h), at(b, q, h), at(b, q, low), at(a, q, low)], darker(col, 0.1)); poly([at(b, r, h), at(b, q, h), at(b, q, low), at(b, r, low)], darker(col, 0.28)); poly([at(a, r, h), at(b, r, h), at(b, q, h), at(a, q, h)], lighter(col, 0.16)); };
+  const row = (r, low) => { const w = (c1 - c0) / 13; for (let i = 0; i < 13; i++) stone(c0 + i * w + 0.012, r, c0 + (i + 1) * w - 0.012, r + 0.2, i + near, low); };
+  if (!near) { row(r0 - 0.2, 2.5); return; }
+  stone(c0, r0, c0 + 0.16, r1, 4, 2.5);
+  row(r1, 4);
+  // the far end: a stone lip with a slot the water leaves by
+  stone(c1 - 0.02, r0 - 0.2, c1 + 0.2, r1 + 0.2, 5, 3);
+  poly([at(c1 + 0.2, r0 + 0.02, 7), at(c1 + 0.2, r1 - 0.02, 7), at(c1 + 0.2, r1 - 0.02, 2.5), at(c1 + 0.2, r0 + 0.02, 2.5)], "#2c3433");
+}
 function drawWheel(x, t) {
-  const R = 20, n = 12, X = wx(MILL.c - 0.42, MILL.r + 0.76), Y = wy(MILL.c - 0.42, MILL.r + 0.76) - 21, on = (a, r, d) => [X + Math.cos(a) * r - d * 11, Y + Math.cos(a) * r * 0.5 + Math.sin(a) * r + d * 5.5], c = (h) => skyHex(h), night = SKY === "night";
+  const R = 17, n = 12, mid = (RACE[0] + RACE[1]) / 2, half = 0.13, c0 = MILL.c - 0.3, Z = 6 + R - 5, on = (a, r, d) => { const k = MILL.r + mid - half + d * half * 2; return [wx(c0, k) + Math.cos(a) * r, wy(c0, k) + Math.cos(a) * r * 0.5 + Math.sin(a) * r - Z]; }, c = (h) => skyHex(h), night = SKY === "night", foam = night ? "186,214,230" : "236,247,248";
   const path = (pts) => { x.beginPath(); pts.forEach((p, i) => i ? x.lineTo(...p) : x.moveTo(...p)); }, rim = (d, r, w, col) => { path(Array.from({ length: 41 }, (_, i) => on(i / 40 * 6.283, r, d))); x.strokeStyle = c(col); x.lineWidth = w; x.stroke(); };
-  // water it stands in, and the trough that feeds it from above
-  x.beginPath(); x.ellipse(X - 6, Y + 25, 27, 9, 0.46, 0, 7); x.fillStyle = c("#675d45"); x.fill(); x.beginPath(); x.ellipse(X - 6, Y + 24, 24, 7.4, 0.46, 0, 7); x.fillStyle = c("#3f7f88"); x.fill();
-  const spin = t * 0.45; x.lineCap = "butt"; rim(0, R, 3, "#4a3224"); rim(0, R * 0.68, 1.6, "#4a3224"); for (let i = 0; i < 6; i++) { const a = spin + i * 1.0472; path([on(a, 0, 0), on(a, R, 0)]); x.strokeStyle = c("#4a3224"); x.lineWidth = 2; x.stroke(); }
-  // the paddles, each a board from one rim to the other
-  Array.from({ length: n }, (_, i) => spin + i / n * 6.283).sort((a, b) => Math.sin(a) - Math.sin(b)).forEach(a => { path([on(a, R * 0.7, 0), on(a, R * 1.1, 0), on(a, R * 1.1, 1), on(a, R * 0.7, 1)]); x.closePath(); x.fillStyle = c(Math.sin(a) < 0 ? "#a57a50" : "#6d4a30"); x.fill(); x.strokeStyle = c("#3f2a1d"); x.lineWidth = 0.7; x.stroke(); });
+  const race = (u, v, z = 2.5) => [wx(MILL.c + u, MILL.r + RACE[0] + 0.1 + v * (RACE[1] - RACE[0] - 0.14)), wy(MILL.c + u, MILL.r + RACE[0] + 0.1 + v * (RACE[1] - RACE[0] - 0.14)) - z];
+  // the current, running past
+  x.lineCap = "round"; for (let i = 0; i < 12; i++) { const p = (t * 0.3 + rnd(i, 1, "cu")) % 1, u = -1.85 + p * 2.9, v = 0.1 + rnd(i, 2, "cu") * 0.8; path([race(u, v), race(u + 0.17, v)]); x.strokeStyle = `rgba(${foam},${0.5 * Math.sin(p * 3.14)})`; x.lineWidth = 1; x.stroke(); }
+  // axle out of the wall, back rim and spokes, paddles, then the front rim
+  const wall = [wx(c0, MILL.r + 0.69), wy(c0, MILL.r + 0.69) - Z]; path([wall, on(0, 0, 0)]); x.strokeStyle = c("#3f2a1d"); x.lineWidth = 6; x.lineCap = "butt"; x.stroke();
+  const spin = -t * 0.45; rim(0, R, 3, "#4a3224"); rim(0, R * 0.7, 1.6, "#4a3224"); for (let i = 0; i < 6; i++) { const a = spin + i * 1.0472; path([on(a, 0, 0), on(a, R, 0)]); x.strokeStyle = c("#4a3224"); x.lineWidth = 2; x.stroke(); }
+  Array.from({ length: n }, (_, i) => spin + i / n * 6.283).sort((a, b) => Math.sin(a) - Math.sin(b)).forEach(a => { path([on(a, R * 0.74, 0), on(a, R * 1.12, 0), on(a, R * 1.12, 1), on(a, R * 0.74, 1)]); x.closePath(); x.fillStyle = c(Math.sin(a) < 0 ? "#a57a50" : "#6d4a30"); x.fill(); x.strokeStyle = c("#3f2a1d"); x.lineWidth = 0.7; x.stroke(); });
+  path([on(0, 0, 0), on(0, 0, 1.3)]); x.strokeStyle = c("#4a3224"); x.lineWidth = 5; x.stroke();
   for (let i = 0; i < 6; i++) { const a = spin + i * 1.0472; path([on(a, 0, 1), on(a, R, 1)]); x.strokeStyle = c("#5d3f2b"); x.lineWidth = 3; x.stroke(); x.strokeStyle = c("#98704a"); x.lineWidth = 1.4; x.stroke(); }
-  rim(1, R, 4, "#54392a"); rim(1, R, 2, "#9a7049"); rim(1, R * 0.68, 2.2, "#7a5539"); path([on(0, 0, 0), on(0, 0, 1.25)]); x.strokeStyle = c("#3f2a1d"); x.lineWidth = 6; x.stroke(); x.beginPath(); x.arc(...on(0, 0, 1.2), 3.2, 0, 7); x.fillStyle = c("#8d8f92"); x.fill();
-  const [a, b] = [X - 5, Y - R - 3]; path([[a + 40, b - 1], [a - 1, b - 6], [a - 9, b - 2], [a + 32, b + 6]]); x.closePath(); 
-  // the fall: a thin sheet over the paddles and a little foam below
-  const g = x.createLinearGradient(0, Y - R - 1, 0, Y + 22), w = night ? "170,206,224" : "220,240,244"; g.addColorStop(0, `rgba(${w},0.75)`); g.addColorStop(1, `rgba(${w},0.25)`); x.strokeStyle = g; x.lineWidth = 3; x.lineCap = "round"; x.beginPath(); x.moveTo(X - 3, Y - R - 1); x.quadraticCurveTo(X - R - 12, Y - 14, X - R - 9, Y + 15); x.stroke();
-  for (let i = 0; i < 5; i++) { const p = (t * 0.7 + i / 5) % 1; x.beginPath(); x.ellipse(X - R - 9 + (i - 2) * 3.4, Y + 17 + (i % 2) * 2 - p * 2, 1.4 + p * 3, 0.9 + p * 1.4, 0, 0, 7); x.fillStyle = `rgba(${w},${0.55 * (1 - p)})`; x.fill(); }
-  // the wooden trough
-  const T = (u, d, z) => [X + 34 - u * 34 - d * 11, Y - R - 3 - (1 - u) * 1 + u * -17 * 0 - (1 - u) * -17 + d * 5.5 - z]; x.lineCap = "butt"; for (const [d0, d1, col] of [[0, 0, "#5d3f2b"], [1, 1, "#8f6844"]]) { path([T(0, d0, 0), T(1, d0, 0), T(1, d1, 6), T(0, d1, 6)]); x.closePath(); x.fillStyle = c(col); x.fill(); } path([T(0, 0, 2), T(1, 0, 2), T(1, 1, 2), T(0, 1, 2)]); x.closePath(); x.fillStyle = c("#69a9b3"); x.fill(); path([T(0, 1, 0), T(1, 1, 0), T(1, 1, 6), T(0, 1, 6)]); x.closePath(); x.fillStyle = c("#8f6844"); x.fill(); x.strokeStyle = c("#4a3224"); x.lineWidth = 0.9; x.stroke();
+  rim(1, R, 3.8, "#54392a"); rim(1, R, 1.9, "#9a7049"); rim(1, R * 0.7, 2, "#7a5539"); x.beginPath(); x.arc(...on(0, 0, 1.2), 3, 0, 7); x.fillStyle = c("#8d8f92"); x.fill();
+  // the water closes over the bottom of the wheel, with a little froth where paddles meet it
+  x.save(); path([race(-0.98, 0, 2.5), race(0.4, 0, 2.5), race(0.4, 1.05, 2.5), race(-0.98, 1.05, 2.5)]); x.closePath(); x.clip(); x.fillStyle = night ? "rgba(46,98,118,0.62)" : "rgba(75,146,154,0.62)"; x.fillRect(race(-1, 1)[0] - 20, race(-1, 0)[1] - 20, 120, 90); x.restore();
+  for (let i = 0; i < 9; i++) { const p = (t * 0.6 + i / 9) % 1, q = race(-0.55 + p * 0.75, 0.2 + (i % 3) * 0.3); x.beginPath(); x.ellipse(q[0], q[1], 1.4 + p * 2.6, 0.8 + p * 1.2, 0, 0, 7); x.fillStyle = `rgba(${foam},${0.6 * (1 - p)})`; x.fill(); }
+  raceWall(x, 1, c);
+  // and out through the slot into the paddy
+  { const e = MILL.c + 1.46, q = (v, z, o = 0) => [wx(e + o, MILL.r + RACE[0] + 0.05 + v * 0.3), wy(e + o, MILL.r + RACE[0] + 0.05 + v * 0.3) - z]; path([q(0, 6), q(1, 6), q(1.05, 2, 0.05), q(-0.05, 2, 0.05)]); x.closePath(); x.fillStyle = night ? "#5f93a6" : "#8cc4c8"; x.fill();
+    for (let i = 0; i < 5; i++) { const p = (t * 0.8 + i / 5) % 1, v = (i + 0.5) / 5; path([q(v, 6 - p * 3), q(v, 4.6 - p * 3, 0.03)]); x.strokeStyle = `rgba(${foam},0.8)`; x.lineWidth = 0.8; x.stroke(); const m = q((i * 0.4) % 1, 1.6, 0.05 + p * 0.16); x.beginPath(); x.ellipse(m[0], m[1], 1.2 + p * 3, 0.7 + p * 1.4, 0, 0, 7); x.fillStyle = `rgba(${foam},${0.6 * (1 - p)})`; x.fill(); } }
+  // drips off the rising paddles
+  for (let i = 0; i < 6; i++) { const p = (t * 0.9 + i / 6) % 1, q = on(0.5 - i * 0.14, R * 1.05, (i % 3) / 2); x.beginPath(); x.ellipse(q[0], q[1] + p * p * 14, 0.8, 1.5, 0, 0, 7); x.fillStyle = `rgba(${foam},${0.7 * (1 - p)})`; x.fill(); }
 }
 function drawWind(x, t) {
   const pic = glowPic("wind", 64, g => { const q = g.createRadialGradient(0, 0, 0, 0, 0, 32); q.addColorStop(0, "rgba(255,255,220,0.9)"); q.addColorStop(1, "rgba(255,255,220,0)"); g.fillStyle = q; g.fillRect(-32, -32, 64, 64); });
   PADDIES.forEach(([a, b, kind], i) => { if (kind === "young") return; const c = FIELD.c + a, r = FIELD.r + b, n = PADDY; x.save(); x.beginPath(); [[c, r], [c + n, r], [c + n, r + n], [c, r + n]].forEach(([u, v], j) => j ? x.lineTo(wx(u, v), wy(u, v) - 9) : x.moveTo(wx(u, v), wy(u, v) - 9)); x.closePath(); x.clip(); x.globalAlpha = SKY === "day" ? 0.3 : 0.17; for (const d of [0, 0.5]) { const p = ((t * 0.12 + d + i * 0.2) % 1) * 1.5 - 0.25, X = wx(c + n * p, r + n * 0.5), Y = wy(c + n * p, r + n * 0.5) - 9; x.save(); x.translate(X, Y); x.rotate(-0.46); x.drawImage(pic, -62, -11, 124, 22); x.restore(); } x.restore(); });
 }
 // Whoever is inside a building, walking about. It's the same villager you saw
-// go in: drawn whole, then kept only where there's glass or an open door.
+// go in: drawn whole, then kept only where that wall has glass or an open door.
 let paneCv = null;
 function drawInside(x, e, X, Y, people, t, sprite) {
   if (!e.glass || !e.room) return;
-  const { a, b, c, door, sx } = e.room, L1 = Math.hypot(b[0] - a[0], b[1] - a[1]), L2 = Math.hypot(c[0] - b[0], c[1] - b[1]), turn = L1 / (L1 + L2), Q = 3, S = 46;
+  const { a, b, b2, c, door, side, sx } = e.room, L1 = Math.hypot(b[0] - a[0], b[1] - a[1]), L2 = side ? Math.hypot(c[0] - b2[0], c[1] - b2[1]) : 0, turn = L1 / (L1 + L2), Q = 3, S = 46;
   if (!paneCv) { paneCv = document.createElement("canvas"); paneCv.width = paneCv.height = S * Q; }
-  const g = paneCv.getContext("2d"), spot = (u) => { const [p, q, k] = u < turn ? [a, b, u / turn] : [b, c, (u - turn) / (1 - turn)]; return [(p[0] + (q[0] - p[0]) * k) * sx, p[1] + (q[1] - p[1]) * k]; };
+  const g = paneCv.getContext("2d"), spot = (u) => { const f = u <= turn, [p, q, k] = f ? [a, b, u / turn] : [b2, c, (u - turn) / (1 - turn)]; return [(p[0] + (q[0] - p[0]) * k) * sx, p[1] + (q[1] - p[1]) * k, f ? 0 : 1]; };
   people.forEach(w => {
     if (w.inAt == null) w.inAt = t;
     // stroll to a spot, stand a moment, stroll to the next; the first walk starts at the door
-    const s = (t - w.inAt) / 5 + (w.inAt < 0 ? w.seed : 0), k = Math.floor(s), f = Math.min(1, (s - k) / 0.72), stop = (i) => i <= 0 ? door * turn : 0.04 + 0.92 * rnd(w.id, i, "room"), u0 = stop(k), u1 = stop(k + 1), u = u0 + (u1 - u0) * f, [px, py] = spot(u), n = spot(Math.max(0, Math.min(1, u + Math.sign(u1 - u0) * 0.02))), moving = f < 1;
-    const im = sprite(w, moving ? facing(n[0] - px, n[1] - py) : sx > 0 ? "south-west" : "south-east"); if (!im) return;
+    const s = (t - w.inAt) / 5, k = Math.floor(s), f = Math.min(1, (s - k) / 0.72), stop = (i) => i <= 0 ? door * turn : 0.05 + 0.9 * rnd(w.id, i, "room"), u0 = stop(k), u1 = stop(k + 1), u = u0 + (u1 - u0) * f, [px, py, wall] = spot(u), n = spot(Math.max(0, Math.min(1, u + Math.sign(u1 - u0) * 0.02))), moving = f < 1, mask = e.glass[wall];
+    if (!mask) return;
+    const im = sprite(w, moving ? facing(n[0] - px, n[1] - py) : (wall === 0) === (sx > 0) ? "south-west" : "south-east"); if (!im) return;
     const fr = moving ? Math.floor(t * 8 + w.seed) % im.n : 0;
     g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, S * Q, S * Q); g.imageSmoothingEnabled = false;
-    g.drawImage(im.cv, fr * im.w, 0, im.w, im.h, (S / 2 - im.w * 0.31) * Q, (S - 4 - im.h * 0.62) * Q, im.w * 0.62 * Q, im.h * 0.62 * Q);
+    g.drawImage(im.cv, fr * im.w, 0, im.w, im.h, (S / 2 - im.w * 0.265) * Q, (S - 5 - im.h * 0.53) * Q, im.w * 0.53 * Q, im.h * 0.53 * Q);
     g.globalCompositeOperation = "source-atop"; g.fillStyle = SKY === "night" ? "rgba(255,176,84,0.2)" : "rgba(120,96,70,0.14)"; g.fillRect(0, 0, S * Q, S * Q);       // lamplight on them
-    g.globalCompositeOperation = "destination-in"; g.imageSmoothingEnabled = true; g.setTransform(Q, 0, 0, Q, (S / 2 - px) * Q, (S - 6 - py) * Q); g.drawImage(e.glass, -e.ox, -e.oy, e.w, e.h);
+    g.globalCompositeOperation = "destination-in"; g.imageSmoothingEnabled = true; g.setTransform(Q, 0, 0, Q, (S / 2 - px) * Q, (S - 6 - py) * Q); g.drawImage(mask, -e.ox, -e.oy, e.w, e.h);
     x.drawImage(paneCv, X + px - S / 2, Y + py - S + 6, S, S);
   });
 }
@@ -2337,7 +2393,7 @@ function planRoute(from, to, lvA = 2, lvB = 2) {
   const mid = []; for (let q = e; q; q = prev.get(k(q))) mid.unshift(q);
   // [x, y, how far back it sorts]: in front of the building while on its steps
   const spot = (p, d, z) => { const [c, r] = front(p, d); return [wx(c, r), wy(c, r) - z, Math.max(c + r, p.c + p.r + 1.6)]; };
-  const door = (p, id, lv) => { const h = plinthOf(id, lv), f = FRONT - (id === "dojo" && lv > 1 ? 0.35 : 0); return [spot(p, f + 0.12, h), spot(p, f + 0.3, h), spot(p, f + 0.98, 0)]; };
+  const door = (p, id, lv) => { const h = plinthOf(id, lv), f = FRONT - (id === "dojo" && lv > 1 ? 0.35 : 0); const run = stairRun(h); return [spot(p, f + 0.3, h * 0.9), spot(p, f + 0.24 + run, 2), spot(p, f + 0.4 + run, 0)]; };
   const stops = [...door(A, from, lvA), ...mid.map(([c, r]) => [wx(c, r), wy(c, r), c + r]), ...door(B, to, lvB).reverse()], out = [];
   for (let i = 0; i < stops.length - 1; i++) { const [a, b] = [stops[i], stops[i + 1]], n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 5)); for (let j = 0; j < n; j++) out.push([0, 1, 2].map(q => a[q] + (b[q] - a[q]) * j / n)); }
   out.push(stops[stops.length - 1]);
