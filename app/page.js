@@ -451,6 +451,743 @@ function ledger(data, today) {
     levels: now.levels, hallLv: now.hallLv };
 }
 
+// ── THE OLD MAP ────────────────────────────────────────────────────────────
+// The first map, made from the AI pictures in public/. Kept only so the two can
+// be compared; nothing else uses it. To take it out: delete from here to END OF
+// THE OLD MAP, and the "old" switches in VillageScreen and VillagePreview.
+const OldVillageCanvas = (() => {
+function artCandidates(id, lv) {
+    const b = buildingById(id);
+    const out = [];
+    for (const name of b.art) {
+      out.push(`/${name}-${lv}.png`);
+      for (let l = lv - 1; l >= 0; l--) out.push(`/${name}-${l}.png`);
+      if (lv === 0) out.push(`/${name}-1.png`);
+    }
+    return out;
+  }
+  const RUIN_FILTER = "grayscale(0.55) sepia(0.35) brightness(0.72) contrast(0.95)";
+  const isBorrowedRuin = (src, lv) => lv === 0 && !/-0\.png$/.test(src);
+  const artMissing = new Set();
+  const GRID = 42;                    // tiles along each side
+  const TW2 = 32, TH2 = 16;           // half a tile, in pixels
+  const PLOT = 5;                     // every building sits on 5 x 5 tiles, room to grow
+  const MAP_PLOTS = {
+    hall:    { c: 10, r: 10 },
+    inn:     { c: 20, r: 6  },
+    dojo:    { c: 6,  r: 20 },
+    library: { c: 30, r: 12 },
+    ramen:   { c: 12, r: 30 },
+    bath:    { c: 33, r: 24 },
+    clinic:  { c: 24, r: 33 },
+  };
+  const HUB = { c: 21, r: 21 };
+  const GATE = { c: 21 };                // where the road leaves through the front wall        // the village square every path meets at
+  const doorOf = (p) => ({ c: p.c + 2, r: p.r + PLOT + 1 });
+  
+  const EXT = 3;
+  const WORLD_H = 1900;                 // the field plus a thin band of trees
+  const ORIGIN_X = (GRID + 2 * EXT) * TW2, ORIGIN_Y = WORLD_H / 2 - GRID * TH2;
+  const wx = (c, r) => ORIGIN_X + (c - r) * TW2;
+  const wy = (c, r) => ORIGIN_Y + (c + r) * TH2;
+  const WORLD_W = (GRID + 2 * EXT) * TW2 * 2;
+  const VIEW_BOX = { x0: wx(0, GRID) - 110, x1: wx(GRID, 0) + 110, y0: wy(0, 0) - 120, y1: wy(GRID, GRID) + 110 };
+  const FOREST_FILL = "#5b9440";
+  
+  function rnd(a, b, salt) { return roll(`${a},${b},${salt}`); }
+  
+  function footprintSet() {
+    const s = new Set();
+    for (const p of Object.values(MAP_PLOTS))
+      for (let c = p.c; c < p.c + PLOT; c++) for (let r = p.r; r < p.r + PLOT; r++) s.add(c + "," + r);
+    return s;
+  }
+  function hiddenSet() {
+    const s = new Set();
+    for (const p of Object.values(MAP_PLOTS)) {
+      const bx = wx(p.c + PLOT / 2, p.r + PLOT / 2), by = wy(p.c + PLOT, p.r + PLOT);
+      for (let c = p.c - 10; c < p.c + PLOT; c++) for (let r = p.r - 10; r < p.r + PLOT; r++) {
+        const X = wx(c + 0.5, r + 0.5), Y = wy(c + 0.5, r + 0.5);
+        if (Math.abs(X - bx) < 175 && Y < by - 6 && Y > by - 300) s.add(c + "," + r);
+      }
+    }
+    return s;
+  }
+  function walkPath(a, b, blocked, hidden) {
+    const key = (c, r) => c + "," + r;
+    const dist = new Map([[key(a.c, a.r), 0]]), prev = new Map();
+    const open = [{ ...a, d: 0 }];
+    while (open.length) {
+      open.sort((x, y) => x.d - y.d);
+      const t = open.shift();
+      if (t.c === b.c && t.r === b.r) break;
+      for (const [dc, dr] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+        const n = { c: t.c + dc, r: t.r + dr };
+        if (n.c < 2 || n.r < 2 || n.c >= GRID - 2 || n.r >= GRID - 2) continue;
+        const k = key(n.c, n.r);
+        if (blocked.has(k)) continue;
+        const nd = t.d + 1 + (hidden.has(k) ? 40 : 0);
+        if (dist.has(k) && dist.get(k) <= nd) continue;
+        dist.set(k, nd); prev.set(k, t); open.push({ ...n, d: nd });
+      }
+    }
+    const out = [];
+    for (let t = b; t; t = prev.get(key(t.c, t.r))) { out.unshift({ c: t.c, r: t.r }); if (t.c === a.c && t.r === a.r) break; }
+    return out[0] && out[0].c === a.c && out[0].r === a.r ? out : [a, b];
+  }
+  
+  const TREE_MIX = (x) => x < 0.72 ? "tree-4" : x < 0.82 ? "tree-2" : "bush";
+  const MAP_LAYOUT = (() => {
+    const blocked = footprintSet(), hidden = hiddenSet();
+    const routes = {};
+    const pathSet = new Set();
+    for (let c = HUB.c - 1; c <= HUB.c + 1; c++) for (let r = HUB.r - 1; r <= HUB.r + 1; r++) pathSet.add(c + "," + r);
+    for (let r = HUB.r; r < GRID + EXT + 2; r++) { pathSet.add(GATE.c + "," + r); pathSet.add((GATE.c + 1) + "," + r); }
+    for (const [id, p] of Object.entries(MAP_PLOTS)) {
+      routes[id] = walkPath(doorOf(p), HUB, blocked, hidden);
+      routes[id].forEach(t => pathSet.add(t.c + "," + t.r));
+    }
+    const props = [];     // everything in the field is a decoration you can remove (see starterDecor)
+    return { routes, pathSet, props, blocked, hidden };
+  })();
+  
+  function starterDecor() {
+    const taken = new Set([...MAP_LAYOUT.blocked, ...MAP_LAYOUT.pathSet]);
+    const out = [];
+    let n = 0;
+    const ok = (c, r) => c >= 1 && r >= 1 && c < GRID - 1 && r < GRID - 1 && !taken.has(c + "," + r);
+    const put = (kind, c, r) => { if (!ok(c, r)) return false; taken.add(c + "," + r); out.push({ id: "s" + (n++), kind, c, r, free: true }); return true; };
+    const roomy = (c, r, d) => { for (let i = -d; i <= d; i++) for (let j = -d; j <= d; j++) if (!ok(c + i, r + j)) return false; return true; };
+    put("lantern", HUB.c - 2, HUB.r - 2); put("lantern", HUB.c + 2, HUB.r - 2);
+    put("lantern", HUB.c - 2, HUB.r + 2); put("lantern", HUB.c + 2, HUB.r + 2);
+    put("bench", HUB.c + 2, HUB.r); put("bench", HUB.c, HUB.r + 2);
+    for (const route of Object.values(MAP_LAYOUT.routes)) {
+      for (let i = 3; i < route.length - 2; i += 6) {
+        const a = route[i], b = route[i + 1] || a;
+        const along = b.c !== a.c;          // walking along c: lamp goes beside it in r
+        const side = (i / 6) % 2 ? 1 : -1;
+        put("street-lamp", a.c + (along ? 0 : side), a.r + (along ? side : 0));
+      }
+    }
+    const pondSpots = [[HUB.c + 7, HUB.r - 2], [HUB.c + 6, HUB.r + 6], [HUB.c - 7, HUB.r - 2], [HUB.c - 6, HUB.r - 6]];
+    for (const [c, r] of pondSpots) {
+      if (roomy(c, r, 2)) {
+        put("pond", c, r);
+        for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) taken.add((c + i) + "," + (r + j));
+        [[1, 1], [-1, 1], [1, -1]].forEach(([i, j]) => taken.add((c + i) + "," + (r + j)));
+        taken.add((c + 1) + "," + r); taken.add(c + "," + (r + 1)); taken.add((c - 1) + "," + r); taken.add(c + "," + (r - 1));
+        out.push({ id: "s" + (n++), kind: "rock", c: c + 3, r: r + 1, free: true });
+        out.push({ id: "s" + (n++), kind: "rock", c: c - 1, r: r + 3, free: true });
+        out.push({ id: "s" + (n++), kind: "flowers-4", c: c - 3, r: r + 1, free: true });
+        break;
+      }
+    }
+    for (const p of Object.values(MAP_PLOTS)) {
+      put("bush", p.c - 1, p.r + 1);
+      put("bush", p.c + PLOT, p.r + 1);
+      put("flowers-" + (1 + ((p.c + p.r) % 4)), p.c + PLOT, p.r + 3);
+    }
+    for (let k = 0; k < 60 && out.filter(o => o.kind.startsWith("tree")).length < 12; k++) {
+      const c = 2 + Math.floor(rnd(k, 0, "gc") * (GRID - 4)), r = 2 + Math.floor(rnd(k, 1, "gr") * (GRID - 4));
+      if (Math.abs(c - HUB.c) + Math.abs(r - HUB.r) < 8) continue;
+      if (c < 3 || r < 3 || c > GRID - 4 || r > GRID - 4) continue;   // keep clear of the wall
+      if (!roomy(c, r, 1)) continue;
+      const size = 1 + Math.floor(rnd(k, 2, "gs") * 2);
+      const spots = [[0, 0], [1, 0], [0, 1], [1, 1], [-1, 0]].slice(0, size);
+      spots.forEach(([i, j], q) => put(rnd(k, q, "pink") < 0.15 ? "tree-2" : "tree-4", c + i, r + j));
+      if (rnd(k, 3, "rk") < 0.35) put("rock", c - 1, r + 1);
+    }
+    return out;
+  }
+  
+  function drawWallArt(x) {
+    const w1 = IMG.get("/wall-1.png"), w2 = IMG.get("/wall-2.png"), wc = IMG.get("/wall-corner.png"), gt = IMG.get("/gate.png");
+    if (!(w1 && w1.ok && w2 && w2.ok)) return false;
+    const tl = (c, r) => ({ x: wx(c, r) - 32, y: wy(c, r) - 22 });
+    const pieces = [];
+    const add = (img, c, r, dx, dy) => { const p = tl(c, r); pieces.push({ img, x: p.x + dx, y: p.y + dy }); };
+    for (let i = 0; i < GRID; i++) {
+      add(w2.img, i, 0, 16, -32);                      // back right edge
+      add(w1.img, 0, i, -16, -32);                     // back left edge
+    }
+    pieces.sort((a, b) => a.y - b.y).forEach(p => x.drawImage(p.img, Math.round(p.x), Math.round(p.y)));
+    const front = [];
+    for (let i = 0; i < GRID; i++) {
+      front.push({ img: w1.img, ...(() => { const p = tl(GRID - 1, i); return { x: p.x + 16, y: p.y - 16 }; })() });   // front right edge
+      if (i === GATE.c || i === GATE.c + 1) continue;                                                                   // the gate goes here
+      front.push({ img: w2.img, ...(() => { const p = tl(i, GRID - 1); return { x: p.x - 16, y: p.y - 16 }; })() });   // front left edge
+    }
+    if (gt && gt.ok) { const p = tl(GATE.c, GRID - 1); front.push({ img: gt.img, x: p.x - 96, y: p.y - 130, gate: true }); }
+    front.sort((a, b) => a.y - b.y).forEach(p => x.drawImage(p.img, Math.round(p.x), Math.round(p.y)));
+    if (wc && wc.ok) for (const [c, r] of [[0, 0], [GRID, 0], [0, GRID], [GRID, GRID]])
+      x.drawImage(wc.img, Math.round(wx(c, r) - 16), Math.round(wy(c, r) - 58));
+    return true;
+  }
+  function drawWall(x) {
+    if (drawWallArt(x)) return;
+    const H = 22, CAP = 6;
+    const seg = (c0, r0, c1, r1) => {
+      const X0 = wx(c0, r0), Y0 = wy(c0, r0), X1 = wx(c1, r1), Y1 = wy(c1, r1);
+      x.fillStyle = "#7d796f";
+      x.beginPath(); x.moveTo(X0, Y0); x.lineTo(X1, Y1); x.lineTo(X1, Y1 - 7); x.lineTo(X0, Y0 - 7); x.closePath(); x.fill();
+      x.fillStyle = "#e9e2d2";
+      x.beginPath(); x.moveTo(X0, Y0 - 7); x.lineTo(X1, Y1 - 7); x.lineTo(X1, Y1 - H); x.lineTo(X0, Y0 - H); x.closePath(); x.fill();
+      x.fillStyle = "#3a3e46";
+      x.beginPath(); x.moveTo(X0 - 2, Y0 - H + 1); x.lineTo(X1 + 2, Y1 - H + 1); x.lineTo(X1 + 2, Y1 - H - CAP); x.lineTo(X0 - 2, Y0 - H - CAP); x.closePath(); x.fill();
+      x.fillStyle = "#555a63";
+      x.fillRect(Math.min(X0, X1), Math.min(Y0, Y1) - H - CAP, 0, 0);
+      x.strokeStyle = "rgba(0,0,0,0.25)"; x.lineWidth = 1;
+      x.beginPath(); x.moveTo(X0, Y0 - 7); x.lineTo(X1, Y1 - 7); x.stroke();
+    };
+    const post = (c, r) => {
+      const X = wx(c, r), Y = wy(c, r);
+      x.fillStyle = "#5b4632"; x.fillRect(X - 3, Y - H - 4, 6, H + 4);
+      x.fillStyle = "#2e3138"; x.fillRect(X - 5, Y - H - CAP - 4, 10, 5);
+    };
+    for (let i = 0; i < GRID; i++) seg(i, 0, i + 1, 0);              // top-right edge
+    for (let i = 0; i < GRID; i++) seg(0, i, 0, i + 1);              // top-left edge
+    for (let i = 0; i <= GRID; i += 3) { post(i, 0); post(0, i); }
+    for (let i = 0; i < GRID; i++) seg(GRID, i, GRID, i + 1);        // bottom-right edge
+    for (let i = 0; i < GRID; i++) {                                 // bottom-left edge, with the gate
+      if (i >= GATE.c - 1 && i <= GATE.c + 2) continue;
+      seg(i, GRID, i + 1, GRID);
+    }
+    for (let i = 0; i <= GRID; i += 3) { post(GRID, i); if (i < GATE.c - 1 || i > GATE.c + 3) post(i, GRID); }
+    const g0 = { X: wx(GATE.c - 1, GRID), Y: wy(GATE.c - 1, GRID) }, g1 = { X: wx(GATE.c + 3, GRID), Y: wy(GATE.c + 3, GRID) };
+    x.fillStyle = "#b8452f";
+    x.fillRect(g0.X - 4, g0.Y - 58, 8, 58); x.fillRect(g1.X - 4, g1.Y - 58, 8, 58);
+    x.strokeStyle = "#b8452f"; x.lineWidth = 7; x.beginPath(); x.moveTo(g0.X - 10, g0.Y - 50); x.lineTo(g1.X + 10, g1.Y - 50); x.stroke();
+    x.strokeStyle = "#2e3138"; x.lineWidth = 6; x.beginPath(); x.moveTo(g0.X - 16, g0.Y - 60); x.lineTo(g1.X + 16, g1.Y - 60); x.stroke();
+  }
+  
+  const FLOWER_COLORS = ["#f7c6d9", "#ffffff", "#ffd75e", "#c9a2f2", "#ff8f8f", "#9fd3ff"];
+  function drawFlowers(x, X, Y, c, r) {
+    const n = 2 + Math.floor(rnd(c, r, "fn") * 4);
+    const col = FLOWER_COLORS[Math.floor(rnd(c, r, "fc") * FLOWER_COLORS.length)];
+    for (let i = 0; i < n; i++) {
+      const fx = Math.round(X + (rnd(c, r, "fx" + i) - 0.5) * 34), fy = Math.round(Y + 16 + (rnd(c, r, "fy" + i) - 0.5) * 16);
+      x.fillStyle = "#3f7a2c"; x.fillRect(fx, fy + 2, 1, 2);
+      x.fillStyle = col; x.fillRect(fx - 1, fy, 3, 2); x.fillRect(fx, fy - 1, 1, 4);
+      x.fillStyle = "#ffe9a0"; x.fillRect(fx, fy, 1, 1);
+    }
+  }
+  function drawTuft(x, X, Y, c, r) {
+    const fx = Math.round(X + (rnd(c, r, "tx") - 0.5) * 30), fy = Math.round(Y + 16 + (rnd(c, r, "ty") - 0.5) * 12);
+    x.fillStyle = "rgba(40,90,30,0.55)";
+    x.fillRect(fx, fy - 3, 1, 4); x.fillRect(fx + 2, fy - 4, 1, 5); x.fillRect(fx + 4, fy - 2, 1, 3);
+  }
+  
+  const IMG = new Map();
+  function getImg(src, onLoad) {
+    let e = IMG.get(src);
+    if (!e) {
+      e = { img: new Image(), ok: false, bad: false, box: null, waits: [] };
+      IMG.set(src, e);
+      e.img.onload = () => {
+        e.ok = true;
+        try {
+          const cv = document.createElement("canvas");
+          cv.width = e.img.width; cv.height = e.img.height;
+          const x = cv.getContext("2d"); x.drawImage(e.img, 0, 0);
+          const d = x.getImageData(0, 0, cv.width, cv.height).data;
+          let l = cv.width, r = -1, t = cv.height, b = -1;
+          for (let y = 0; y < cv.height; y++) for (let xx = 0; xx < cv.width; xx++) {
+            if (d[(y * cv.width + xx) * 4 + 3] > 20) { if (xx < l) l = xx; if (xx > r) r = xx; if (y < t) t = y; if (y > b) b = y; }
+          }
+          e.box = r >= 0 ? { l, r, t, b } : { l: 0, r: cv.width, t: 0, b: cv.height };
+          const m0 = Math.round(l + (r - l) * 0.42), m1 = Math.round(l + (r - l) * 0.62);
+          let by = -1, bxx = (l + r) / 2;
+          for (let xx = m0; xx <= m1; xx++) for (let y = cv.height - 1; y > by; y--) {
+            if (d[(y * cv.width + xx) * 4 + 3] > 20) { if (y > by) { by = y; bxx = xx; } break; }
+          }
+          e.base = by > 0 ? { x: (l + r) / 2 + (bxx - (l + r) / 2) * 0.5, y: by } : null;
+        } catch { e.box = { l: 0, r: e.img.width, t: 0, b: e.img.height }; }
+        e.waits.forEach(f => f()); e.waits = [];
+      };
+      e.img.onerror = () => { e.bad = true; e.waits.forEach(f => f()); e.waits = []; };
+      e.img.src = src;
+    }
+    if (onLoad && !e.ok && !e.bad) e.waits.push(onLoad);
+    return e;
+  }
+  function buildingImg(id, lv, onLoad) {
+    for (const src of artCandidates(id, lv)) {
+      const e = getImg(src, onLoad);
+      if (e.ok) return e;
+      if (!e.bad) return null;          // still loading: wait for it
+    }
+    return null;
+  }
+  
+  function ruinCopy(e) {
+    if (e.ruin) return e.ruin;
+    try {
+      const cv = document.createElement("canvas");
+      cv.width = e.img.width; cv.height = e.img.height;
+      const x = cv.getContext("2d"); x.drawImage(e.img, 0, 0);
+      const im = x.getImageData(0, 0, cv.width, cv.height), d = im.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const g = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+        d[i] = (d[i] * 0.45 + (g * 1.07) * 0.55) * 0.74;
+        d[i + 1] = (d[i + 1] * 0.45 + (g * 0.98) * 0.55) * 0.72;
+        d[i + 2] = (d[i + 2] * 0.45 + (g * 0.85) * 0.55) * 0.68;
+      }
+      x.putImageData(im, 0, 0);
+      e.ruin = cv;
+    } catch { e.ruin = e.img; }
+    return e.ruin;
+  }
+  
+  const DIRS = { "1,0": "south-east", "-1,0": "north-west", "0,1": "south-west", "0,-1": "north-east" };
+  
+  function makeWalker(v, i, built) {
+    return { id: v.id, look: (v.serial % 4) + 1, v, seed: i, route: null, t: 0, wait: 1 + i * 1.3, at: null };
+  }
+  function pickTarget(w, built, k) {
+    const v = w.v;
+    const opts = BUILDINGS.filter(b => b.id === "hall" || built.has(b.id));
+    if (!opts.length) return "hall";
+    const needs = NEEDS.filter(n => built.has(n.home)).sort((a, b) => v.needs[a.id] - v.needs[b.id]);
+    if (needs.length && roll(w.id + k + "n") < 0.5) return needs[0].home;
+    return opts[Math.floor(roll(w.id + k + "o") * opts.length)].id;
+  }
+  function planRoute(from, to) {
+    const a = MAP_LAYOUT.routes[from] || [doorOf(MAP_PLOTS.hall)];
+    const b = MAP_LAYOUT.routes[to] || [doorOf(MAP_PLOTS.hall)];
+    return [...a, ...[...b].reverse().slice(1)];
+  }
+  
+  function tileAt(X, Y) {
+    const u = (X - ORIGIN_X) / TW2, v = (Y - ORIGIN_Y) / TH2;
+    return { c: Math.floor((u + v) / 2), r: Math.floor((v - u) / 2) };
+  }
+  function canPlace(data, c, r) {
+    if (c < 1 || r < 1 || c >= GRID - 1 || r >= GRID - 1) return false;
+    if (MAP_LAYOUT.blocked.has(c + "," + r)) return false;
+    if (decorOf(data).some(d => d.c === c && d.r === r)) return false;
+    if (MAP_LAYOUT.props.some(p => p.c === c && p.r === r)) return false;
+    return true;
+  }
+  
+  function OldCanvas({ data, sim, dk, onOpen, height, mode, onPlace, onPickDecor }) {
+    const ref = useRef(null);
+    const view = useRef({ x: 0, y: 0, z: 0.6, ready: false });
+    const live = useRef({ sim, data, dk, mode });
+    live.current = { sim, data, dk, mode };
+    const hover = useRef(null);
+    const walkers = useRef([]);
+    const groundCache = useRef(null);
+    const [, bump] = useState(0);
+    const hits = useRef([]);
+  
+    useEffect(() => {
+      const healthy = sim.villagers.filter(v => !v.sick).slice(0, 18);
+      const old = new Map(walkers.current.map(w => [w.id, w]));
+      walkers.current = healthy.map((v, i) => { const w = old.get(v.id) || makeWalker(v, i, sim.built); w.v = v; return w; });
+    }, [sim]);
+  
+    useEffect(() => {
+      const cv = ref.current; if (!cv) return;
+      const ctx = cv.getContext("2d");
+      let raf = 0, last = performance.now(), alive = true;
+      const redraw = () => { groundCache.current = null; };
+      ["wall-1", "wall-2", "wall-corner", "gate", "grass-1", "grass-3", "path", "tree-1", "tree-2", "tree-3", "tree-4", "tree-5", "rock", "bush", "lantern",
+        "flowers-1", "flowers-2", "flowers-3", "flowers-4", "grass-tuft"].forEach(n => getImg(`/${n}.png`, redraw));
+      SHOP_ITEMS.forEach(it => getImg(`/${it.id}.png`, redraw));
+      for (let i = 1; i <= 4; i++) for (const d of Object.values(DIRS)) getImg(`/villager-${i}-walk-${d}.png`);
+  
+      const fit = () => {
+        const r = cv.getBoundingClientRect();
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+        if (!view.current.ready) {
+          const zMin = Math.max(r.width / (VIEW_BOX.x1 - VIEW_BOX.x0), r.height / (VIEW_BOX.y1 - VIEW_BOX.y0));
+          const z = Math.max(zMin * 1.08, Math.min(1.1, r.width / (GRID * TW2 * 2 * 0.4)));
+          view.current = { z, x: r.width / 2 - wx(HUB.c - 2, HUB.r - 2) * z, y: r.height / 2 - wy(HUB.c - 2, HUB.r - 2) * z, ready: true };
+        }
+        clampView();
+      };
+      fit();
+      const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
+      if (ro) ro.observe(cv);
+  
+      const drawGround = () => {
+        const g = document.createElement("canvas");
+        g.width = WORLD_W; g.height = WORLD_H;
+        const x = g.getContext("2d");
+        x.imageSmoothingEnabled = false;
+        x.fillStyle = FOREST_FILL; x.fillRect(0, 0, WORLD_W, WORLD_H);
+        const t1 = IMG.get("/grass-1.png"), t3 = IMG.get("/grass-3.png"), tp = IMG.get("/path.png");
+        const span = GRID + 2 * EXT + 40;
+        for (let s = -2 * span; s < 2 * span; s++) {
+          for (let c = -span; c < span; c++) {
+            const r = s - c; if (r < -span || r >= span) continue;
+            const X = wx(c, r), Y = wy(c, r);
+            if (X < -70 || X > WORLD_W + 70 || Y < -40 || Y > WORLD_H + 10) continue;
+            const isPath = MAP_LAYOUT.pathSet.has(c + "," + r);
+            const outside = c < 0 || r < 0 || c >= GRID || r >= GRID;
+            const plain = t3 && t3.ok && rnd(c, r, "g") < 0.82;
+            const t2 = IMG.get("/grass-2.png");
+            void outside; void t2;
+            const e = isPath ? tp : plain ? t3 : t1;
+            if (e && e.ok) x.drawImage(e.img, X - 32, Y - 22);
+            else {
+              x.fillStyle = isPath ? "#c9a777" : ((c + r) % 2 ? "#5d8f3e" : "#57873a");
+              x.beginPath(); x.moveTo(X, Y); x.lineTo(X + TW2, Y + TH2); x.lineTo(X, Y + TH2 * 2); x.lineTo(X - TW2, Y + TH2); x.closePath(); x.fill();
+            }
+          }
+        }
+        const fl = [1, 2, 3, 4].map(i => IMG.get(`/flowers-${i}.png`)), tuft = IMG.get("/grass-tuft.png");
+        for (let c = -EXT - 6; c < GRID + EXT + 6; c++) for (let r = -EXT - 6; r < GRID + EXT + 6; r++) {
+          const k = c + "," + r;
+          if (MAP_LAYOUT.pathSet.has(k) || MAP_LAYOUT.blocked.has(k)) continue;
+          const X = wx(c + 0.5, r + 0.5), Y = wy(c + 0.5, r + 0.5);
+          if (X < 0 || X > WORLD_W || Y < 0 || Y > WORLD_H) continue;
+          const q = rnd(c, r, "fl");
+          const out = c < 0 || r < 0 || c >= GRID || r >= GRID;
+          const yellow = IMG.get("/flowers-3.png");
+          const e = out ? (q < 0.38 ? yellow : q < 0.46 ? tuft : null) : (q < 0.035 ? tuft : null);
+          if (e && e.ok && e.box) { const bx = (e.box.l + e.box.r) / 2; x.drawImage(e.img, X - bx * 0.8, Y + 6 - e.box.b * 0.8, e.img.width * 0.8, e.img.height * 0.8); }
+        }
+        x.save();
+        x.beginPath();
+        x.rect(0, 0, WORLD_W, WORLD_H);
+        x.moveTo(wx(0, 0), wy(0, 0)); x.lineTo(wx(0, GRID), wy(0, GRID)); x.lineTo(wx(GRID, GRID), wy(GRID, GRID)); x.lineTo(wx(GRID, 0), wy(GRID, 0)); x.closePath();
+        x.fillStyle = "rgba(20,40,14,0.0)"; x.fill("evenodd");
+        x.restore();
+        const imgOf = (k) => IMG.get(`/${k}.png`);
+        const inField = (c, r) => c >= 0 && r >= 0 && c < GRID && r < GRID;
+        const drawTrees = (drawingFront) => {
+        const R = GRID + 2 * EXT + 30;
+          for (let s = -2 * R; s < 2 * R; s++) {
+            for (let c = -R; c < R; c++) {
+              const r = s - c; if (r < -R || r >= R) continue;
+              if (inField(c, r)) continue;
+              const X = wx(c + 0.5, r + 0.5), Y = wy(c + 0.5, r + 0.5);
+              if (X < -60 || X > WORLD_W + 60 || Y < -20 || Y > WORLD_H + 140) continue;
+              const dist = Math.max(-c, -r, c - GRID + 1, r - GRID + 1, 0);
+              const density = dist <= 2 ? 0.01 : 0.025;
+              const front = c >= GRID || r >= GRID;
+              if (front !== drawingFront) continue;
+              if (rnd(c, r, "forest") > density) continue;
+              const pick = rnd(c, r, "kind");
+              const kind = TREE_MIX(rnd(c, r, "mix"));
+              const e = imgOf(kind);
+              if (!e || !e.ok || !e.box) continue;
+              const isTree = kind.startsWith("tree");
+              const sc = (isTree ? 1.15 : 0.85) * (0.85 + rnd(c, r, "sz") * 0.3);
+              const bx = (e.box.l + e.box.r) / 2, by = e.box.b;
+              x.drawImage(e.img, X - bx * sc + (rnd(c, r, "jx") - 0.5) * 14, Y + 4 - by * sc, e.img.width * sc, e.img.height * sc);
+            }
+          }
+          };
+        drawTrees(false);
+        drawWall(x);
+        drawTrees(true);
+        groundCache.current = g;
+      };
+  
+      const frame = (now) => {
+        if (!alive) return;
+        const dt = Math.min(0.1, (now - last) / 1000); last = now;
+        const { sim: S, data: D, dk: DK } = live.current;
+        if (!groundCache.current) drawGround();
+        const W = cv.width, H = cv.height, dpr = W / cv.getBoundingClientRect().width || 1;
+        const v = view.current;
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.fillStyle = FOREST_FILL; ctx.fillRect(0, 0, W, H);
+        ctx.setTransform(v.z * dpr, 0, 0, v.z * dpr, v.x * dpr, v.y * dpr);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(groundCache.current, 0, 0);
+  
+        const items = [];
+        const labels = [];
+        const newHits = [];
+        for (const b of BUILDINGS) {
+          const p = MAP_PLOTS[b.id];
+          const lv = b.id === "hall" ? S.ledger.hallLv : S.ledger.levels[b.id];
+          const empty = b.need && !S.built.has(b.id);
+          const e = empty ? null : buildingImg(b.id, lv, () => {});
+          const baseX = wx(p.c + PLOT / 2, p.r + PLOT / 2), baseY = wy(p.c + PLOT - 0.6, p.r + PLOT - 0.6);
+          items.push({ depth: p.c + p.r + PLOT * 2 - 0.5, draw: () => {
+            if (empty) {
+              const q = (c, r) => [wx(c, r), wy(c, r)];
+              const pts = [q(p.c + 0.6, p.r + 0.6), q(p.c + PLOT - 0.6, p.r + 0.6), q(p.c + PLOT - 0.6, p.r + PLOT - 0.6), q(p.c + 0.6, p.r + PLOT - 0.6)];
+              ctx.fillStyle = "rgba(150,112,70,0.55)";
+              ctx.beginPath(); pts.forEach(([X, Y], i) => i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y)); ctx.closePath(); ctx.fill();
+              ctx.setLineDash([6, 5]); ctx.strokeStyle = "rgba(255,240,210,0.65)"; ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]);
+              const sx = baseX, sy = baseY - 40;
+              ctx.fillStyle = "#5a3d22"; ctx.fillRect(sx - 2, sy, 4, 26);
+              ctx.fillStyle = "#a8774a"; roundRect(ctx, sx - 18, sy - 14, 36, 20, 3); ctx.fill();
+              ctx.fillStyle = "#5a3d22"; ctx.font = "900 16px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+              ctx.fillText("+", sx, sy - 3.5); ctx.textAlign = "left";
+              newHits.push({ id: b.id, x0: pts[3][0], x1: pts[1][0], y0: pts[0][1] - 40, y1: pts[2][1], d: p.c + p.r });
+            } else if (e && e.box) {
+              const bx = e.base ? e.base.x : (e.box.l + e.box.r) / 2, by = e.base ? e.base.y : e.box.b;
+              const dx = baseX - bx, dy = baseY - by;
+              const ruin = lv === 0 && !/-0\.png$/.test(e.img.src);
+              ctx.drawImage(ruin ? ruinCopy(e) : e.img, dx, dy);
+              newHits.push({ id: b.id, x0: dx + e.box.l, x1: dx + e.box.r, y0: dy + e.box.t, y1: dy + e.box.b, d: p.c + p.r });
+            } else {
+              newHits.push({ id: b.id, x0: baseX - 64, x1: baseX + 64, y0: baseY - 100, y1: baseY, d: p.c + p.r });
+            }
+            labels.push(() => {
+              const tn = tonightOf(D, b.id, DK, lv);
+              const left = b.need && !empty ? leftToday(D, b.id, DK) : 0;
+              const k = Math.max(1, Math.min(2.2, 0.8 / view.current.z));
+              ctx.save(); ctx.translate(baseX, baseY + 6); ctx.scale(k, k);
+              ctx.textBaseline = "middle";
+              ctx.font = "600 13px Oswald, 'Arial Narrow', ui-sans-serif, sans-serif";
+              const name = (empty ? `Build ${b.name}` : b.name).toUpperCase();
+              const nw = ctx.measureText(name).width;
+              ctx.font = "700 10px 'JetBrains Mono', ui-monospace, monospace";
+              const lvTxt = empty ? "" : `LVL ${lv}`;
+              const lw = lvTxt ? ctx.measureText(lvTxt).width + 12 : 0;
+              const badge = left > 0 ? 18 : 0;
+              const tw = 20 + nw + lw + badge + (badge ? 4 : 0);
+              ctx.fillStyle = "rgba(15,14,12,0.82)";
+              roundRect(ctx, -tw / 2, 0, tw, 22, 11); ctx.fill();
+              ctx.fillStyle = tn ? STATE_COLOR[tn.state] : ACCENT;
+              ctx.beginPath(); ctx.arc(-tw / 2 + 10, 11, 3.5, 0, 7); ctx.fill();
+              ctx.fillStyle = "#f4efe6"; ctx.font = "600 13px Oswald, 'Arial Narrow', ui-sans-serif, sans-serif";
+              ctx.fillText(name, -tw / 2 + 18, 11.5);
+              if (lvTxt) {
+                ctx.fillStyle = "rgba(244,239,230,0.55)"; ctx.font = "700 10px 'JetBrains Mono', ui-monospace, monospace";
+                ctx.fillText(lvTxt, -tw / 2 + 18 + nw + 8, 11.5);
+              }
+              if (badge) {
+                const cx = tw / 2 - 12;
+                ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.arc(cx, 11, 8, 0, 7); ctx.fill();
+                ctx.fillStyle = "#1a1206"; ctx.font = "800 10px 'JetBrains Mono', ui-monospace, monospace"; ctx.textAlign = "center";
+                ctx.fillText(String(left), cx, 11.5); ctx.textAlign = "left";
+              }
+              ctx.restore();
+            });
+          } });
+        }
+        const M = live.current.mode;
+        for (const d of decorOf(D)) {
+          const e = IMG.get(`/${d.kind}.png`);
+          if (!e || !e.ok) continue;
+          const X = wx(d.c + 0.5, d.r + 0.5), Y = wy(d.c + 0.5, d.r + 0.5);
+          const flat = d.kind === "stone-path" || d.kind === "pond";
+          const sc = d.kind === "pond" ? 2.3 : d.kind.startsWith("tree") ? 1.15 : d.kind.startsWith("flowers") ? 0.8 : 0.9;
+          items.push({ depth: flat ? d.c + d.r - 0.4 : d.c + d.r + 1, draw: () => {
+            const bx = e.box ? (e.box.l + e.box.r) / 2 : e.img.width / 2, by = e.box ? e.box.b : e.img.height;
+            ctx.drawImage(e.img, X - bx * sc, Y + (d.kind === "pond" ? 40 : flat ? 12 : 6) - by * sc, e.img.width * sc, e.img.height * sc);
+            if (M && M.kind === "edit") {
+              ctx.strokeStyle = "rgba(242,169,59,0.9)"; ctx.lineWidth = 2; ctx.setLineDash([4, 3]);
+              ctx.beginPath(); ctx.moveTo(wx(d.c, d.r), wy(d.c, d.r)); ctx.lineTo(wx(d.c + 1, d.r), wy(d.c + 1, d.r));
+              ctx.lineTo(wx(d.c + 1, d.r + 1), wy(d.c + 1, d.r + 1)); ctx.lineTo(wx(d.c, d.r + 1), wy(d.c, d.r + 1)); ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
+            }
+          } });
+        }
+        if (M && M.kind === "place" && hover.current) {
+          const { c, r } = hover.current;
+          const ok = canPlace(D, c, r);
+          const e = IMG.get(`/${M.item}.png`);
+          items.push({ depth: c + r + 1.2, draw: () => {
+            ctx.fillStyle = ok ? "rgba(124,207,138,0.45)" : "rgba(239,106,85,0.45)";
+            ctx.beginPath(); ctx.moveTo(wx(c, r), wy(c, r)); ctx.lineTo(wx(c + 1, r), wy(c + 1, r));
+            ctx.lineTo(wx(c + 1, r + 1), wy(c + 1, r + 1)); ctx.lineTo(wx(c, r + 1), wy(c, r + 1)); ctx.closePath(); ctx.fill();
+            if (e && e.ok && e.box) {
+              const sc = M.item.startsWith("tree") ? 1.15 : 0.9, X = wx(c + 0.5, r + 0.5), Y = wy(c + 0.5, r + 0.5);
+              ctx.globalAlpha = 0.7;
+              ctx.drawImage(e.img, X - ((e.box.l + e.box.r) / 2) * sc, Y + 6 - e.box.b * sc, e.img.width * sc, e.img.height * sc);
+              ctx.globalAlpha = 1;
+            }
+          } });
+        }
+        for (const pr of MAP_LAYOUT.props) {
+          const e = IMG.get(`/${pr.kind}.png`);
+          if (!e || !e.ok) continue;
+          const X = wx(pr.c + 0.5, pr.r + 0.5), Y = wy(pr.c + 0.5, pr.r + 0.5);
+          const s = pr.kind.startsWith("tree") ? 1.15 : pr.kind.startsWith("flowers") || pr.kind === "grass-tuft" ? 0.8 : 0.85;
+          const sway = pr.kind.startsWith("tree") ? Math.sin(now / 900 + pr.c * 1.7 + pr.r) * 0.6 : 0;
+          items.push({ depth: pr.c + pr.r + 1, draw: () => {
+            const bx = e.box ? (e.box.l + e.box.r) / 2 : e.img.width / 2, by = e.box ? e.box.b : e.img.height;
+            ctx.drawImage(e.img, X - bx * s + sway, Y + 4 - by * s, e.img.width * s, e.img.height * s);
+          } });
+        }
+        for (const w of walkers.current) {
+          if (!w.route) {
+            w.wait -= dt;
+            if (w.wait > 0) continue;
+            const k = Math.floor(now / 1000);
+            const from = w.at || "hall";
+            let to = pickTarget(w, S.built, k);
+            if (to === from) to = from === "hall" ? (pickTarget(w, S.built, k + 1)) : "hall";
+            w.route = planRoute(from, to); w.to = to; w.t = 0;
+          }
+          w.t += dt * 1.6;                          // tiles per second
+          const i = Math.floor(w.t);
+          if (i >= w.route.length - 1) { w.at = w.to; w.route = null; w.wait = 2 + roll(w.id + now) * 5; continue; }
+          const a = w.route[i], b = w.route[i + 1], f = w.t - i;
+          const c = a.c + (b.c - a.c) * f + 0.5, r = a.r + (b.r - a.r) * f + 0.5;
+          const dir = DIRS[(b.c - a.c) + "," + (b.r - a.r)] || "south";
+          const e = IMG.get(`/villager-${w.look}-walk-${dir}.png`);
+          const X = wx(c, r), Y = wy(c, r);
+          items.push({ depth: c + r, draw: () => {
+            ctx.fillStyle = "rgba(0,0,0,0.25)";
+            ctx.beginPath(); ctx.ellipse(X, Y + 1, 9, 4, 0, 0, 7); ctx.fill();
+            if (e && e.ok) {
+              const frames = Math.max(1, Math.round(e.img.width / e.img.height));
+              const fw = e.img.width / frames, fr = Math.floor(now / 110 + w.seed) % frames;
+              const s = 0.62;
+              ctx.drawImage(e.img, fr * fw, 0, fw, e.img.height, X - (fw * s) / 2, Y + 2 - e.img.height * s, fw * s, e.img.height * s);
+            } else {
+              ctx.fillStyle = "#e9d8b4"; ctx.beginPath(); ctx.arc(X, Y - 12, 6, 0, 7); ctx.fill();
+            }
+          } });
+        }
+        items.sort((a, b) => a.depth - b.depth);
+        items.forEach(it => it.draw());
+        labels.forEach(f => f());
+        hits.current = newHits;
+        cv.__map = { view: view.current, hits: newHits, tile: (c, r) => ({ x: wx(c + 0.5, r + 0.5), y: wy(c + 0.5, r + 0.5) }), can: (c, r) => canPlace(live.current.data, c, r) };   // lets the tests find buildings
+  
+        const hr = new Date().getHours() + new Date().getMinutes() / 60;
+        const dark = hr >= 20 || hr < 5 ? 0.38 : hr >= 18 ? (hr - 18) / 2 * 0.38 : hr < 7 ? (7 - hr) / 2 * 0.38 : 0;
+        if (dark > 0) {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.fillStyle = `rgba(14,22,58,${dark})`; ctx.fillRect(0, 0, W, H);
+        }
+        raf = requestAnimationFrame(frame);
+      };
+      raf = requestAnimationFrame(frame);
+      return () => { alive = false; cancelAnimationFrame(raf); ro && ro.disconnect(); };
+    }, []);
+  
+    const pts = useRef(new Map());
+    const gesture = useRef(null);
+    const clampView = () => {
+      const cv = ref.current; if (!cv) return;
+      const r = cv.getBoundingClientRect(), v = view.current;
+      const bw = VIEW_BOX.x1 - VIEW_BOX.x0, bh = VIEW_BOX.y1 - VIEW_BOX.y0;
+      const zMin = Math.max(r.width / bw, r.height / bh);
+      v.z = Math.max(zMin, Math.min(2.2, v.z));
+      const minX = r.width - VIEW_BOX.x1 * v.z, maxX = -VIEW_BOX.x0 * v.z;
+      const minY = r.height - VIEW_BOX.y1 * v.z, maxY = -VIEW_BOX.y0 * v.z;
+      v.x = Math.max(minX, Math.min(maxX, v.x));
+      v.y = Math.max(minY, Math.min(maxY, v.y));
+    };
+    const zoomAt = (px, py, factor) => {
+      const v = view.current;
+      const wxp = (px - v.x) / v.z, wyp = (py - v.y) / v.z;
+      v.z = Math.min(2.2, v.z * factor);
+      v.x = px - wxp * v.z; v.y = py - wyp * v.z;
+      clampView();
+    };
+    const local = (e) => { const r = ref.current.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    const onDown = (e) => {
+      ref.current.setPointerCapture && ref.current.setPointerCapture(e.pointerId);
+      pts.current.set(e.pointerId, local(e));
+      const arr = [...pts.current.values()];
+      gesture.current = arr.length === 1
+        ? { kind: "pan", start: arr[0], vx: view.current.x, vy: view.current.y, moved: 0 }
+        : { kind: "pinch", d: Math.hypot(arr[0].x - arr[1].x, arr[0].y - arr[1].y), moved: 99 };
+    };
+    const onMove = (e) => {
+      if (!pts.current.has(e.pointerId)) return;
+      pts.current.set(e.pointerId, local(e));
+      const g = gesture.current; if (!g) return;
+      const arr = [...pts.current.values()];
+      if (g.kind === "pan" && arr.length === 1) {
+        const dx = arr[0].x - g.start.x, dy = arr[0].y - g.start.y;
+        g.moved = Math.max(g.moved, Math.hypot(dx, dy));
+        view.current.x = g.vx + dx; view.current.y = g.vy + dy; clampView();
+      } else if (arr.length >= 2) {
+        const d = Math.hypot(arr[0].x - arr[1].x, arr[0].y - arr[1].y);
+        if (g.kind !== "pinch") gesture.current = { kind: "pinch", d, moved: 99 };
+        else { zoomAt((arr[0].x + arr[1].x) / 2, (arr[0].y + arr[1].y) / 2, d / g.d); g.d = d; }
+      }
+    };
+    const onUp = (e) => {
+      const g = gesture.current;
+      const p = pts.current.get(e.pointerId);
+      pts.current.delete(e.pointerId);
+      if (pts.current.size === 1 && g && g.kind === "pinch") {
+        const only = [...pts.current.values()][0];
+        gesture.current = { kind: "pan", start: only, vx: view.current.x, vy: view.current.y, moved: 99 };
+        return;
+      }
+      if (pts.current.size === 0) gesture.current = null;
+      if (g && g.kind === "pan" && g.moved < 8 && p) {
+        const v = view.current;
+        const X = (p.x - v.x) / v.z, Y = (p.y - v.y) / v.z;
+        const M = live.current.mode;
+        if (M && M.kind === "place") {
+          const t = tileAt(X, Y);
+          if (hover.current && hover.current.c === t.c && hover.current.r === t.r && canPlace(live.current.data, t.c, t.r)) { onPlace(t.c, t.r); hover.current = null; }
+          else hover.current = t;
+          return;
+        }
+        if (M && M.kind === "edit") {
+          const t = tileAt(X, Y);
+          const d = decorOf(live.current.data).find(x => x.c === t.c && x.r === t.r)
+            || decorOf(live.current.data).find(x => Math.abs(x.c - t.c) <= 1 && Math.abs(x.r - t.r) <= 1 && x.c + x.r >= t.c + t.r);
+          if (d) onPickDecor(d);
+          return;
+        }
+        const hit = hits.current.filter(h => X >= h.x0 && X <= h.x1 && Y >= h.y0 && Y <= h.y1).sort((a, b) => b.d - a.d)[0];
+        if (hit) onOpen(hit.id);
+      }
+    };
+    const onWheel = (e) => { const p = local(e); zoomAt(p.x, p.y, e.deltaY < 0 ? 1.1 : 0.9); };
+  
+    return (
+      <canvas ref={ref} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
+        onWheel={onWheel} aria-label="Village map"
+        style={{ width: "100%", height, display: "block", touchAction: "none", cursor: "grab", background: FOREST_FILL }}/>
+    );
+  }
+  // its own starting trees and lamps, so your real decorations are never touched
+  let starter = null;
+  return function OldVillage({ data, ...rest }) {
+    const d = useMemo(() => ({ ...data, town: { ...data.town, decor: starter || (starter = starterDecor()) } }), [data]);
+    return <OldCanvas data={d} {...rest} mode={null}/>;
+  };
+})();
+// END OF THE OLD MAP
+
+let OLD_LOOK = false;                // which map you're looking at; back to the new one when the app restarts
+
+// ── PREVIEW ────────────────────────────────────────────────────────────────
+// A pretend village at any level, to look round. Nothing here is ever saved.
+function VillagePreview({ data, sim, today, onSky, onClose }) {
+  const [lv, setLv] = useState(5);
+  const [old, setOld] = useState(OLD_LOOK);
+  const demo = useMemo(() => ({ ...sim, built: new Set(BUILDING_IDS), villagers: Array.from({ length: Math.max(8, HOMES[lv]) }, (_, i) => newVillager(i, today)),
+    ledger: { ...sim.ledger, hallLv: lv, levels: Object.fromEntries(BUILDING_IDS.map(id => [id, lv])) } }), [sim, lv, today]);
+  const Map = old ? OldVillageCanvas : VillageCanvas;
+  const seg = (on) => ({ flex: 1, height: 40, borderRadius: 11, border: "none", cursor: "pointer", fontFamily: DISPLAY, fontSize: 15, fontWeight: 600, letterSpacing: 0.4, textTransform: "uppercase", background: on ? ACCENT : "rgba(244,239,230,0.08)", color: on ? "#1a1206" : SOLID });
+  const round = { width: 44, height: 44, borderRadius: 22, ...glass, color: ACCENT, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" };
+  return (
+    <div role="dialog" aria-label="Village preview" style={{ position: "fixed", inset: 0, zIndex: 60, background: BG }}>
+      <Map data={data} sim={demo} dk={today} onOpen={() => {}} height="calc(100% - 146px - env(safe-area-inset-bottom, 0px))" preview/>
+      <div style={{ position: "absolute", top: "calc(env(safe-area-inset-top, 0px) + 12px)", left: 12, right: 12, display: "flex", gap: 8, alignItems: "flex-start", pointerEvents: "none" }}>
+        <div style={{ ...glass, borderRadius: 16, padding: "8px 12px 9px" }}>
+          <div style={{ ...T.label, fontSize: 9.5 }}>Preview · not saved</div>
+          <div style={{ ...T.h2, fontSize: 19, marginTop: 2 }}>Level {lv} · {LEVEL_NAMES[lv]}</div>
+        </div>
+        <div style={{ flex: 1 }}/>
+        {!old && <button onClick={() => { haptic(8); onSky(); }} aria-label={skyOf(data) === "day" ? "Switch to night" : "Switch to day"} style={{ ...round, pointerEvents: "auto" }}><Icon name={skyOf(data) === "day" ? "moon" : "sun"} size={21}/></button>}
+        <button onClick={onClose} aria-label="Close preview" style={{ ...round, color: SOLID, pointerEvents: "auto" }}><Icon name="close" size={21}/></button>
+      </div>
+      <div style={{ position: "absolute", left: 12, right: 12, bottom: "calc(env(safe-area-inset-bottom, 0px) + 14px)", ...glass, borderRadius: 18, padding: 10 }}>
+        <div style={{ display: "flex", gap: 6 }}>
+          {[0, 1, 2, 3, 4, 5].map(n => <button key={n} onClick={() => { haptic(8); setLv(n); }} aria-label={`Level ${n}`} aria-pressed={lv === n} style={seg(lv === n)}>{n}</button>)}
+        </div>
+        <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+          <button onClick={() => { haptic(8); setOld(true); }} aria-pressed={old} style={{ ...seg(old), height: 36, fontSize: 13 }}>Old look</button>
+          <button onClick={() => { haptic(8); setOld(false); }} aria-pressed={!old} style={{ ...seg(!old), height: 36, fontSize: 13 }}>New look</button>
+        </div>
+        <div style={{ ...T.label, textAlign: "center", fontSize: 9, marginTop: 8 }}>{old ? "Drag · pinch" : "Tap a building to zoom in · drag · pinch"}</div>
+      </div>
+    </div>
+  );
+}
+
 // ── TONIGHT ────────────────────────────────────────────────────────────────
 // How open each building is on a day: the share of its habits due that day
 // that you did. null means none were due: a rest day for that building, and
@@ -923,6 +1660,8 @@ function Icon({ name, size = 22, color = "currentColor", stroke = 1.8 }) {
     plus: <><path d="M12 5v14M5 12h14" {...p}/></>,
     sun: <><circle cx="12" cy="12" r="4.2" {...p}/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4" {...p}/></>,
     moon: <><path d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.2 8.2 0 1 0 10.2 10.2z" {...p}/></>,
+    eye: <><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z" {...p}/><circle cx="12" cy="12" r="2.8" {...p}/></>,
+    swap: <><path d="M4 8.5h14M14.5 5 18 8.5 14.5 12M20 15.5H6M9.5 12 6 15.5 9.5 19" {...p}/></>,
     news: <><path d="M5 4h11a2 2 0 0 1 2 2v13a1 1 0 0 0 1 1H6a2 2 0 0 1-2-2V5a1 1 0 0 1 1-1z" {...p}/><path d="M18 9h2v9a2 2 0 0 1-2 2M8 8h6M8 12h6M8 16h4" {...p}/></>,
     bulb: <><path d="M9 18h6M10 21h4" {...p}/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z" {...p}/></>,
     tasks: <><path d="M9 6h11M9 12h11M9 18h11" {...p}/><path d="m3.5 6 1.2 1.2L7 5M3.5 12l1.2 1.2L7 11" {...p}/><circle cx="5" cy="18" r="1.3" {...p}/></>,
@@ -1110,7 +1849,7 @@ function drawBuilding(x, id, lv, flip) {
   const crate = (a, b, s = 0.26, h = 12, col = "#a5784a") => { box(a - s, b - s, a + s, b + s, 0, h, col); line([P(a - s, b + s, h * 0.5), P(a + s, b + s, h * 0.5), P(a + s, b - s, h * 0.5)], darker(col, 0.35), 1); };
 
   // ── age and damage ──
-  const mould = (pts, n, where = "low") => clip(pts, () => {
+  const mould = (pts, n, where = "low") => clip(pts, () => { if (x.marking) x.globalAlpha = 0;      // dirt on the glass doesn't hide anyone
     const X = pts.map(q => q[0]), Y = pts.map(q => q[1]), x0 = Math.min(...X), x1 = Math.max(...X), y0 = Math.min(...Y), y1 = Math.max(...Y), H = y1 - y0;
     for (let k = 0; k < n; k++) {
       const cx = x0 + rr() * (x1 - x0), cy = where === "low" ? y1 - rr() * rr() * H * 0.75 : y0 + rr() * H, R = 5 + rr() * 9;
@@ -1142,7 +1881,7 @@ function drawBuilding(x, id, lv, flip) {
       for (let q = 5; q < bz; q += 5) { line([P(px, y1 + 0.24, q), P(x1 + 0.2, y1 + 0.24, q), P(x1 + 0.2, y0 - 0.12, q)], "rgba(60,56,46,0.32)", 0.9); }
       const rows = Math.ceil(bz / 5); for (let q = 0; q < rows; q++) for (let a = px + (q % 2) * 0.2 + 0.2; a < x1 + 0.1; a += 0.42) line([P(a, y1 + 0.24, q * 5), P(a, y1 + 0.24, Math.min(bz, q * 5 + 5))], "rgba(60,56,46,0.25)", 0.8);
     }
-    if (o.door) x.room = { a: P(x0 + 0.28, y1 - 0.14, z), b: P(x1 - 0.1, y1 - 0.14, z), b2: P(x1 - 0.14, y1 - 0.1, z), c: P(x1 - 0.14, y0 + 0.28, z), door: (0 - x0 - 0.28) / (x1 - x0 - 0.38), side: !old, sx };
+    if (o.door) x.room = { a: P(x0 + 0.28, y1 - 0.14, z), b: P(x1 - 0.1, y1 - 0.14, z), b2: P(x1 - 0.14, y1 - 0.1, z), c: P(x1 - 0.14, y0 + 0.28, z), door: (0 - x0 - 0.28) / (x1 - x0 - 0.38), side: true, sx };
     if (o.door) {
       const st = Math.ceil(bz / 5.5), sw = o.sw || 0.46, run = 0.19, ya = y1 + 0.24, yb = ya + st * run, cheek = (a) => {
         const a0 = a - 0.065, a1 = a + 0.065, top = bz + 3, c = darker(stone, 0.05);
@@ -1160,7 +1899,7 @@ function drawBuilding(x, id, lv, flip) {
       else if (!k && !o.plain) { pane("y", y1, x0, x1, z, z + 9, mixHex(trim, wall, 0.18)); pane("x", x1, y0, y1, z, z + 9, mixHex(trim, wall, 0.18)); }
       const win = (side, at, c, ww, a, b, kind) => {
         const p0 = c - ww / 2, p1 = c + ww / 2, pt = (q, zz) => side === "y" ? P(q, at, zz) : P(at, q, zz);
-        pane(side, at, p0 - 0.05, p1 + 0.05, a - 2, b + 2, trim); (o.door && !k && kind !== "books" && !old ? glass : pane)(side, at, p0, p1, a, b, kind === "books" ? "#7b5a3c" : "#ffe9b0", false);
+        pane(side, at, p0 - 0.05, p1 + 0.05, a - 2, b + 2, trim); (o.door && !k && kind !== "books" ? glass : pane)(side, at, p0, p1, a, b, kind === "books" ? "#7b5a3c" : "#ffe9b0", false);
         if (kind === "books") { const cs = ["#c8553d", "#e0a548", "#5b8f7a", "#e9dcc0", "#5f79b8", "#8b5a8f"], m = Math.max(3, Math.round(ww * 12)), rows = Math.max(2, Math.round((b - a) / 9)); for (let i = 0; i < m; i++) for (let r = 0; r < rows; r++) { const q = p0 + (i + 0.12) * ww / m, y = a + r * (b - a) / rows; pane(side, at, q, q + ww / m * 0.78, y + 1, y + (b - a) / rows * (0.62 + 0.3 * rr()), cs[Math.floor(rr() * 6)], false); } return; }
         line([pt(c, a), pt(c, b)], trim, 1.1); if (k) line([pt(p0, (a + b) / 2), pt(p1, (a + b) / 2)], trim, 1.2); if (k && ww > 0.55) for (const q of [0.25, 0.75]) line([pt(p0 + ww * q, a), pt(p0 + ww * q, b)], trim, 0.9);
       };
@@ -1173,7 +1912,7 @@ function drawBuilding(x, id, lv, flip) {
       } else if (!k && o.door) {
         const dw = o.dw || 0.44, dz = z + 30;
         pane("y", y1, -dw - 0.08, dw + 0.08, z, dz + 3, trim); glass("y", y1, -dw, dw, z, dz, "#54381f");
-        glass("y", y1, -dw, -dw * 0.4, z, dz, "#fbe7b4"); glass("y", y1, dw * 0.4, dw, z, dz, "#fbe7b4"); for (const q of [-0.7, 0.7]) line([P(q * dw, y1, z), P(q * dw, y1, dz)], trim, 1);
+        for (const q of [-1, 1]) { const a = Math.min(q * dw, q * dw * 0.6), b = Math.max(q * dw, q * dw * 0.6); pane("y", y1, a, b, z, dz, "#fbe7b4", false); for (const h of [0.3, 0.62]) line([P(a, y1, z + 30 * h), P(b, y1, z + 30 * h)], trim, 0.7); line([P(q * dw * 0.6, y1, z), P(q * dw * 0.6, y1, dz)], trim, 1.8); }
         for (const s of [-1, 1]) { const e = s < 0 ? x0 : x1, side = (s * dw + e) / 2 + s * 0.03, ww = Math.min(0.8, Math.abs(e - s * dw) - 0.24); if (ww > 0.2) win("y", y1, side, ww, z + 10, z + 31); }
       } else { const m = Math.max(1, Math.round(wd / 0.95)); for (let i = 0; i < m; i++) win("y", y1, x0 + wd * (i + 0.5) / m, wd / m * 0.62, z + (k ? 8 : 10), z + (k ? 23 : 31), kind); }
       { const m = Math.max(1, Math.round(len / 1.05)); for (let i = 0; i < m; i++) win("x", x1, y0 + len * (i + 0.5) / m, len / m * (k ? 0.58 : 0.68), z + (k ? 8 : 10), z + (k ? 23 : 31), kind); }
@@ -1415,11 +2154,11 @@ function drawBuilding(x, id, lv, flip) {
       sign("y", 0, y + 0.22, z + 8, (c) => { const r = 8.4; c.beginPath(); c.arc(0, 0, r + 1.8, 0, 7); c.fillStyle = lv >= 5 ? "#e8bb4a" : darker(L.trim, 0.1); c.fill(); c.beginPath(); c.arc(0, 0, r, 0, 7); c.fillStyle = L.cloth; c.fill(); crest(c, id, r); }); }
     for (const s of [-1, 1]) lantern(s * 0.98, F1 + 0.5, base + 24, "#f2c25a", 4.8);
     if (lv === 2) { spring(1.55, 1.35, 27, 14); tub(-1.35, 1.75, 14); }
-    if (lv === 3) { spring(1.85, 0.75, 36, 19); tub(-1.45, 1.75, 15); put("tree-5", 2.35, -0.6, 0.7); }
+    if (lv === 3) { spring(1.85, 0.75, 36, 19); tub(-1.45, 1.75, 15); put("tree-4", 2.35, -0.6, 0.72); }
     // the waterfall rock stands behind the pool, so the water laps over its foot
     const fall = lv >= 5 ? P(2.0, -0.32) : null;
     if (fall) { const [X, Y] = fall; for (const q of [[X + 13, Y - 6, 17, 42, "#75736c"], [X - 12, Y - 3, 11, 34, "#7f7c73"], [X, Y - 2, 13, 47, "#8a867b"], [X + 25, Y + 4, 11, 21, "#85827a"]]) boulder(x, ...q); leaves(X - 13, Y - 36, 8, 5, GREEN, 36); leaves(X + 17, Y - 47, 8, 5, GREEN, 36); }
-    if (lv >= 4) { spring(1.9, 0.6, 42, 23); if (fall) anim({ type: "falls", x: fall[0] - 1, y: fall[1] - 47, w: 11, h: 54 }); spring(-1.45, 1.85, 29, 14); put("tree-5", 2.45, -0.75, 0.8); put("bush", 0.95, 1.95, 0.62); }
+    if (lv >= 4) { spring(1.9, 0.6, 42, 23); if (fall) anim({ type: "falls", x: fall[0] - 1, y: fall[1] - 47, w: 11, h: 54 }); spring(-1.45, 1.85, 29, 14); put("tree-4", 2.5, -0.8, 0.8); put("bush", 0.95, 1.95, 0.62); }
     if (lv >= 5) { put("lantern", 1.0, 2.2, 0.72); put("tree-2", -2.2, 0.75, 0.6); }
   }
   x.restore();
@@ -1473,14 +2212,24 @@ function drawThing(x, kind) {
     } });
     if (blossom) for (const [a, b] of [[-16, -3], [9, 1], [17, -5], [-7, 3]]) oval(a, b, 1.8, 1.1, light);
   };
+  // loose clumps of needles or leaves, in the same hand as the round trees
+  const clump = (a, b, w, h, cols, n, q) => { oval(a, b + h * 0.24, w, h * 0.82, cols[0]); oval(a - 1, b - 1, w * 0.86, h * 0.68, cols[1]); for (let k = 0; k < n; k++) { const t = rnd(q, k, kind + "a") * 6.283, d = Math.sqrt(rnd(q, k, kind + "d")) * 1.1, up = Math.sin(t) * d; oval(a + Math.cos(t) * d * w, b + up * h, 1.4 + rnd(q, k, "s") * 1.1, 1.1, up > 0.35 ? cols[0] : up < -0.15 ? cols[2] : cols[1 + k % 2]); } };
   const flowers = (cols, stem) => { for (const [a, b] of [[-11, -3], [-4, 1], [5, -2], [12, 0], [0, -8], [8, -9], [-8, -10]]) { ln([[a, b], [a, b - 7]], stem, 1.6); } [[-11, -11], [-4, -7], [5, -10], [12, -8], [0, -16], [8, -17], [-8, -18]].forEach(([a, b], i) => { const c = cols[i % cols.length]; for (const [p, q] of [[-2, 0], [2, 0], [0, -2], [0, 2]]) ball(a + p, b + q, 2, c); ball(a, b, 1.3, "#fff1a8"); }); };
   const wood = "#7a5236";
   switch (kind) {
-    case "tree-1": ln([[0, 0], [4, -16], [-3, -32], [2, -48]], "#5e4230", 6); for (const [a, b, w] of [[-13, -26, 17], [14, -34, 16], [-9, -46, 16], [4, -60, 15]]) { oval(a, b + 3, w, 7, "#3a5f45"); oval(a, b, w, 7, "#4d7d57"); oval(a - 4, b - 2, w * 0.55, 3.4, "#6b9a6a"); } break;
+    case "tree-1": { const G = ["#3b5f41", "#527f50", "#79a262"], bark = "#5e4230";
+      ln([[0, 0], [-3, -10], [2, -22], [-2, -36], [1, -48]], bark, 6); ln([[-1, -16], [-13, -25]], bark, 3.2); ln([[1, -24], [14, -33]], bark, 3.2); ln([[-1, -36], [-11, -43]], bark, 2.6);
+      [[-15, -27, 13, 8], [15, -35, 14, 8.5], [-1, -34, 11, 7], [-11, -46, 13, 8], [9, -50, 12, 8], [-1, -59, 12, 8.5]].forEach(([a, b, w, h], q) => clump(a, b, w, h, G, 46, q)); break; }
     case "tree-2": leafy("#c98ba2", "#e6b0c1", "#f8dbe3", true); break;
     case "tree-3": leafy("#a8442f", "#d4643a", "#eb9250", true); break;
     case "tree-4": leafy("#567f43", "#719d53", "#93ba69"); break;
-    case "tree-5": for (const [a, h, t] of [[-9, 58, -4], [-3, 70, 2], [4, 62, 5], [10, 50, 8]]) { ln([[a, 0], [a + t * 0.4, -h]], "#a9bf62", 3.6); for (let i = 1; i < 5; i++) ln([[a - 2 + t * 0.08 * i, -h * i / 5], [a + 2 + t * 0.08 * i, -h * i / 5]], "#5f7f3b", 1.2); for (let i = 0; i < 4; i++) { const Y = -h + i * 9, X = a + t * 0.35; oval(X - 7, Y, 7, 2.8, "#4f7a3c"); oval(X + 7, Y + 3, 7, 2.8, "#6b9a48"); } } break;
+    case "tree-5": {                       // a stand of bamboo: jointed canes under a cloud of narrow leaves
+      const canes = [[-12, 56, -6], [-6, 68, -3], [0, 74, 1], [6, 66, 4], [12, 54, 8]], top = ([a, h, t], k) => [a + t * k * k, -h * k];
+      const leaf = (X, Y, r, c) => { x.beginPath(); x.ellipse(X, Y, 4.4, 1.25, r, 0, 7); x.fillStyle = c; x.fill(); };
+      const spray = (n, col, w, q) => { for (let i = 0; i < n; i++) { const [X, Y] = top(canes[i % 5], 0.42 + rnd(i, q, "bk") * 0.6), s = rnd(i, q, "bs") < 0.5 ? -1 : 1, d = rnd(i, q, "bd") * w; leaf(X + s * d, Y + d * 0.32, s * (0.35 + rnd(i, q, "br") * 0.6), col[i % col.length]); } };
+      spray(90, ["#476b38", "#527a3f"], 13, 1);
+      for (const c of canes) { ln([0, 0.25, 0.5, 0.75, 1].map(k => top(c, k)), "#6f8a3e", 3); ln([0, 0.25, 0.5, 0.75, 1].map(k => { const [X, Y] = top(c, k); return [X - 0.6, Y]; }), "#a3b962", 1.5); for (let i = 1; i < 6; i++) { const [X, Y] = top(c, i / 6); ln([[X - 1.7, Y], [X + 1.7, Y]], "#57702f", 0.9); } }
+      spray(130, ["#66904b", "#7ca556", "#8fb465", "#5b8544"], 12, 2); break; }
     case "bush": for (const [a, b, r, c] of [[-9, -7, 9, "#567f43"], [9, -7, 9, "#567f43"], [0, -10, 11, "#5f8a49"], [-8, -10, 7, "#7aa659"], [6, -11, 7, "#7aa659"], [-1, -15, 7, "#8fb868"]]) ball(a, b, r, c); break;
     case "flowers-1": for (const [a, b, r, c] of [[-9, -6, 8, "#5b8346"], [9, -6, 8, "#5b8346"], [0, -9, 10, "#6a9550"]]) ball(a, b, r, c); for (const [a, b] of [[-12, -8], [-5, -14], [3, -8], [10, -11], [-3, -4], [5, -16], [13, -5]]) { ball(a, b, 3, "#e77f9d"); ball(a, b - 0.6, 1.4, "#fbd0dc"); } break;
     case "flowers-2": flowers(["#ffffff", "#fdf4dc"], "#6a9550"); break;
@@ -1510,6 +2259,7 @@ function drawThing(x, kind) {
       const e = 0.24, c = (y - w) / 2; q.roof([-w - e, -w - e, w + e, y + e], [-w - e, c, w + e, c], 37, 27, "#6d6259", { trim: tr, wall: wl, gable: "x", lift: 0 });
       // sacks of grain by the door
       for (const [a, b, r] of [[1.0, -0.12, 5.6], [1.06, 0.16, 5.2], [1.0, 0.0, 5]]) { const [X, Y] = q.P(a, b, r === 5 ? 7 : 0), g = x.createLinearGradient(X - r, 0, X + r, 0); g.addColorStop(0, "#ab9d7c"); g.addColorStop(1, "#75674a"); x.fillStyle = g; x.beginPath(); x.moveTo(X - r, Y); x.quadraticCurveTo(X - r * 1.1, Y - r * 1.5, X - r * 0.3, Y - r * 1.7); x.lineTo(X + r * 0.3, Y - r * 1.7); x.quadraticCurveTo(X + r * 1.1, Y - r * 1.5, X + r, Y); x.quadraticCurveTo(X, Y + r * 0.4, X - r, Y); x.fill(); ln([[X - r * 0.35, Y - r * 1.65], [X + r * 0.35, Y - r * 1.65]], "#6d5432", 1.6); } break; }
+    case "ditch": ditchStones(x, 1, (u, v) => [(u - v) * TW2, (u + v) * TH2]); break;
     case "gate": break;
     default: ball(0, -8, 8, "#719d53");
   }
@@ -1518,7 +2268,7 @@ function drawThing(x, kind) {
 // Drawn once at a good size and kept, so the map only has to copy pictures.
 const ART = new Map();
 const ART_SCALE = 2.5;
-const ART_BOX = { b: [400, 430, 200, 330], m: [160, 130, 80, 95], t: [96, 110, 48, 84] };      // width, height, and where (0, 0) is
+const ART_BOX = { b: [400, 430, 200, 330], m: [160, 130, 80, 95], r: [190, 120, 80, 40], t: [96, 110, 48, 84] };      // width, height, and where (0, 0) is
 // ── EVENING LIGHT ──────────────────────────────────────────────────────────
 // The town has two skies, night and day; the sun/moon button on the map swaps
 // them. Every picture is tinted once for the sky it's under. At night anything
@@ -1534,10 +2284,19 @@ const TINTS = {
 // Which pixels of a building are glass or open doorway, once everything in front
 // of them has been drawn. Two masks: the front wall's and the side wall's.
 function glassMask(big, kind, draw) {
-  const [bw, bh, ox, oy] = ART_BOX[kind], S = ART_SCALE / 2, w = Math.round(bw * S), h = Math.round(bh * S), t = document.createElement("canvas"); t.width = w; t.height = h;
+  const [bw, bh, ox, oy] = ART_BOX[kind], S = ART_SCALE, w = Math.round(bw * S), h = Math.round(bh * S), t = document.createElement("canvas"); t.width = w; t.height = h;
   const g = t.getContext("2d", { willReadFrequently: true }); g.scale(S, S); g.translate(ox, oy); g.lights = null; g.anims = null; g.marking = true; draw(g);
-  const d = g.getImageData(0, 0, w, h).data;
-  return [0, 1].map(side => { const m = document.createElement("canvas"); m.width = w; m.height = h; const c = m.getContext("2d"), im = c.createImageData(w, h); let any = false; for (let i = 0; i < d.length; i += 4) { const on = d[i + 3] > 250 && d[i + 2] > 170 && (side ? d[i] < 60 && d[i + 1] > 170 : d[i] > 170 && d[i + 1] < 60); if (on) { im.data[i + 3] = 255; any = true; } } c.putImageData(im, 0, 0); return any ? m : null; });
+  const d = g.getImageData(0, 0, w, h).data, isGlass = (i, side) => d[i + 3] > 250 && d[i + 2] > 170 && (side ? d[i] < 60 && d[i + 1] > 170 : d[i] > 170 && d[i + 1] < 60);
+  const out = [0, 1].map(side => {
+    let x0 = w, x1 = -1, y0 = h, y1 = -1;
+    for (let Y = 0; Y < h; Y++) for (let X = 0; X < w; X++) if (isGlass((Y * w + X) * 4, side)) { if (X < x0) x0 = X; if (X > x1) x1 = X; if (Y < y0) y0 = Y; if (Y > y1) y1 = Y; }
+    if (x1 < 0) return null;
+    const m = document.createElement("canvas"), mw = x1 - x0 + 1, mh = y1 - y0 + 1; m.width = mw; m.height = mh;
+    const c = m.getContext("2d"), im = c.createImageData(mw, mh);
+    for (let Y = 0; Y < mh; Y++) for (let X = 0; X < mw; X++) if (isGlass(((Y + y0) * w + X + x0) * 4, side)) im.data[(Y * mw + X) * 4 + 3] = 255;
+    c.putImageData(im, 0, 0); return { cv: m, x: x0 / S - ox, y: y0 / S - oy, w: mw / S, h: mh / S };
+  });
+  t.width = t.height = 0; return out;
 }
 function toDusk(cv, k, tint, lights, strict) {
   const x = cv.getContext("2d"), im = x.getImageData(0, 0, cv.width, cv.height), d = im.data;
@@ -1584,11 +2343,16 @@ function paintArt(kind, draw, k = 1, name = "") {
   // measure what was actually drawn, for taps and for trimming
   const d = x.getImageData(0, 0, cv.width, cv.height).data; let l = cv.width, r = 0, t = cv.height, b = 0;
   for (let Y = 0; Y < cv.height; Y += 2) for (let X = 0; X < cv.width; X += 2) if (d[(Y * cv.width + X) * 4 + 3] > 90) { if (X < l) l = X; if (X > r) r = X; if (Y < t) t = Y; if (Y > b) b = Y; }
+  if (kind === "b" && r > l) {          // keep only the part with something in it, to save memory
+    const m = 34 * ART_SCALE, x0 = Math.max(0, Math.floor(l - m)), y0 = Math.max(0, Math.floor(t - m)), W = Math.min(cv.width, Math.ceil(r + m)) - x0, H = Math.min(cv.height, Math.ceil(b + m)) - y0, c2 = document.createElement("canvas");
+    c2.width = W; c2.height = H; c2.getContext("2d").drawImage(cv, -x0, -y0); cv.width = cv.height = 0;
+    return { cv: c2, w: W / ART_SCALE, h: H / ART_SCALE, ox: ox - x0 / ART_SCALE, oy: oy - y0 / ART_SCALE, glass, room: x.room, anims: x.anims, box: { l: l / ART_SCALE - ox, r: r / ART_SCALE - ox, t: t / ART_SCALE - oy, b: b / ART_SCALE - oy } };
+  }
   return { cv, w, h, ox, oy, glass, room: x.room, anims: x.anims, box: { l: l / ART_SCALE - ox, r: r / ART_SCALE - ox, t: t / ART_SCALE - oy, b: b / ART_SCALE - oy } };
 }
-function keepArt(key, kind, draw, name) { let e = ART.get(key); if (!e) { e = paintArt(kind, draw, 1, name); ART.set(key, e); } return e; }
+function keepArt(key, kind, draw, name) { let e = ART.get(key); if (!e) { e = paintArt(kind, draw, 1, name); if (kind === "b") { const old = [...ART.keys()].filter(k => k.startsWith("b:")); if (old.length > 15) ART.delete(old[0]); } ART.set(key, e); } return e; }
 const buildingPic = (id, lv, flip) => keepArt(`b:${id}:${lv}:${flip ? 1 : 0}`, "b", x => drawBuilding(x, id, lv, flip));
-const thingPic = (kind) => keepArt("t:" + kind, kind === "mill" ? "m" : "t", x => drawThing(x, kind), kind);
+const thingPic = (kind) => keepArt("t:" + kind, kind === "mill" ? "m" : kind === "ditch" ? "r" : "t", x => drawThing(x, kind), kind);
 // The same drawings as ordinary pictures, trimmed, for everywhere else in the app.
 const ART_URL = new Map();
 function artUrl(key, kind, draw, name) {
@@ -1943,10 +2707,11 @@ function pondPath(x, k = 1, dy = 0) {
 }
 const inPond = (X, Y) => { const a = (X - wx(POND.c, POND.r)) / 128, b = (Y - wy(POND.c, POND.r)) / 58; return a * a + b * b < 1; };
 // The four rice paddies: where each starts, and what's growing.
-const PADDIES = [[-2.75, -2.75, "green"], [0.1, -2.75, "young"], [-2.75, 0.1, "gold"], [0.1, 0.1, "green"]];
+const PADDIES = [[-2.75, -2.75, "yard"], [0.1, -2.75, "young"], [-2.75, 0.1, "gold"], [0.1, 0.1, "green"]];
 const PADDY = 2.6;
 const MILL = { c: 35.15, r: 27.15 };
 const RACE = [0.84, 1.24];           // the water channel in front of it, from its middle
+const DITCH = [-0.74, 2.2];          // where the channel starts and where it reaches the paddy
 
 const MAP_LAYOUT = (() => {
   // tiles under each building and its steps
@@ -2097,6 +2862,7 @@ function drawField(x) {
   // grass along the banks
   for (let i = 0; i < 420; i++) { const side = i % 6, t = (rnd(i, 1, "gb") - 0.5) * 2 * H, o = (rnd(i, 2, "gb") - 0.5) * 0.24, c = side < 3 ? C + [-2.89, 0, 2.89][side] + o : C + t, r = side < 3 ? R + t : R + [-2.89, 0, 2.89][side - 3] + o, [X, Y] = at(c, r, 6); x.beginPath(); x.ellipse(X, Y, 2.4, 1.4, 0, 0, 7); x.fillStyle = ["#7d9b52", "#6c8a47", "#94ae63"][i % 3]; x.fill(); }
   for (const [a, b, kind] of PADDIES) {
+    if (kind === "yard") continue;
     const c = C + a, r = R + b, n = PADDY;
     // cut into the bank: the inside walls, then the water
     quad(c, r, c + n, r + n, "#5a4830", 6); quad(c + 0.07, r + 0.07, c + n, r + n, kind === "gold" ? "#8f7a48" : "#3f7c80", 3);
@@ -2107,7 +2873,7 @@ function drawField(x) {
     const step = kind === "young" ? 0.26 : 0.125, tuft = [];
     for (let i = step / 2 + 0.05; i < n - 0.05; i += step) for (let j = 0.1; j < n - 0.05; j += kind === "young" ? 0.2 : 0.14) {
       const u = c + i + (rnd(i, j, "ru" + a) - 0.5) * 0.04, v = r + j + (rnd(i, j, "rv" + b) - 0.5) * 0.05;
-      if (Math.max(Math.abs(u - MILL.c), Math.abs(v - MILL.r)) < 1.0 || (u < MILL.c + 1.8 && v > MILL.r + 0.55 && v < MILL.r + 1.5)) continue;
+      if (Math.hypot((u - MILL.c - DITCH[1]) * 0.62, v - MILL.r - 1.04) < 0.42) continue;      // where the ditch comes in
       if (kind === "gold" && i > n * 0.62) continue;                       // this strip has been cut
       tuft.push([...at(u, v, 3), u + v, i, j]);
     }
@@ -2121,12 +2887,18 @@ function drawField(x) {
       for (const j of [0.4, 1.1, 1.8, 2.4]) { const [X, Y] = at(c + n * 0.82, r + j, 3); x.beginPath(); x.ellipse(X + 2, Y + 1, 8, 3.5, 0, 0, 7); x.fillStyle = "rgba(50,38,18,0.35)"; x.fill(); for (let k = -6; k <= 6; k++) { x.beginPath(); x.moveTo(X + k * 1.15, Y + 1 - Math.abs(k) * 0.15); x.quadraticCurveTo(X + k * 0.2, Y - 10, X + k * 0.95, Y - 20 + Math.abs(k) * 0.6); x.strokeStyle = ["#c39c4a", "#d8b660", "#a78340"][(k + 6) % 3]; x.lineWidth = 1.7; x.stroke(); } x.strokeStyle = "#7d5a2c"; x.lineWidth = 2; x.beginPath(); x.moveTo(X - 3, Y - 10); x.lineTo(X + 3, Y - 9.6); x.stroke(); }
     }
   }
-  // the mill race: a stone-lined channel past the wheel, into the first paddy
-  { const r0 = MILL.r + RACE[0], r1 = MILL.r + RACE[1], c0 = C - H, c1 = MILL.c + 1.25;
-    quad(c0, r0 - 0.2, c1, r1 + 0.2, "#6b6250", 6.2); quad(c0, r0, c1, r1, "#4b4537", 6.2); quad(c0, r0 + 0.05, c1 + 0.12, r1, "#2f6f7a", 2.5); quad(c0, r0 + 0.16, c1 + 0.12, r1 - 0.03, "#4b929a", 2.5);
-    raceWall(x, 0); raceWall(x, 1); }
-  // the yard round the mill
-  { const m = MILL; quad(m.c - 0.95, m.r - 0.95, m.c + 0.95, m.r + 0.95, "#9a8a68", 6.5); for (let i = 0; i < 60; i++) { const [X, Y] = at(m.c + (rnd(i, 1, "my") - 0.5) * 1.8, m.r + (rnd(i, 2, "my") - 0.5) * 1.8, 6.5); x.beginPath(); x.ellipse(X, Y, 1.6, 1, 0, 0, 7); x.fillStyle = i % 2 ? "rgba(120,104,74,0.6)" : "rgba(178,164,128,0.6)"; x.fill(); } }
+  // the mill's yard: a grassy bank, worn bare round the building
+  { const m = MILL, c0 = C - H + 0.03, r0 = R - H + 0.03, c1 = C - 0.03, r1 = R - 0.03;
+    quad(c0, r0, c1, r1, "#86a058", 6);
+    for (let i = 0; i < 520; i++) { const [X, Y] = at(c0 + 0.06 + rnd(i, 1, "yd") * (c1 - c0 - 0.12), r0 + 0.06 + rnd(i, 2, "yd") * (r1 - r0 - 0.12), 6); x.beginPath(); x.ellipse(X, Y, 1.5 + rnd(i, 3, "yd") * 1.8, 0.9, 0, 0, 7); x.fillStyle = ["rgba(108,138,70,0.6)", "rgba(150,176,98,0.55)", "rgba(124,152,80,0.6)"][i % 3]; x.fill(); }
+    for (let i = 0; i < 260; i++) { const t = rnd(i, 1, "wr") * 6.283, d = Math.sqrt(rnd(i, 2, "wr")), [X, Y] = at(m.c + 0.12 + Math.cos(t) * d * 1.28, m.r - 0.06 + Math.sin(t) * d * 0.98, 6); x.beginPath(); x.ellipse(X, Y, 5, 2.6, 0, 0, 7); x.fillStyle = i % 3 ? "rgba(158,140,102,0.3)" : "rgba(134,118,84,0.3)"; x.fill(); }
+    // the ditch, cut into the bank and running into the next paddy
+    const a = m.c + DITCH[0], b = m.c + DITCH[1], v0 = m.r + RACE[0], v1 = m.r + RACE[1], bed = (o, z) => { x.beginPath(); for (let i = 0; i <= 20; i++) { const u = a + (b - a) * i / 20; i ? x.lineTo(...at(u, v0 - o + Math.sin(i * 1.3) * 0.02, z)) : x.moveTo(...at(u, v0 - o, z)); } for (let i = 20; i >= 0; i--) x.lineTo(...at(a + (b - a) * i / 20, v1 + o + Math.sin(i * 1.7) * 0.02, z)); x.closePath(); };
+    bed(0.09, 6); x.fillStyle = "#6d6146"; x.fill(); bed(0, 5.5); x.fillStyle = "#3b4a42"; x.fill();
+    x.save(); bed(0, 4.4); x.clip(); { const p = at(a, v0, 4), q = at(b, v1, 4), g = x.createLinearGradient(p[0], p[1], q[0], q[1]); g.addColorStop(0, "#2d5f66"); g.addColorStop(0.5, "#3f7f84"); g.addColorStop(1, "#5a9a98"); x.fillStyle = g; x.fillRect(p[0] - 40, p[1] - 30, 200, 120); }
+    for (let i = 0; i < 70; i++) { const [X, Y] = at(a + rnd(i, 1, "pb") * (b - a), v0 + rnd(i, 2, "pb") * (v1 - v0), 3.6); x.beginPath(); x.ellipse(X, Y, 1.2 + rnd(i, 3, "pb") * 1.3, 0.8, 0, 0, 7); x.fillStyle = i % 2 ? "rgba(190,206,186,0.22)" : "rgba(30,50,48,0.25)"; x.fill(); } x.restore();
+    ditchStones(x, 0, (u, v) => at(m.c + u, m.r + v, 6));
+    for (let i = 0; i < 16; i++) { const e = i % 4, t = rnd(i, 1, "yt"), u = e === 0 ? c0 + 0.12 : e === 1 ? c1 - 0.1 : c0 + 0.2 + t * 2.4, v = e < 2 ? r0 + 0.15 + t * (e ? 1.3 : 1.3) : e === 2 ? r0 + 0.12 : r1 - 0.12; blades(x, ...at(u, v, 6), 5, 8, ["#5d8640", "#7ba352", "#94b867"], "yt" + i, 1.2); } }
 }
 // The light on the ground. By day, a mellow haze. By night: dim and cool it, then put the light back in —
 // warm pools at the doors, lanterns mirrored in the wet stone.
@@ -2214,24 +2986,24 @@ function drawPond(x, t) {
   }
 }
 // The mill wheel, and wind crossing the rice.
-// The dressed stones along the channel: 0 = the far side, 1 = the near side and both ends.
-function raceWall(x, near, c = (h) => h) {
-  const c0 = FIELD.c - 2.85, c1 = MILL.c + 1.25, r0 = MILL.r + RACE[0], r1 = MILL.r + RACE[1], at = (u, v, z) => [wx(u, v), wy(u, v) - z], poly = (p, f) => { x.beginPath(); p.forEach((q, i) => i ? x.lineTo(...q) : x.moveTo(...q)); x.closePath(); x.fillStyle = c(f); x.fill(); };
-  const stone = (a, r, b, q, i, low) => { const h = 8.4 + rnd(i, near, "rc") * 1.4, col = ["#99958a", "#87847a", "#a6a296"][i % 3]; poly([at(a, q, h), at(b, q, h), at(b, q, low), at(a, q, low)], darker(col, 0.1)); poly([at(b, r, h), at(b, q, h), at(b, q, low), at(b, r, low)], darker(col, 0.28)); poly([at(a, r, h), at(b, r, h), at(b, q, h), at(a, q, h)], lighter(col, 0.16)); };
-  const row = (r, low) => { const w = (c1 - c0) / 13; for (let i = 0; i < 13; i++) stone(c0 + i * w + 0.012, r, c0 + (i + 1) * w - 0.012, r + 0.2, i + near, low); };
-  if (!near) { row(r0 - 0.2, 2.5); return; }
-  stone(c0, r0, c0 + 0.16, r1, 4, 2.5);
-  row(r1, 4);
-  // the far end: a stone lip with a slot the water leaves by
-  stone(c1 - 0.02, r0 - 0.2, c1 + 0.2, r1 + 0.2, 5, 3);
-  poly([at(c1 + 0.2, r0 + 0.02, 7), at(c1 + 0.2, r1 - 0.02, 7), at(c1 + 0.2, r1 - 0.02, 2.5), at(c1 + 0.2, r0 + 0.02, 2.5)], "#2c3433");
+// Rounded river stones bedded along the ditch: 0 = the far bank, 1 = the near one.
+function ditchStones(x, near, at) {
+  const L = [], put = (u, v, w, h, i) => L.push([...at(u, v), w, h, ["#8d897e", "#7d7a71", "#9b968a", "#86837a"][i % 4], i]);
+  for (let u = DITCH[0] + 0.04, i = 0; u < DITCH[1] - 0.04; i++) { const w = 3.2 + rnd(i, near, "dw") * 2.6; put(u, (near ? RACE[1] + 0.1 : RACE[0] - 0.09) + (rnd(i, near, "dv") - 0.5) * 0.05, w, w * (0.72 + rnd(i, near, "dh") * 0.3), i); u += w / 32 * 1.45; }
+  // the spring it rises from: a heap of mossy rocks, so the water has somewhere to come from
+  if (near) { put(DITCH[0] - 0.02, RACE[1] - 0.02, 6.5, 8, 1); put(DITCH[0] - 0.1, RACE[1] - 0.16, 7, 10, 2); } else { put(DITCH[0] - 0.08, RACE[0] + 0.02, 7.5, 11, 0); put(DITCH[0] - 0.13, RACE[0] + 0.16, 7, 12, 3); }
+  // a bigger one each side of the mouth
+  put(DITCH[1] - 0.02, near ? RACE[1] + 0.13 : RACE[0] - 0.12, 7, 7.5, near ? 2 : 1);
+  L.sort((p, q) => p[1] - q[1]).forEach(([X, Y, w, h, c, i]) => { x.beginPath(); x.ellipse(X + 1, Y + 0.8, w * 1.12, w * 0.5, 0, 0, 7); x.fillStyle = "rgba(48,52,28,0.3)"; x.fill(); boulder(x, X, Y, w, h, c); if (i % 3 === 1) blades(x, X + w * 0.8, Y + 1.4, 4, 6, ["#5d8640", "#7ba352", "#94b867"], "ds" + near + i, 1); });
 }
 function drawWheel(x, t) {
-  const R = 17, n = 12, mid = (RACE[0] + RACE[1]) / 2, half = 0.13, c0 = MILL.c - 0.3, Z = 6 + R - 5, on = (a, r, d) => { const k = MILL.r + mid - half + d * half * 2; return [wx(c0, k) + Math.cos(a) * r, wy(c0, k) + Math.cos(a) * r * 0.5 + Math.sin(a) * r - Z]; }, c = (h) => skyHex(h), night = SKY === "night", foam = night ? "186,214,230" : "236,247,248";
+  const R = 17, n = 12, mid = (RACE[0] + RACE[1]) / 2, half = 0.13, c0 = MILL.c - 0.04, Z = 6 + R - 4.6, on = (a, r, d) => { const k = MILL.r + mid - half + d * half * 2; return [wx(c0, k) + Math.cos(a) * r, wy(c0, k) + Math.cos(a) * r * 0.5 + Math.sin(a) * r - Z]; }, c = (h) => skyHex(h), night = SKY === "night", foam = night ? "186,214,230" : "236,247,248";
   const path = (pts) => { x.beginPath(); pts.forEach((p, i) => i ? x.lineTo(...p) : x.moveTo(...p)); }, rim = (d, r, w, col) => { path(Array.from({ length: 41 }, (_, i) => on(i / 40 * 6.283, r, d))); x.strokeStyle = c(col); x.lineWidth = w; x.stroke(); };
-  const race = (u, v, z = 2.5) => [wx(MILL.c + u, MILL.r + RACE[0] + 0.1 + v * (RACE[1] - RACE[0] - 0.14)), wy(MILL.c + u, MILL.r + RACE[0] + 0.1 + v * (RACE[1] - RACE[0] - 0.14)) - z];
+  const race = (u, v, z = 4.4) => [wx(MILL.c + u, MILL.r + RACE[0] + 0.1 + v * (RACE[1] - RACE[0] - 0.14)), wy(MILL.c + u, MILL.r + RACE[0] + 0.1 + v * (RACE[1] - RACE[0] - 0.14)) - z];
   // the current, running past
-  x.lineCap = "round"; for (let i = 0; i < 12; i++) { const p = (t * 0.3 + rnd(i, 1, "cu")) % 1, u = -1.85 + p * 2.9, v = 0.1 + rnd(i, 2, "cu") * 0.8; path([race(u, v), race(u + 0.17, v)]); x.strokeStyle = `rgba(${foam},${0.5 * Math.sin(p * 3.14)})`; x.lineWidth = 1; x.stroke(); }
+  // soft glints sliding along with it, fading in and out inside the ditch
+  const glint = (u, v, w, a) => { const [X, Y] = race(u, v); x.save(); x.translate(X, Y); x.rotate(0.464); x.beginPath(); x.ellipse(0, 0, w, 0.75, 0, 0, 7); x.fillStyle = `rgba(${foam},${a})`; x.fill(); x.restore(); };
+  for (let i = 0; i < 13; i++) { const p = (t * (0.13 + rnd(i, 3, "cu") * 0.05) + rnd(i, 1, "cu")) % 1; glint(DITCH[0] + 0.12 + p * (DITCH[1] - DITCH[0] - 0.2), 0.16 + rnd(i, 2, "cu") * 0.68 + Math.sin(t * 1.3 + i) * 0.05, 2.2 + rnd(i, 4, "cu") * 3.4, 0.34 * Math.sin(p * 3.14)); }
   // axle out of the wall, back rim and spokes, paddles, then the front rim
   const wall = [wx(c0, MILL.r + 0.69), wy(c0, MILL.r + 0.69) - Z]; path([wall, on(0, 0, 0)]); x.strokeStyle = c("#3f2a1d"); x.lineWidth = 6; x.lineCap = "butt"; x.stroke();
   const spin = -t * 0.45; rim(0, R, 3, "#4a3224"); rim(0, R * 0.7, 1.6, "#4a3224"); for (let i = 0; i < 6; i++) { const a = spin + i * 1.0472; path([on(a, 0, 0), on(a, R, 0)]); x.strokeStyle = c("#4a3224"); x.lineWidth = 2; x.stroke(); }
@@ -2240,18 +3012,20 @@ function drawWheel(x, t) {
   for (let i = 0; i < 6; i++) { const a = spin + i * 1.0472; path([on(a, 0, 1), on(a, R, 1)]); x.strokeStyle = c("#5d3f2b"); x.lineWidth = 3; x.stroke(); x.strokeStyle = c("#98704a"); x.lineWidth = 1.4; x.stroke(); }
   rim(1, R, 3.8, "#54392a"); rim(1, R, 1.9, "#9a7049"); rim(1, R * 0.7, 2, "#7a5539"); x.beginPath(); x.arc(...on(0, 0, 1.2), 3, 0, 7); x.fillStyle = c("#8d8f92"); x.fill();
   // the water closes over the bottom of the wheel, with a little froth where paddles meet it
-  x.save(); path([race(-0.98, 0, 2.5), race(0.4, 0, 2.5), race(0.4, 1.05, 2.5), race(-0.98, 1.05, 2.5)]); x.closePath(); x.clip(); x.fillStyle = night ? "rgba(46,98,118,0.62)" : "rgba(75,146,154,0.62)"; x.fillRect(race(-1, 1)[0] - 20, race(-1, 0)[1] - 20, 120, 90); x.restore();
-  for (let i = 0; i < 9; i++) { const p = (t * 0.6 + i / 9) % 1, q = race(-0.55 + p * 0.75, 0.2 + (i % 3) * 0.3); x.beginPath(); x.ellipse(q[0], q[1], 1.4 + p * 2.6, 0.8 + p * 1.2, 0, 0, 7); x.fillStyle = `rgba(${foam},${0.6 * (1 - p)})`; x.fill(); }
-  raceWall(x, 1, c);
-  // and out through the slot into the paddy
-  { const e = MILL.c + 1.46, q = (v, z, o = 0) => [wx(e + o, MILL.r + RACE[0] + 0.05 + v * 0.3), wy(e + o, MILL.r + RACE[0] + 0.05 + v * 0.3) - z]; path([q(0, 6), q(1, 6), q(1.05, 2, 0.05), q(-0.05, 2, 0.05)]); x.closePath(); x.fillStyle = night ? "#5f93a6" : "#8cc4c8"; x.fill();
-    for (let i = 0; i < 5; i++) { const p = (t * 0.8 + i / 5) % 1, v = (i + 0.5) / 5; path([q(v, 6 - p * 3), q(v, 4.6 - p * 3, 0.03)]); x.strokeStyle = `rgba(${foam},0.8)`; x.lineWidth = 0.8; x.stroke(); const m = q((i * 0.4) % 1, 1.6, 0.05 + p * 0.16); x.beginPath(); x.ellipse(m[0], m[1], 1.2 + p * 3, 0.7 + p * 1.4, 0, 0, 7); x.fillStyle = `rgba(${foam},${0.6 * (1 - p)})`; x.fill(); } }
+  x.save(); path([race(-0.68, -0.1), race(0.72, -0.1), race(0.72, 1.1), race(-0.68, 1.1)]); x.closePath(); x.clip(); x.fillStyle = night ? "rgba(46,98,118,0.62)" : "rgba(75,146,154,0.62)"; x.fillRect(race(-1, 1)[0] - 20, race(-1, 0)[1] - 20, 140, 100); x.restore();
+  for (let i = 0; i < 9; i++) { const p = (t * 0.6 + i / 9) % 1, q = race(-0.05 + p * 0.7, 0.2 + (i % 3) * 0.3); x.beginPath(); x.ellipse(q[0], q[1], 1.2 + p * 2.4, 0.7 + p * 1.1, 0.3, 0, 7); x.fillStyle = `rgba(${foam},${0.5 * (1 - p)})`; x.fill(); }
+  { const e = thingPic("ditch"); x.drawImage(e.cv, wx(MILL.c, MILL.r) - e.ox, wy(MILL.c, MILL.r) - 6 - e.oy, e.w, e.h); }
+  // where it slips over the lip into the paddy: a pale tongue of water, then rings widening out
+  { const m = (u, v, z) => [wx(MILL.c + DITCH[1] + u, MILL.r + 1.04 + v), wy(MILL.c + DITCH[1] + u, MILL.r + 1.04 + v) - z], g0 = m(-0.12, 0, 4.4), g1 = m(0.34, 0, 3), g = x.createLinearGradient(...g0, ...g1); g.addColorStop(0, `rgba(${foam},0)`); g.addColorStop(0.35, `rgba(${foam},0.42)`); g.addColorStop(1, `rgba(${foam},0)`);
+    const w = 0.02 * Math.sin(t * 1.7); x.beginPath(); x.moveTo(...m(-0.12, -0.14, 4.4)); x.quadraticCurveTo(...m(0.12, -0.17 + w, 3.6), ...m(0.36, -0.26, 3)); x.quadraticCurveTo(...m(0.46, 0, 3), ...m(0.36, 0.26, 3)); x.quadraticCurveTo(...m(0.12, 0.17 + w, 3.6), ...m(-0.12, 0.14, 4.4)); x.closePath(); x.fillStyle = g; x.fill();
+    for (let i = 0; i < 3; i++) { const p = (t * 0.28 + i / 3) % 1, q = m(0.16 + p * 0.16, 0, 3); x.beginPath(); x.ellipse(q[0], q[1], 3 + p * 11, 1.5 + p * 5, 0, -0.9, 2.5); x.strokeStyle = `rgba(${foam},${0.42 * (1 - p) * Math.min(1, p * 5)})`; x.lineWidth = 0.9; x.stroke(); }
+    for (let i = 0; i < 7; i++) { const p = (t * 0.5 + rnd(i, 1, "fm")) % 1, q = m(0.04 + p * 0.22, (rnd(i, 2, "fm") - 0.5) * 0.26 * (1 + p), 3.4); x.beginPath(); x.ellipse(q[0], q[1], 0.8 + p * 1.3, 0.5 + p * 0.7, 0, 0, 7); x.fillStyle = `rgba(${foam},${0.5 * Math.sin(p * 3.14)})`; x.fill(); } }
   // drips off the rising paddles
   for (let i = 0; i < 6; i++) { const p = (t * 0.9 + i / 6) % 1, q = on(0.5 - i * 0.14, R * 1.05, (i % 3) / 2); x.beginPath(); x.ellipse(q[0], q[1] + p * p * 14, 0.8, 1.5, 0, 0, 7); x.fillStyle = `rgba(${foam},${0.7 * (1 - p)})`; x.fill(); }
 }
 function drawWind(x, t) {
   const pic = glowPic("wind", 64, g => { const q = g.createRadialGradient(0, 0, 0, 0, 0, 32); q.addColorStop(0, "rgba(255,255,220,0.9)"); q.addColorStop(1, "rgba(255,255,220,0)"); g.fillStyle = q; g.fillRect(-32, -32, 64, 64); });
-  PADDIES.forEach(([a, b, kind], i) => { if (kind === "young") return; const c = FIELD.c + a, r = FIELD.r + b, n = PADDY; x.save(); x.beginPath(); [[c, r], [c + n, r], [c + n, r + n], [c, r + n]].forEach(([u, v], j) => j ? x.lineTo(wx(u, v), wy(u, v) - 9) : x.moveTo(wx(u, v), wy(u, v) - 9)); x.closePath(); x.clip(); x.globalAlpha = SKY === "day" ? 0.3 : 0.17; for (const d of [0, 0.5]) { const p = ((t * 0.12 + d + i * 0.2) % 1) * 1.5 - 0.25, X = wx(c + n * p, r + n * 0.5), Y = wy(c + n * p, r + n * 0.5) - 9; x.save(); x.translate(X, Y); x.rotate(-0.46); x.drawImage(pic, -62, -11, 124, 22); x.restore(); } x.restore(); });
+  PADDIES.forEach(([a, b, kind], i) => { if (kind === "young" || kind === "yard") return; const c = FIELD.c + a, r = FIELD.r + b, n = PADDY; x.save(); x.beginPath(); [[c, r], [c + n, r], [c + n, r + n], [c, r + n]].forEach(([u, v], j) => j ? x.lineTo(wx(u, v), wy(u, v) - 9) : x.moveTo(wx(u, v), wy(u, v) - 9)); x.closePath(); x.clip(); x.globalAlpha = SKY === "day" ? 0.3 : 0.17; for (const d of [0, 0.5]) { const p = ((t * 0.12 + d + i * 0.2) % 1) * 1.5 - 0.25, X = wx(c + n * p, r + n * 0.5), Y = wy(c + n * p, r + n * 0.5) - 9; x.save(); x.translate(X, Y); x.rotate(-0.46); x.drawImage(pic, -62, -11, 124, 22); x.restore(); } x.restore(); });
 }
 // Whoever is inside a building, walking about. It's the same villager you saw
 // go in: drawn whole, then kept only where that wall has glass or an open door.
@@ -2264,14 +3038,14 @@ function drawInside(x, e, X, Y, people, t, sprite) {
   people.forEach(w => {
     if (w.inAt == null) w.inAt = t;
     // stroll to a spot, stand a moment, stroll to the next; the first walk starts at the door
-    const s = (t - w.inAt) / 5, k = Math.floor(s), f = Math.min(1, (s - k) / 0.72), stop = (i) => i <= 0 ? door * turn : 0.05 + 0.9 * rnd(w.id, i, "room"), u0 = stop(k), u1 = stop(k + 1), u = u0 + (u1 - u0) * f, [px, py, wall] = spot(u), n = spot(Math.max(0, Math.min(1, u + Math.sign(u1 - u0) * 0.02))), moving = f < 1, mask = e.glass[wall];
+    const s = (t - w.inAt) / 5, k = Math.floor(s), f = Math.min(1, (s - k) / 0.72), stop = (i) => i <= 0 || (w.stops && i >= w.stops) ? door * turn : 0.05 + 0.9 * rnd(w.id, i, "room"), u0 = stop(k), u1 = stop(k + 1), u = u0 + (u1 - u0) * f, [px, py, wall] = spot(u), n = spot(Math.max(0, Math.min(1, u + Math.sign(u1 - u0) * 0.02))), moving = f < 1, mask = e.glass[wall];
     if (!mask) return;
     const im = sprite(w, moving ? facing(n[0] - px, n[1] - py) : (wall === 0) === (sx > 0) ? "south-west" : "south-east"); if (!im) return;
     const fr = moving ? Math.floor(t * 8 + w.seed) % im.n : 0;
     g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, S * Q, S * Q); g.imageSmoothingEnabled = false;
     g.drawImage(im.cv, fr * im.w, 0, im.w, im.h, (S / 2 - im.w * 0.265) * Q, (S - 5 - im.h * 0.53) * Q, im.w * 0.53 * Q, im.h * 0.53 * Q);
-    g.globalCompositeOperation = "source-atop"; g.fillStyle = SKY === "night" ? "rgba(255,176,84,0.2)" : "rgba(120,96,70,0.14)"; g.fillRect(0, 0, S * Q, S * Q);       // lamplight on them
-    g.globalCompositeOperation = "destination-in"; g.imageSmoothingEnabled = true; g.setTransform(Q, 0, 0, Q, (S / 2 - px) * Q, (S - 6 - py) * Q); g.drawImage(mask, -e.ox, -e.oy, e.w, e.h);
+    g.globalCompositeOperation = "source-atop"; g.fillStyle = SKY === "night" ? "rgba(255,176,84,0.24)" : "rgba(150,112,66,0.26)"; g.fillRect(0, 0, S * Q, S * Q);       // the light in the room
+    g.globalCompositeOperation = "destination-in"; g.imageSmoothingEnabled = true; g.setTransform(Q, 0, 0, Q, (S / 2 - px) * Q, (S - 6 - py) * Q); g.drawImage(mask.cv, mask.x, mask.y, mask.w, mask.h);
     x.drawImage(paneCv, X + px - S / 2, Y + py - S + 6, S, S);
   });
 }
@@ -2393,7 +3167,7 @@ function planRoute(from, to, lvA = 2, lvB = 2) {
   const mid = []; for (let q = e; q; q = prev.get(k(q))) mid.unshift(q);
   // [x, y, how far back it sorts]: in front of the building while on its steps
   const spot = (p, d, z) => { const [c, r] = front(p, d); return [wx(c, r), wy(c, r) - z, Math.max(c + r, p.c + p.r + 1.6)]; };
-  const door = (p, id, lv) => { const h = plinthOf(id, lv), f = FRONT - (id === "dojo" && lv > 1 ? 0.35 : 0); const run = stairRun(h); return [spot(p, f + 0.3, h * 0.9), spot(p, f + 0.24 + run, 2), spot(p, f + 0.4 + run, 0)]; };
+  const door = (p, id, lv) => { const h = plinthOf(id, lv), f = FRONT - (id === "dojo" && lv > 1 ? 0.35 : 0); const run = stairRun(h); return [spot(p, f + 0.07, h), spot(p, f + 0.26, h), spot(p, f + 0.24 + run, 2), spot(p, f + 0.4 + run, 0)]; };
   const stops = [...door(A, from, lvA), ...mid.map(([c, r]) => [wx(c, r), wy(c, r), c + r]), ...door(B, to, lvB).reverse()], out = [];
   for (let i = 0; i < stops.length - 1; i++) { const [a, b] = [stops[i], stops[i + 1]], n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 5)); for (let j = 0; j < n; j++) out.push([0, 1, 2].map(q => a[q] + (b[q] - a[q]) * j / n)); }
   out.push(stops[stops.length - 1]);
@@ -2421,11 +3195,12 @@ function canPlace(data, c, r) {
   return true;
 }
 
-function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlace, onPickDecor }) {
+const GROUND = { sky: null, cv: null };      // the painted ground, kept while you move between screens
+function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlace, onPickDecor, preview }) {
   const ref = useRef(null);
   const view = useRef({ x: 0, y: 0, z: 0.6, ready: false });
-  const live = useRef({ sim, data, dk, mode });
-  live.current = { sim, data, dk, mode };
+  const live = useRef({ sim, data, dk, mode, preview });
+  live.current = { sim, data, dk, mode, preview };
   const hover = useRef(null);
   const walkers = useRef([]);
   const groundCache = useRef(null);
@@ -2463,13 +3238,14 @@ function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlac
     if (ro) ro.observe(cv);
 
     const drawGround = () => {
+      if (GROUND.cv && GROUND.sky === SKY) { groundCache.current = GROUND.cv; return; }
       const g = document.createElement("canvas");
       g.width = WORLD_W * GROUND_SCALE; g.height = WORLD_H * GROUND_SCALE;
       const x = g.getContext("2d");
       x.scale(GROUND_SCALE, GROUND_SCALE);
       drawGroundArt(x);
       duskOnGround(x);
-      groundCache.current = g;
+      groundCache.current = g; GROUND.cv = g; GROUND.sky = SKY;
     };
 
     const frame = (now) => {
@@ -2481,6 +3257,7 @@ function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlac
       if (!groundCache.current) drawGround();
       const W = cv.width, H = cv.height, dpr = W / cv.getBoundingClientRect().width || 1;
       const v = view.current;
+      if (v.to) { const q = Math.min(1, dt * 7); for (const f of ["x", "y", "z"]) v[f] += (v.to[f] - v[f]) * q; if (Math.abs(v.to.z - v.z) < 0.004 && Math.abs(v.to.x - v.x) < 0.6 && Math.abs(v.to.y - v.y) < 0.6) v.to = null; }
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = LAND[SKY]; ctx.fillRect(0, 0, W, H);
       ctx.setTransform(v.z * dpr, 0, 0, v.z * dpr, v.x * dpr, v.y * dpr);
@@ -2530,38 +3307,32 @@ function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlac
           }
           // name tag: drawn last, so trees and roofs never hide it
           labels.push(() => {
-            const tn = tonightOf(D, b.id, DK, lv);
-            const left = b.need && !empty ? leftToday(D, b.id, DK) : 0;
-            const k = Math.max(1, Math.min(2.2, 0.8 / view.current.z));
+            // a small sign tucked under the building. It stays the same size on
+            // your screen however far you zoom in, so it never covers the map.
+            const show = !live.current.preview, tn = show ? tonightOf(D, b.id, DK, lv) : null;
+            const left = show && b.need && !empty ? leftToday(D, b.id, DK) : 0, done = !left && tn && tn.state === "open";
+            const k = 1 / view.current.z;
             ctx.save();
             ctx.textBaseline = "middle";
-            ctx.font = "600 13px Oswald, 'Arial Narrow', ui-sans-serif, sans-serif";
-            const name = (empty ? `Build ${b.name}` : b.name).toUpperCase();
-            const nw = ctx.measureText(name).width;
-            ctx.font = "700 10px 'JetBrains Mono', ui-monospace, monospace";
-            const lvTxt = empty ? "" : `LVL ${lv}`;
-            const lw = lvTxt ? ctx.measureText(lvTxt).width + 12 : 0;
-            const badge = left > 0 ? 18 : 0;
-            const tw = 20 + nw + lw + badge + (badge ? 4 : 0);
+            const F1 = "600 11px Oswald, 'Arial Narrow', ui-sans-serif, sans-serif", F2 = "700 8.5px 'JetBrains Mono', ui-monospace, monospace";
+            ctx.font = F1; const name = (empty ? `Build ${b.name}` : b.name).toUpperCase(), nw = ctx.measureText(name).width;
+            ctx.font = F2; const lvTxt = empty ? "" : `LV ${lv}`, lw = lvTxt ? ctx.measureText(lvTxt).width + 5 : 0;
+            const todo = left ? `${left} TO DO` : "", ck = done ? 11 : 0, dw = todo ? ctx.measureText(todo).width + 12 : 0;
+            const tw = Math.max(nw + lw + ck + 14, dw), th = todo ? 28 : 16;
             // nudge a tag that would be cut off by the edge of the screen
-            const vw = view.current, half = tw / 2 * k + 5 / vw.z, x0 = -vw.x / vw.z + half, x1 = (W / dpr - vw.x) / vw.z - half;
+            const vw = view.current, half = (tw / 2 + 4) * k, x0 = -vw.x / vw.z + half, x1 = (W / dpr - vw.x) / vw.z - half;
+            const under = empty ? baseY + 4 : wy(p.c, p.r) + Math.min(66, Math.max(48, buildingPic(b.id, lv, p.flip).box.b)) + 2;
             const tagX = Math.max(baseX - 60, Math.min(baseX + 60, Math.max(x0, Math.min(x1, baseX))));
-            ctx.translate(tagX, baseY + 8); ctx.scale(k, k);
-            ctx.fillStyle = "rgba(15,14,12,0.82)";
-            roundRect(ctx, -tw / 2, 0, tw, 22, 11); ctx.fill();
-            ctx.fillStyle = tn ? STATE_COLOR[tn.state] : ACCENT;
-            ctx.beginPath(); ctx.arc(-tw / 2 + 10, 11, 3.5, 0, 7); ctx.fill();
-            ctx.fillStyle = "#f4efe6"; ctx.font = "600 13px Oswald, 'Arial Narrow', ui-sans-serif, sans-serif";
-            ctx.fillText(name, -tw / 2 + 18, 11.5);
-            if (lvTxt) {
-              ctx.fillStyle = "rgba(244,239,230,0.55)"; ctx.font = "700 10px 'JetBrains Mono', ui-monospace, monospace";
-              ctx.fillText(lvTxt, -tw / 2 + 18 + nw + 8, 11.5);
-            }
-            if (badge) {
-              const cx = tw / 2 - 12;
-              ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.arc(cx, 11, 8, 0, 7); ctx.fill();
-              ctx.fillStyle = "#1a1206"; ctx.font = "800 10px 'JetBrains Mono', ui-monospace, monospace"; ctx.textAlign = "center";
-              ctx.fillText(String(left), cx, 11.5); ctx.textAlign = "left";
+            newHits.push({ id: b.id, x0: tagX - tw / 2 * k, x1: tagX + tw / 2 * k, y0: under, y1: under + th * k, d: 999 });
+            ctx.translate(tagX, under); ctx.scale(k, k);
+            ctx.fillStyle = "rgba(15,14,12,0.8)"; roundRect(ctx, -tw / 2, 0, tw, th, 6); ctx.fill();
+            const l0 = -(nw + lw + ck) / 2;
+            ctx.font = F1; ctx.fillStyle = "#f4efe6"; ctx.fillText(name, l0, 8.6);
+            if (lvTxt) { ctx.font = F2; ctx.fillStyle = "rgba(244,239,230,0.72)"; ctx.fillText(lvTxt, l0 + nw + 5, 8.8); }
+            if (done) { const q = l0 + nw + lw + 5; ctx.strokeStyle = GOOD; ctx.lineWidth = 1.7; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.beginPath(); ctx.moveTo(q, 8.4); ctx.lineTo(q + 2.2, 10.8); ctx.lineTo(q + 6.4, 5.6); ctx.stroke(); }
+            if (todo) {
+              ctx.save(); roundRect(ctx, -tw / 2, 0, tw, th, 6); ctx.clip(); ctx.fillStyle = ACCENT; ctx.fillRect(-tw / 2, 16, tw, 12); ctx.restore();
+              ctx.font = "800 8.5px 'JetBrains Mono', ui-monospace, monospace"; ctx.textAlign = "center"; ctx.fillStyle = "#1a1206"; ctx.fillText(todo, 0, 22.4); ctx.textAlign = "left";
             }
             ctx.restore();
           });
@@ -2635,16 +3406,15 @@ function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlac
         }
         w.t += dt * 7;                            // steps are about 5 pixels apart
         const i = Math.floor(w.t);
-        if (i >= w.route.length - 1) { w.at = w.to; w.route = null; w.wait = 8 + roll(w.id + now) * 14; w.inAt = now / 1000; continue; }
+        if (i >= w.route.length - 1) { w.at = w.to; w.route = null; w.stops = 2 + Math.floor(roll(w.id + now) * 3); w.wait = w.stops * 5 - 1.3; w.inAt = now / 1000; continue; }
         const a = w.route[i], b = w.route[i + 1], f = w.t - i;
         const ahead = w.route[Math.min(w.route.length - 1, i + 4)];
         const e = IMG.get(`/villager-${w.look}-walk-${facing(ahead[0] - a[0], ahead[1] - a[1])}.png`);
         const ends = Math.min(w.t, w.route.length - 1 - w.t);          // steps from a door
-        const lane = (((w.seed * 5) % 13) - 6) * Math.min(1, Math.max(0, ends - 7) / 10);       // so they don't walk in single file, but do use the door
+        const lane = (((w.seed * 5) % 13) - 6) * Math.min(1, Math.max(0, ends - 9) / 10);       // so they don't walk in single file, but do use the door
         const X = a[0] + (b[0] - a[0]) * f + lane, Y = a[1] + (b[1] - a[1]) * f + lane * 0.4;
         w.X = X; w.Y = Y;
         items.push({ depth: a[2] + (b[2] - a[2]) * f + lane * 0.03, draw: () => {
-          ctx.globalAlpha = Math.min(1, ends / 3);            // in through the door
           ctx.fillStyle = "rgba(0,0,0,0.25)";
           ctx.beginPath(); ctx.ellipse(X, Y + 1, 9, 4, 0, 0, 7); ctx.fill();
           if (e && e.ok) {
@@ -2663,7 +3433,7 @@ function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlac
       items.sort((a, b) => a.depth - b.depth);
       items.forEach(it => it.draw());
       hits.current = newHits;
-      cv.__map = { inside: walkers.current.reduce((m, w) => { if (!w.route) m[w.at || "hall"] = (m[w.at || "hall"] || 0) + 1; return m; }, {}), view: view.current, hits: newHits, people: walkers.current.filter(w => w.X != null).map(w => ({ id: w.id, name: w.v.name, x: w.X, y: w.Y })), sky: SKY, tile: (c, r) => ({ x: wx(c + 0.5, r + 0.5), y: wy(c + 0.5, r + 0.5) }), can: (c, r) => canPlace(live.current.data, c, r) };   // lets the tests find buildings
+      cv.__map = { walkers: walkers.current, inside: walkers.current.reduce((m, w) => { if (!w.route) m[w.at || "hall"] = (m[w.at || "hall"] || 0) + 1; return m; }, {}), view: view.current, hits: newHits, people: walkers.current.filter(w => w.X != null).map(w => ({ id: w.id, name: w.v.name, x: w.X, y: w.Y })), sky: SKY, tile: (c, r) => ({ x: wx(c + 0.5, r + 0.5), y: wy(c + 0.5, r + 0.5) }), can: (c, r) => canPlace(live.current.data, c, r) };   // lets the tests find buildings
 
       // lamplight, on top of everything that isn't in front of it
       ctx.globalCompositeOperation = "lighter";
@@ -2717,6 +3487,7 @@ function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlac
   const local = (e) => { const r = ref.current.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   const onDown = (e) => {
     ref.current.setPointerCapture && ref.current.setPointerCapture(e.pointerId);
+    view.current.to = null;
     pts.current.set(e.pointerId, local(e));
     const arr = [...pts.current.values()];
     gesture.current = arr.length === 1
@@ -2771,6 +3542,12 @@ function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlac
       const near = walkers.current.filter(w => w.X != null).map(w => ({ w, d: Math.hypot(w.X - X, (w.Y - 15 - Y) * 0.85) })).filter(q => q.d < reach).sort((a, b) => a.d - b.d)[0];
       if (near && onVillager) { haptic(8); onVillager(near.w.id); return; }
       const hit = hits.current.filter(h => X >= h.x0 && X <= h.x1 && Y >= h.y0 && Y <= h.y1).sort((a, b) => b.d - a.d)[0];
+      if (preview) {                    // in the preview a tap flies in for a closer look, and out again
+        const r = ref.current.getBoundingClientRect(), p2 = hit && MAP_PLOTS[hit.id], near = hit && v.at === hit.id && v.z > 1.4;
+        if (!hit && v.z < 1.4) return;
+        const z = !hit || near ? Math.max(r.width / 1000, r.height / 1280, Math.min(r.width / 716, r.height / 1000)) : 1.9, X0 = !hit || near ? MID.x : wx(p2.c, p2.r), Y0 = !hit || near ? MID.y - 62 : wy(p2.c, p2.r) - 40;
+        v.at = !hit || near ? null : hit.id; v.to = { z, x: r.width / 2 - X0 * z, y: r.height / 2 - Y0 * z }; return;
+      }
       if (hit) onOpen(hit.id);
     }
   };
@@ -2832,13 +3609,16 @@ function VillageScreen({ data, sim, today, onTap, onEdit, onNew, onOpen, onSetti
     haptic(14); setMode(null);
   };
   const [info, setInfo] = useState(false);
+  const [preview, setPreview] = useState(false);
+  const [old, setOld] = useState(OLD_LOOK);
+  const Map = old && !mode ? OldVillageCanvas : VillageCanvas, tall = "max(420px, calc(100dvh - 150px - env(safe-area-inset-top, 0px)))";
+  const flipSky = () => update(d => ({ ...d, settings: { ...d.settings, sky: skyOf(d) === "day" ? "night" : "day" } }));
   return (
     <div style={{ padding: "0 16px 30px" }}>
       {/* THE MAP, edge to edge, with the numbers floating on it */}
       <div style={{ margin: "0 -16px", position: "relative" }}>
-        <VillageCanvas data={data} sim={sim} dk={today} onOpen={onOpen} onVillager={onVillager} update={update}
-          mode={mode} onPlace={place} onPickDecor={setSell}
-          height="max(420px, calc(100dvh - 150px - env(safe-area-inset-top, 0px)))"/>
+        {preview ? <div style={{ height: tall, background: LAND[SKY] }}/> : <Map data={data} sim={sim} dk={today} onOpen={onOpen} onVillager={onVillager} update={update}
+          mode={mode} onPlace={place} onPickDecor={setSell} height={tall}/>}
         <div style={{ position: "absolute", top: 12, left: 12, right: 12, display: "flex", alignItems: "flex-start", gap: 8, pointerEvents: "none" }}>
           <div onClick={() => setInfo(true)} style={{ ...glass, borderRadius: 16, padding: "8px 12px 9px", pointerEvents: "auto", flexShrink: 0, cursor: "pointer" }}>
             <div style={{ ...T.label, fontSize: 9.5 }}>Your village ›</div>
@@ -2862,12 +3642,18 @@ function VillageScreen({ data, sim, today, onTap, onEdit, onNew, onOpen, onSetti
           </div>
         </div>
         {!mode && (
-          <button onClick={() => { haptic(8); update(d => ({ ...d, settings: { ...d.settings, sky: skyOf(d) === "day" ? "night" : "day" } })); }}
-            aria-label={skyOf(data) === "day" ? "Switch to night" : "Switch to day"}
-            style={{ position: "absolute", top: 64, right: 12, width: 44, height: 44, borderRadius: 22, ...glass, color: ACCENT, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
-            <Icon name={skyOf(data) === "day" ? "moon" : "sun"} size={21}/>
-          </button>
+          <div style={{ position: "absolute", top: 64, right: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+            {[!old && [skyOf(data) === "day" ? "moon" : "sun", skyOf(data) === "day" ? "Switch to night" : "Switch to day", flipSky],
+              ["eye", "Preview every level", () => setPreview(true)],
+              ["swap", old ? "Switch to the new map" : "Switch to the old map", () => { OLD_LOOK = !old; setOld(!old); }]].filter(Boolean).map(([icon, name, go]) => (
+              <button key={icon} onClick={() => { haptic(8); go(); }} aria-label={name}
+                style={{ width: 44, height: 44, borderRadius: 22, ...glass, color: ACCENT, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <Icon name={icon} size={21}/>
+              </button>
+            ))}
+          </div>
         )}
+        {old && !mode && <div style={{ position: "absolute", top: 78, left: 12, ...glass, borderRadius: 999, padding: "6px 11px", ...T.label, fontSize: 9.5, color: ACCENT }}>Old map</div>}
         <div style={{ position: "absolute", left: 12, right: 12, bottom: 12, ...glass, borderRadius: 18, display: "flex" }}>
           <HudStat label="Happiness" value={sim.happy} color={needColor(sim.happy)} bar={sim.happy} onClick={() => setInfo(true)}/>
           <div style={{ width: 1, background: HAIR, margin: "10px 0" }}/>
@@ -2963,6 +3749,7 @@ function VillageScreen({ data, sim, today, onTap, onEdit, onNew, onOpen, onSetti
       {letter && <Confirm title={`A note from ${letter.name}`} danger={false} yes="Close" onYes={() => setLetter(null)} onNo={() => setLetter(null)}
         body={<div style={{ background: "#efe6d2", borderRadius: 12, padding: 14, fontFamily: "Georgia, serif", fontSize: 15, lineHeight: 1.55, color: "#3a2f22", textAlign: "left" }}>{letter.letter}</div>}/>}
 
+      {preview && <VillagePreview data={data} sim={sim} today={today} onSky={flipSky} onClose={() => { setPreview(false); setOld(OLD_LOOK); }}/>}
       {info && <VillageInfo sim={sim} onClose={() => setInfo(false)} onVillager={(id) => { setInfo(false); onVillager(id); }}/>}
     </div>
   );
