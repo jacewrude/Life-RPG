@@ -1157,10 +1157,10 @@ let OLD_LOOK = false;                // which map you're looking at; back to the
 function VillagePreview({ data, sim, today, onSky, onClose }) {
   const [lv, setLv] = useState(5);
   const [old, setOld] = useState(OLD_LOOK);
-  const demo = useMemo(() => ({ ...sim, built: new Set(BUILDING_IDS), villagers: Array.from({ length: Math.max(8, HOMES[lv]) }, (_, i) => newVillager(i, today)),
+  const demo = useMemo(() => ({ ...sim, built: new Set(BUILDING_IDS), villagers: Array.from({ length: Math.max(8, HOMES[lv]) }).reduce((all, _, i) => [...all, newVillager(i, today, all)], []),
     ledger: { ...sim.ledger, hallLv: lv, levels: Object.fromEntries(BUILDING_IDS.map(id => [id, lv])) } }), [sim, lv, today]);
   const Map = old ? OldVillageCanvas : VillageCanvas;
-  const seg = (on) => ({ flex: 1, height: 40, borderRadius: 11, border: "none", cursor: "pointer", fontFamily: DISPLAY, fontSize: 15, fontWeight: 600, letterSpacing: 0.4, textTransform: "uppercase", background: on ? ACCENT : "rgba(244,239,230,0.08)", color: on ? "#1a1206" : SOLID });
+  const seg = (on) => ({ flex: 1, height: 40, borderRadius: 11, border: "none", cursor: "pointer", fontFamily: DISPLAY, fontSize: 15, fontWeight: 600, letterSpacing: 0.4, textTransform: "uppercase", background: on ? ACCENT : "rgba(243,234,216,0.08)", color: on ? "#1a1206" : SOLID });
   const round = { width: 44, height: 44, borderRadius: 22, ...glass, color: ACCENT, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" };
   return (
     <div role="dialog" aria-label="Village preview" style={{ position: "fixed", inset: 0, zIndex: 60, background: BG }}>
@@ -1271,10 +1271,10 @@ function villageHappiness(vs, built) {
   if (!vs.length) return 0;
   return Math.round(vs.reduce((s, v) => s + happinessOf(v, built), 0) / vs.length);
 }
-function newVillager(serial, dk) {
+function newVillager(serial, dk, others = []) {
   const needs = {}; NEEDS.forEach(n => needs[n.id] = START_NEED);
   return { id: "v" + serial, name: NAMES[serial % NAMES.length] + (serial >= NAMES.length ? " " + (Math.floor(serial / NAMES.length) + 1) : ""),
-    serial, needs, sick: false, since: dk, pride: 0, log: [],
+    serial, look: pickLook(serial, others.map(v => v.look)), needs, sick: false, since: dk, pride: 0, log: [],
     fav: favOf(serial), trait: TRAITS[favOf(serial)][0], about: TRAITS[favOf(serial)][1], birthday: birthdayOf(serial),
     friends: [], friendBonus: 0, bdayBonus: 0 };
 }
@@ -1285,7 +1285,7 @@ function simulate(data, today, led) {
   const founded = data.town.founded;
   let serial = 0;
   let vs = [];
-  for (let i = 0; i < START_POP; i++) vs.push(newVillager(serial++, founded));
+  for (let i = 0; i < START_POP; i++) vs.push(newVillager(serial++, founded, vs));
   const events = [];
   const nights = [];             // one entry per night: what happened, building by building
   let moveClock = 0;
@@ -1427,10 +1427,10 @@ function simulate(data, today, led) {
             if (back) {
               gone.splice(gone.indexOf(back), 1);
               const needs = {}; NEEDS.forEach(n => needs[n.id] = START_NEED);
-              vs.push({ ...back, needs, sick: false, pride: 0, friendBonus: 0, bdayBonus: 0, since: dk, letter: undefined, leftOn: undefined });
+              vs.push({ ...back, look: vs.some(v => v.look === back.look) ? pickLook(back.serial, vs.map(v => v.look)) : back.look, needs, sick: false, pride: 0, friendBonus: 0, bdayBonus: 0, since: dk, letter: undefined, leftOn: undefined });
               events.push({ dk, kind: "returned", name: back.name });
             } else {
-              const v = newVillager(serial++, dk);
+              const v = newVillager(serial++, dk, vs);
               vs.push(v);
               events.push({ dk, kind: "arrived", name: v.name });
             }
@@ -1555,24 +1555,33 @@ function fmtClock(sec) {
 // ═══════════════════════════════════════════════════════════════════════════
 //  THE LOOK
 // ═══════════════════════════════════════════════════════════════════════════
-const BG     = "#0f0e0c";
-const BG_UP  = "#1a1815";
-const BG_UP2 = "#24211c";
-const SOLID  = "#f4efe6";
-const DIM    = "rgba(244,239,230,0.62)";
-const FAINT  = "rgba(244,239,230,0.34)";
-const HAIR   = "rgba(244,239,230,0.10)";
-const ACCENT = "#f2a93b";
-const GOOD   = "#7ccf8a";
-const BAD    = "#ef6a55";
+// The colours come from the map, and change with it: indigo dusk at night, deep
+// garden green by day. The backgrounds are set on the page by paintTheme, so
+// one switch recolours every screen.
+const THEMES = {
+  night: { bg: "#171c31", up: "#212843", up2: "#2d3555", hair: "rgba(198,206,240,0.14)", glass: "rgba(20,25,46,0.7)" },
+  day:   { bg: "#1f2f29", up: "#2a3d35", up2: "#375045", hair: "rgba(222,236,206,0.14)", glass: "rgba(26,41,35,0.72)" },
+};
+const paintTheme = (sky) => { try { const t = THEMES[sky] || THEMES.night, r = document.documentElement.style; for (const k in t) r.setProperty("--v-" + k, t[k]); r.background = t.bg; if (document.body) document.body.style.background = t.bg; let m = document.querySelector("meta[name=theme-color]"); if (m) m.setAttribute("content", t.bg); } catch {} };
+const BG     = "var(--v-bg, #171c31)";
+const BG_UP  = "var(--v-up, #212843)";
+const BG_UP2 = "var(--v-up2, #2d3555)";
+const HAIR   = "var(--v-hair, rgba(198,206,240,0.14))";
+const SOLID  = "#f3ead8";
+const DIM    = "rgba(243,234,216,0.7)";
+const FAINT  = "rgba(243,234,216,0.46)";
+const ACCENT = "#eeb45f";          // lantern light
+const PAPER  = "#ead7ae";          // a paper screen with a lamp behind it
+const GOOD   = "#9bcf8f";          // new leaves
+const BAD    = "#e8785f";          // red lacquer
 const FONT   = "ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif";
-const DISPLAY= "'Oswald', 'Arial Narrow', ui-sans-serif, sans-serif";       // tall, condensed, shouty
-const MONO   = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-// Load the two web fonts once. If they fail, the fallbacks above still work.
+const DISPLAY= "'Zen Maru Gothic', 'Hiragino Maru Gothic ProN', ui-rounded, ui-sans-serif, sans-serif";       // soft and rounded, like a hand-painted shop sign
+const MONO   = "'Zen Maru Gothic', 'Hiragino Maru Gothic ProN', ui-rounded, ui-sans-serif, system-ui, sans-serif";   // small rounded labels
+// Load the lettering once. If it fails, the fallbacks above still work.
 if (typeof document !== "undefined" && !document.getElementById("v-fonts")) {
   const l = document.createElement("link");
   l.id = "v-fonts"; l.rel = "stylesheet";
-  l.href = "https://fonts.googleapis.com/css2?family=Oswald:wght@500;600;700&family=JetBrains+Mono:wght@500;700&display=swap";
+  l.href = "https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap";
   document.head.appendChild(l);
 }
 
@@ -1603,7 +1612,7 @@ const CARD = { background: BG_UP, borderRadius: 18, border: `1px solid ${HAIR}`,
 // ── A BAR ──────────────────────────────────────────────────────────────────
 function Bar({ pct, color = ACCENT, h = 6 }) {
   return (
-    <div style={{ height: h, borderRadius: h, background: "rgba(244,239,230,0.08)", overflow: "hidden" }}>
+    <div style={{ height: h, borderRadius: h, background: "rgba(243,234,216,0.08)", overflow: "hidden" }}>
       <div style={{ width: `${Math.max(0, Math.min(100, pct))}%`, height: "100%", borderRadius: h,
         background: color, transition: "width .4s" }}/>
     </div>
@@ -1618,7 +1627,7 @@ const needColor = (v) => v >= 60 ? GOOD : v >= 35 ? ACCENT : BAD;
 function Sheet({ title, onClose, children, full }) {
   return (
     <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 70,
-      background: "rgba(5,5,4,0.72)", display: "flex", alignItems: "flex-end",
+      background: "rgba(8,11,22,0.66)", display: "flex", alignItems: "flex-end",
       paddingTop: "calc(env(safe-area-inset-top, 0px) + 28px)" }}>
       <div onClick={(e) => e.stopPropagation()} style={{ width: "100%", maxWidth: 560, margin: "0 auto",
         height: full ? "100%" : undefined, maxHeight: "100%", overflowY: "auto", background: BG,
@@ -1673,15 +1682,12 @@ function Icon({ name, size = 22, color = "currentColor", stroke = 1.8 }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{ display: "block", flexShrink: 0 }}>{paths[name]}</svg>;
 }
 
-// A villager's face: the first frame of their walking sprite.
+// A villager's face, in a round frame.
 function VillagerFace({ v, size = 36 }) {
-  const look = (v.serial % 4) + 1;
   return (
-    <div style={{ width: size, height: size, borderRadius: size / 2, background: BG_UP2, overflow: "hidden",
-      flexShrink: 0, position: "relative", filter: v.sick ? "saturate(0.3) brightness(0.8)" : "none" }}>
-      <div style={{ position: "absolute", left: -size * 0.15, top: -size * 0.02, width: size * 1.3, height: size * 1.3,
-        backgroundImage: `url(/villager-${look}-walk-south.png)`, backgroundSize: `${size * 1.3 * 6}px ${size * 1.3}px`,
-        backgroundPosition: "0 0", imageRendering: "pixelated", backgroundRepeat: "no-repeat" }}/>
+    <div style={{ width: size, height: size, borderRadius: size / 2, background: "linear-gradient(#4a5a72, #6f7d6a)", overflow: "hidden",
+      flexShrink: 0, filter: v.sick ? "saturate(0.35) brightness(0.85)" : "none" }}>
+      <img src={facePic(lookOf(v), 64, false)} alt="" width={size} height={size} style={{ display: "block" }}/>
     </div>
   );
 }
@@ -1787,8 +1793,8 @@ const LOOKS = {
   bath:    { roof: "#448b94", wall: "#e9dabd", trim: "#60442f", cloth: "#3f9fae" },
 };
 // The badge over each door, drawn white on the building's colour.
-function crest(x, id, r) {
-  const k = r / 10; x.save(); x.scale(k, k); x.strokeStyle = "#fffaf0"; x.fillStyle = "#fffaf0"; x.lineWidth = 1.8; x.lineCap = "round"; x.lineJoin = "round"; x.beginPath();
+function crest(x, id, r, col = "#fffaf0") {
+  const k = r / 10; x.save(); x.scale(k, k); x.strokeStyle = col; x.fillStyle = col; x.lineWidth = 1.8; x.lineCap = "round"; x.lineJoin = "round"; x.beginPath();
   if (id === "ramen") { x.moveTo(-6, 0); x.lineTo(6, 0); x.arc(0, 0, 6, 0, Math.PI); x.fill(); x.beginPath(); x.moveTo(-1, -2); x.lineTo(4, -7); x.moveTo(2, -2); x.lineTo(6, -6); x.stroke(); }
   else if (id === "inn") { x.arc(0, 0, 6, 0.6, 4.9); x.quadraticCurveTo(-3, 0, 5, 3.4); x.fill(); }
   else if (id === "clinic") { x.fillRect(-2, -6, 4, 12); x.fillRect(-6, -2, 12, 4); }
@@ -1859,17 +1865,20 @@ function drawBuilding(x, id, lv, flip) {
     for (let k = 0; k < n * 2; k++) { const a = x0 + rr() * (x1 - x0), q = H * (0.3 + rr() * 0.5), g = x.createLinearGradient(0, y0, 0, y0 + q); g.addColorStop(0, "rgba(52,46,34,0.38)"); g.addColorStop(1, "rgba(52,46,34,0)"); x.fillStyle = g; x.fillRect(a, y0, 1.5 + rr() * 4, q); }
   });
   const crack = (p, len, dir = 1) => { let [X, Y] = p; const pts = [[X, Y]]; for (let i = 0; i < 6; i++) { X += dir * (rr() * 1.5 - 0.3) * len / 9; Y += (0.5 + rr()) * len / 7; pts.push([X, Y]); } line(pts, "#3f352b", 1.3); const m = pts[2]; line([m, [m[0] - dir * len * 0.16, m[1] + len * 0.17], [m[0] - dir * len * 0.2, m[1] + len * 0.32]], "#3f352b", 1); line([pts[4], [pts[4][0] + dir * len * 0.17, pts[4][1] + len * 0.1]], "#3f352b", 0.9); };
-  const bare = (side, at, c, z, w, h) => {                 // plaster fallen away: the lath behind
-    const pts = []; for (let i = 0; i < 11; i++) { const a = i / 11 * 6.283, d = 0.7 + rr() * 0.5; pts.push(side === "y" ? P(c + Math.cos(a) * w * d, at, z + Math.sin(a) * h * d) : P(at, c + Math.cos(a) * w * d, z + Math.sin(a) * h * d)); }
-    poly(pts, "#6e5439", "#3a2c20"); clip(pts, () => { for (let i = -4; i < 5; i++) { const q = z + i * h * 0.26; line(side === "y" ? [P(c - w * 1.4, at, q), P(c + w * 1.4, at, q)] : [P(at, c - w * 1.4, q), P(at, c + w * 1.4, q)], "#a08256", 1.4); } });
-  };
   const hole = (pt, f, s, t, rs, rt) => {                  // through the roof: dark inside, rafters showing
     const pts = []; for (let i = 0; i < 13; i++) { const a = i / 13 * 6.283, d = 0.72 + rr() * 0.5; pts.push(pt(f, s + Math.cos(a) * rs * d, Math.max(0.02, Math.min(0.97, t + Math.sin(a) * rt * d)))); }
     poly(pts, "#1c1613", "#15100d");
     clip(pts, () => { for (let i = -3; i <= 3; i++) line([pt(f, s + i * rs * 0.36, Math.max(0, t - rt * 1.4)), pt(f, s + i * rs * 0.36, Math.min(1, t + rt * 1.4))], "#7d6143", 2.6); for (const k of [-0.5, 0.35]) line([pt(f, s - rs * 1.4, t + k * rt), pt(f, s + rs * 1.4, t + k * rt)], "#5d472f", 1.8); });
   };
   const roofMoss = (pt, f, s, t, n, R = 9) => { const [X, Y] = pt(f, s, t); leaves(X, Y, R * 1.5, R * 0.75, ["#4d6332", "#657d3f", "#85994f"], n); };
-  const plank = (side, at, a, b, za, zb) => { const q = side === "y" ? [P(a, at + 0.03, za), P(b, at + 0.03, zb)] : [P(at + 0.03, a, za), P(at + 0.03, b, zb)]; line(q, "#4e3b2a", 5); line(q.map(([X, Y]) => [X, Y - 0.6]), "#93785a", 3.4); };
+  // a sawn board nailed flat across a window: square ends, a lit top edge, grain and nails
+  const plank = (side, at, a, b, za, zb, h = 5.2) => {
+    const pt = (q, z) => side === "y" ? P(q, at + 0.035, z) : P(at + 0.035, q, z), c = lit(side, ["#8c7254", "#7f674b", "#967b5b"][Math.floor(rr() * 3)]), at_ = (t, u) => pt(a + (b - a) * t, za + (zb - za) * t + h * u);
+    poly([at_(0, -0.22), at_(1, -0.22), at_(1, 0.1), at_(0, 0.1)], "rgba(30,20,14,0.4)", false);
+    poly([at_(0, 0), at_(1, 0), at_(1, 1), at_(0, 1)], c, "#3a2c20"); line([at_(0.02, 0.92), at_(0.98, 0.92)], lighter(c, 0.24), 0.9);
+    for (const u of [0.34, 0.64]) line([at_(0.05, u), at_(0.5, u + 0.07), at_(0.95, u - 0.02)], darker(c, 0.2), 0.5);
+    for (const t of [0.07, 0.93]) for (const u of [0.28, 0.72]) { const [X, Y] = at_(t, u); oval(X, Y, 0.62, 0.62, "#2f2a26"); }
+  };
 
   // ── one block of building ──
   // {x0,x1,y0,y1} on the ground, floors stacked up. Returns its roof and height.
@@ -1899,8 +1908,8 @@ function drawBuilding(x, id, lv, flip) {
       else if (!k && !o.plain) { pane("y", y1, x0, x1, z, z + 9, mixHex(trim, wall, 0.18)); pane("x", x1, y0, y1, z, z + 9, mixHex(trim, wall, 0.18)); }
       const win = (side, at, c, ww, a, b, kind) => {
         const p0 = c - ww / 2, p1 = c + ww / 2, pt = (q, zz) => side === "y" ? P(q, at, zz) : P(at, q, zz);
-        pane(side, at, p0 - 0.05, p1 + 0.05, a - 2, b + 2, trim); (o.door && !k && kind !== "books" ? glass : pane)(side, at, p0, p1, a, b, kind === "books" ? "#7b5a3c" : "#ffe9b0", false);
-        if (kind === "books") { const cs = ["#c8553d", "#e0a548", "#5b8f7a", "#e9dcc0", "#5f79b8", "#8b5a8f"], m = Math.max(3, Math.round(ww * 12)), rows = Math.max(2, Math.round((b - a) / 9)); for (let i = 0; i < m; i++) for (let r = 0; r < rows; r++) { const q = p0 + (i + 0.12) * ww / m, y = a + r * (b - a) / rows; pane(side, at, q, q + ww / m * 0.78, y + 1, y + (b - a) / rows * (0.62 + 0.3 * rr()), cs[Math.floor(rr() * 6)], false); } return; }
+        pane(side, at, p0 - 0.05, p1 + 0.05, a - 2, b + 2, trim); (o.door && !k ? glass : pane)(side, at, p0, p1, a, b, kind === "books" && k ? "#7b5a3c" : "#ffe9b0", false);
+        if (kind === "books") { const top = b; if (o.door && !k) { b = a + 8; line([pt(p0, b + 0.6), pt(p1, b + 0.6)], trim, 1.6); line([pt(c, b), pt(c, top)], trim, 1.1); } const cs = ["#c8553d", "#e0a548", "#5b8f7a", "#e9dcc0", "#5f79b8", "#8b5a8f"], m = Math.max(3, Math.round(ww * 12)), rows = Math.max(k || !o.door ? 2 : 1, Math.round((b - a) / 9)); for (let i = 0; i < m; i++) for (let r = 0; r < rows; r++) { const q = p0 + (i + 0.12) * ww / m, y = a + r * (b - a) / rows; pane(side, at, q, q + ww / m * 0.78, y + 1, y + (b - a) / rows * (0.62 + 0.3 * rr()), cs[Math.floor(rr() * 6)], false); } return; }
         line([pt(c, a), pt(c, b)], trim, 1.1); if (k) line([pt(p0, (a + b) / 2), pt(p1, (a + b) / 2)], trim, 1.2); if (k && ww > 0.55) for (const q of [0.25, 0.75]) line([pt(p0 + ww * q, a), pt(p0 + ww * q, b)], trim, 0.9);
       };
       const kind = o.win;
@@ -1954,6 +1963,12 @@ function drawBuilding(x, id, lv, flip) {
   };
   // bedding folded over a railing
   const quilt = (y, a0, a1, z, len, c) => { const m = 5; for (let j = 0; j < m; j++) { const q0 = a0 + (a1 - a0) * j / m, q1 = a0 + (a1 - a0) * (j + 1) / m, sh = Math.cos(j * 1.7 + a0 * 5) * 0.12; poly([P(q0, y, z), P(q1, y, z), P(q1, y + 0.02, z - len - Math.sin((j + 1) * 1.3) * 0.7), P(q0, y + 0.02, z - len - Math.sin(j * 1.3) * 0.7)], lit("y", sh > 0 ? lighter(c, sh) : darker(c, -sh)), false); } for (const t of [0.3, 0.72]) line([P(a0 + 0.02, y + 0.02, z - len * t), P(a1 - 0.02, y + 0.02, z - len * t)], "rgba(255,250,238,0.55)", 1); poly([P(a0, y - 0.1, z + 1), P(a1, y - 0.1, z + 1), P(a1, y + 0.01, z), P(a0, y + 0.01, z)], lighter(c, 0.3), false); };
+  const emblem = (X, Y, r, ink, frame = "#4b3526") => {
+    const rim = lv >= 5 ? "#c99a3e" : frame;
+    oval(X + 1.6, Y + 2, r + 3, r + 3, "rgba(24,18,20,0.28)"); oval(X, Y, r + 3.2, r + 3.2, darker(rim, 0.3)); oval(X - 0.4, Y - 0.6, r + 2.4, r + 2.4, rim); oval(X, Y, r + 0.5, r + 0.5, darker(rim, 0.38));
+    oval(X, Y, r, r, "#ffe9b0"); for (let i = 1; i < 4; i++) { const q = r * (i / 2 - 1), w = Math.sqrt(1 - (q / r) ** 2) * r; line([[X + q, Y - w], [X + q, Y + w]], "rgba(150,104,52,0.22)", 0.7); }
+    x.save(); x.translate(X, Y); x.scale(sx, 1); crest(x, id, r * 0.94, ink); x.restore(); if (keep_) keep_.push([X * sx, Y, r, "#f2c25a", "halo"]);
+  };
   const lampCol = id === "ramen" ? "#dc4532" : "#f2c25a";
   const shadow = (x0, y0, x1, y1) => { x.beginPath(); [P(x0 - 0.3, y0), P(x1 + 0.75, y0 + 0.2), P(x1 + 0.75, y1 + 0.5), P(x0 - 0.2, y1 + 0.42)].forEach((q, i) => i ? x.lineTo(...q) : x.moveTo(...q)); x.closePath(); x.fillStyle = "rgba(38,48,24,0.22)"; x.fill(); };
 
@@ -1966,11 +1981,10 @@ function drawBuilding(x, id, lv, flip) {
     const g = { ramen: "x", bath: "x", clinic: "y", library: "y" }[id], fy = g === "y" ? "x" : "y", age = (c, k0, k1, to) => mixHex(c, to, old ? k0 : k1);
     shadow(-W, B, W, F);
     const o = block({ x0: -W, x1: W, y0: B, y1: F, door: true, wall: age(L.wall, 0.5, 0.06, "#8d846c"), trim: age(L.trim, 0.45, 0, "#5e5445"), roof: age(L.roof, 0.36, 0.1, "#6f675a"), gable: g, pitch: { hall: 38, ramen: 29, inn: 32, clinic: 40, dojo: 42, library: 43, bath: 34 }[id], over: id === "dojo" ? 0.38 : 0.3, tall: 41, after: old ? (k, z, z1) => {
-      // stains, plaster fallen away, cracks, and planks nailed over the windows
+      // stains, and boards nailed squarely across each window
       mould(on("y", F, -W, W, z, z1), 3); mould(on("x", W, B, F, z, z1), 3);
-      bare("x", W, B + D * 0.52, z + 13, 0.3, 7); bare("y", F, -W * 0.7, z + 34, 0.17, 5); crack(P(W * 0.62, F, z1 - 5), 26, -1); crack(P(W, B + D * 0.8, z1 - 6), 28, 1);
-      for (const s of [-1, 1]) { const c = s * (0.44 + W) / 2 + s * 0.03, h = (W - 0.44) / 2 + 0.02; plank("y", F, c - h, c + h, z + 16, z + 19); plank("y", F, c - h, c + h, s < 0 ? z + 27 : z + 21, s < 0 ? z + 22 : z + 28); }
-      const m = Math.max(1, Math.round(D / 1.05)); for (let i = 0; i < m; i++) { const c = B + D * (i + 0.5) / m, h = D / m * 0.36; plank("x", W, c - h, c + h, z + 17, z + 15); if (i % 2 === 0) plank("x", W, c - h, c + h, z + 21, z + 28); else plank("x", W, c - h, c + h, z + 25, z + 25); }
+      for (const s of [-1, 1]) { const c = (s * 0.44 + s * W) / 2 + s * 0.03, h = Math.min(0.8, W - 0.44 - 0.24) / 2 + 0.075; plank("y", F, c - h, c + h, z + 13, z + 13); plank("y", F, c - h, c + h, s < 0 ? z + 25 : z + 22, s < 0 ? z + 22 : z + 25); }
+      const m = Math.max(1, Math.round(D / 1.05)); for (let i = 0; i < m; i++) { const c = B + D * (i + 0.5) / m, h = D / m * 0.34 + 0.075; plank("x", W, c - h, c + h, i % 2 ? z + 14 : z + 12, i % 2 ? z + 12 : z + 14); plank("x", W, c - h, c + h, z + 23, z + 23); }
     } : null });
     if (old) { hole(o.R, fy, 0.34, 0.42, 0.13, 0.26); hole(o.R, fy, 0.76, 0.6, 0.08, 0.17); if (!g) hole(o.R, "x", 0.55, 0.4, 0.12, 0.2); }
     else {
@@ -1998,7 +2012,7 @@ function drawBuilding(x, id, lv, flip) {
   // a striking post: a plank set in the ground, padded with coiled rope
   function trainingPost(a, b, s = 1) {
     const [X, Y] = P(a, b); oval(X + 4, Y + 1, 10 * s, 4 * s, "rgba(40,34,20,0.32)"); cyl(X, Y, 4.6 * s, 38 * s, "#8a5f3d");
-    for (let i = 0; i < 8; i++) { const y = Y - (17 + i * 2.3) * s, g = x.createLinearGradient(X - 7, 0, X + 7, 0); g.addColorStop(0, "#d2c19a"); g.addColorStop(0.5, "#ab9669"); g.addColorStop(1, "#6e5b39"); x.beginPath(); x.ellipse(X, y, 6.2 * s, 2.9 * s, 0, 0, Math.PI); x.strokeStyle = g; x.lineWidth = 2.5 * s; x.stroke(); } for (let i = 0; i < 7; i++) { x.beginPath(); x.ellipse(X, Y - (18.2 + i * 2.3) * s, 6.2 * s, 2.9 * s, 0, 0.2, 2.9); x.strokeStyle = "rgba(70,50,26,0.5)"; x.lineWidth = 0.6; x.stroke(); }
+    for (let i = 0; i < 8; i++) { const y = Y - (17 + i * 2.3) * s, g = x.createLinearGradient(X - 7, 0, X + 7, 0); g.addColorStop(0, "#c4b698"); g.addColorStop(0.5, "#a39272"); g.addColorStop(1, "#6e5b39"); x.beginPath(); x.ellipse(X, y, 6.2 * s, 2.9 * s, 0, 0, Math.PI); x.strokeStyle = g; x.lineWidth = 2.5 * s; x.stroke(); } for (let i = 0; i < 7; i++) { x.beginPath(); x.ellipse(X, Y - (18.2 + i * 2.3) * s, 6.2 * s, 2.9 * s, 0, 0.2, 2.9); x.strokeStyle = "rgba(70,50,26,0.5)"; x.lineWidth = 0.6; x.stroke(); }
     boulder(x, X - 6 * s, Y + 3, 4 * s, 4 * s, "#8f8b80"); boulder(x, X + 6 * s, Y + 2, 4.4 * s, 4.4 * s, "#85827a");
   }
   // a raised wooden floor with a mat, corner posts and rope: the sparring ring
@@ -2078,7 +2092,7 @@ function drawBuilding(x, id, lv, flip) {
     if (lv >= 4) tower(-W - 1.06, B + 0.3, lv - 2);
     const k = block({ x0: -W, x1: W, y0: B, y1: F, door: true, floors: [2, 3, 3, 4][big], tall: 40, upper: 27, pitch: [40, 42, 44, 46][big], over: 0.3, shrink: 0.79, gold: [0, 1, 1, 2][big], sw: 0.5 + big * 0.05, stone: "#a5a196" });
     if (lv >= 4) tower(W + 0.4, F - 1.3, lv - 3);
-    noren(-0.44, 0.44, base + 33, 10); badge(base + 41);
+    noren(-0.44, 0.44, base + 33, 10); if (lv < 4) badge(base + 41); else { const [X, Y] = P(k.cx, k.y1 + 0.35, k.top - 27), r = lv >= 5 ? 17 : 14; line([[X - r - 5, Y + r + 4], [X + r + 5, Y + r + 4]], "#3a2b28", 4); emblem(X, Y, r, "#263a63"); }
     for (const s of [-1, 1]) lantern(s * 0.78, F + 0.34, base + 26, lampCol, 5);
     noticeBoard(-1.5, 1.95); flag(-1.0, 1.75, 66 + big * 7, 16, 34 + big * 3, L.cloth); if (lv >= 3) flag(1.05, 1.9, 66 + big * 7, 16, 34 + big * 3, L.cloth);
     if (lv >= 4) { flag(-1.9, 1.35, 80, 16, 42, "#b53a2c"); flag(1.88, 1.6, 80, 16, 42, "#b53a2c"); } if (lv >= 3) hedge(0.95, 1.4, 1.5, 1.64);
@@ -2113,7 +2127,8 @@ function drawBuilding(x, id, lv, flip) {
     const W = [1.2, 1.25, 1.3, 1.4][big], B = F - [2.0, 2.2, 2.3, 2.4][big], off = lv >= 3 ? -0.2 : 0; shadow(-W + off, B, W, F);
     const k = block({ x0: -W + off, x1: W + off, y0: B, y1: F, door: true, floors: lv >= 4 ? 2 : 1, tall: 44, upper: 30, gable: "y", pitch: [42, 44, 42, 44][big], over: 0.26, shrink: 0.88, gold: lv >= 5 ? 1 : 0, plain: true });
     noren(-0.44, 0.44, base + 33, 11); 
-    { const r = [9, 11, 12, 14][big], [X, Y] = P(k.cx, k.y1 + 0.3, k.top - (lv >= 4 ? 24 : 22)); x.save(); x.translate(X, Y); x.transform(1, 0.5, 0, 1, 0, 0); x.beginPath(); x.arc(0, 0, r + 2.4, 0, 7); x.fillStyle = lv >= 5 ? "#e8bb4a" : "#355a46"; x.fill(); x.beginPath(); x.arc(0, 0, r, 0, 7); x.fillStyle = "#4a9c74"; x.fill(); crest(x, id, r); x.restore(); }
+    if (lv >= 4) { const [X, Y] = P(k.cx, k.y1 + 0.34, k.top - 27); emblem(X, Y, lv >= 5 ? 18 : 14, "#2c6b4c", "#355a46"); }
+    else { const r = [9, 11][big], [X, Y] = P(k.cx, k.y1 + 0.3, k.top - 22); x.save(); x.translate(X, Y); x.transform(1, 0.5, 0, 1, 0, 0); x.beginPath(); x.arc(0, 0, r + 2.4, 0, 7); x.fillStyle = "#355a46"; x.fill(); x.beginPath(); x.arc(0, 0, r, 0, 7); x.fillStyle = "#4a9c74"; x.fill(); crest(x, id, r); x.restore(); }
     for (const s of [-1, 1]) lantern(s * 0.76, F + 0.34, base + 26, "#f2c25a", 4.8);
     planter(-2.2, 1.45, -0.8, 1.95, ["#b39ae0", "#f0e6f6"]); if (lv >= 4) planter(-2.3, 2.1, -0.95, 2.5, ["#f0b545", "#ffffff"]);
     if (lv < 3) { pot(1.0, 1.55, 1, "#e77f9d"); pot(1.55, 1.25, 1); pot(1.7, 0.6, 0.9, "#f0b545"); }
@@ -2125,7 +2140,7 @@ function drawBuilding(x, id, lv, flip) {
     sand(-2.4, 0.95, 2.45, 2.4); flat(-0.5, F, 0.5, 2.4, 0, "#b9b4a8"); 
     const k = block({ x0: -W, x1: W, y0: B, y1: F1, open: "hall", door: true, floors: lv >= 5 ? 2 : 1, tall: 43, upper: 28, pitch: [44, 48, 52, 44][big], over: 0.44, shrink: 0.7, gold: lv >= 5 ? 2 : lv >= 4 ? 1 : 0, sw: 0.6 });
     for (let a = -W + 0.06; a <= W; a += (2 * W - 0.12) / 4) { const [X, Y] = P(a, F1 + 0.28, base), g = x.createLinearGradient(X - 4, 0, X + 4, 0); g.addColorStop(0, "#d0553f"); g.addColorStop(1, "#7d2a20"); x.fillStyle = g; x.fillRect(X - 3.6, Y - 38, 7.2, 39); x.fillStyle = "#3a2b28"; x.fillRect(X - 4.4, Y - 3, 8.8, 4); }
-    badge(base + 45, F1 + 0.6); for (const s of [-1, 1]) lantern(s * 0.62, F1 + 0.62, base + 27, "#f2c25a", 5);
+    if (lv < 4) badge(base + 45, F1 + 0.6); else { const [X, Y] = P(0, F1 + 0.62, base + 61), r = lv >= 5 ? 18 : 14; for (const q of [-1, 1]) { line([[X + q * (r + 1), Y + r * 0.5], [X + q * (r + 3), Y + r + 5]], "#a83e2e", 1.8); line([[X + q * (r + 3), Y + r + 5], [X + q * (r + 3), Y + r + 10]], "#c94a35", 3.2); } emblem(X, Y, r, "#8a2c20", "#5a2620"); } for (const s of [-1, 1]) lantern(s * 0.62, F1 + 0.62, base + 27, "#f2c25a", 5);
     if (lv === 2) { dummy(1.25, 1.7); trainingPost(1.95, 1.5); }
     if (lv >= 3) { ring(0.85, 1.28, 2.2, 2.42); rack(-2.2, 1.55); dummy(-1.05, 1.5); trainingPost(-1.5, 2.15); }
     if (lv >= 4) { trainingPost(-1.0, 2.25); drum(2.45, 0.35, 12); }
@@ -2137,7 +2152,7 @@ function drawBuilding(x, id, lv, flip) {
     const k = block({ x0: -W, x1: W, y0: B, y1: F, door: true, floors: fl, tall: 46, upper: 34, gable: "y", pitch: 46, over: 0.24, shrink: 0.88, win: "books", roofless: lv >= 5 });
     if (lv >= 4) block({ x0: W, x1: W + 1.0, y0: B + 0.45, y1: F - 0.5, join: true, floors: 1, tall: 34, gable: "x", pitch: 22, over: 0.2, win: "books" });
     if (lv >= 5) { const { x0, x1, y0, y1, cx, cy, top } = k; box(x0 - 0.18, y0 - 0.18, x1 + 0.18, y1 + 0.18, top, top + 7, "#6d5a4a", "#a89880"); for (let i = 0; i < 6; i++) { line([P(x0 - 0.18 + i * (x1 - x0 + 0.36) / 5, y1 + 0.18, top + 7), P(x0 - 0.18 + i * (x1 - x0 + 0.36) / 5, y1 + 0.18, top + 16)], "#e8bb4a", 1.8); line([P(x1 + 0.18, y0 - 0.18 + i * (y1 - y0 + 0.36) / 5, top + 7), P(x1 + 0.18, y0 - 0.18 + i * (y1 - y0 + 0.36) / 5, top + 16)], "#e8bb4a", 1.8); } dome(cx, cy, top + 8, 31); line([P(x0 - 0.18, y1 + 0.18, top + 16), P(x1 + 0.18, y1 + 0.18, top + 16), P(x1 + 0.18, y0 - 0.18, top + 16)], "#e8bb4a", 2); }
-    noren(-0.44, 0.44, base + 33, 10); badge(base + 45); for (const s of [-1, 1]) lantern(s * 0.74, F + 0.34, base + 26, "#f2c25a", 4.8);
+    noren(-0.44, 0.44, base + 33, 10); if (lv < 4) badge(base + 45); else { const [X, Y] = P(k.cx, k.y1 + 0.4, k.top - (lv >= 5 ? 13 : 24)); emblem(X, Y, lv >= 5 ? 17 : 13, "#2c4072", "#39425f"); } for (const s of [-1, 1]) lantern(s * 0.74, F + 0.34, base + 26, "#f2c25a", 4.8);
     // the bookstall outside, and somewhere to sit with what you bought
     if (lv >= 3) bookStall(-2.25, -0.95, 1.55); else bookCart(1.25, 1.65);
     if (lv >= 3) put("bench", 1.35, 1.85, 0.8); if (lv >= 4) { put("lantern", 0.85, 2.3, 0.7); put("tree-2", 2.05, 1.35, 0.66); }
@@ -2147,6 +2162,7 @@ function drawBuilding(x, id, lv, flip) {
     if (lv >= 3) fence(W + 0.2, B - 0.05, 2.55, B - 0.05, 26); if (lv >= 4) fence(-2.35, 1.25, -2.35, 2.4, 22);
     chimney(-W * 0.6 + off, B + 0.45, base + 60, [16, 34, 50, 60][big] + (lv >= 4 ? 30 : 0), 0.22);
     const k = block({ x0: -W + off, x1: W + off, y0: B, y1: F1, door: true, floors: lv >= 4 ? 2 : 1, tall: 42, upper: 29, gable: "x", pitch: [36, 38, 36, 36][big], over: 0.32, shrink: 0.86, gold: lv >= 5 ? 1 : 0 });
+    if (lv >= 4) { const [X, Y] = P(k.cx + 0.1, k.y1 + 0.35, k.top - 25), r = lv >= 5 ? 18 : 14; line([[X - r - 5, Y + r + 4], [X + r + 5, Y + r + 4]], "#3f3230", 4); emblem(X, Y, r, "#1f5f68", "#33505a"); anim({ type: "steam", x: X, y: Y - r, s: 0.8 }); }
     // a small tiled porch on two posts, the badge hung in its gable
     noren(-0.44, 0.44, base + 30, 12, F1 + 0.06);
     { const z = base + 33, y = F1 + 0.66, w = 0.76; for (const q of [-1, 1]) { const u = P(q * (w - 0.08), y, 0); box(q * (w - 0.08) - 0.09, y - 0.09, q * (w - 0.08) + 0.09, y + 0.09, 0, 4, "#a9a496"); x.fillStyle = L.trim; x.fillRect(u[0] - 2.4, u[1] - z, 4.8, z - 3); x.fillStyle = "rgba(255,240,214,0.18)"; x.fillRect(u[0] - 2.4, u[1] - z, 1.4, z - 3); }
@@ -2157,8 +2173,19 @@ function drawBuilding(x, id, lv, flip) {
     if (lv === 3) { spring(1.85, 0.75, 36, 19); tub(-1.45, 1.75, 15); put("tree-4", 2.35, -0.6, 0.72); }
     // the waterfall rock stands behind the pool, so the water laps over its foot
     const fall = lv >= 5 ? P(2.0, -0.32) : null;
-    if (fall) { const [X, Y] = fall; for (const q of [[X + 13, Y - 6, 17, 42, "#75736c"], [X - 12, Y - 3, 11, 34, "#7f7c73"], [X, Y - 2, 13, 47, "#8a867b"], [X + 25, Y + 4, 11, 21, "#85827a"]]) boulder(x, ...q); leaves(X - 13, Y - 36, 8, 5, GREEN, 36); leaves(X + 17, Y - 47, 8, 5, GREEN, 36); }
-    if (lv >= 4) { spring(1.9, 0.6, 42, 23); if (fall) anim({ type: "falls", x: fall[0] - 1, y: fall[1] - 47, w: 11, h: 54 }); spring(-1.45, 1.85, 29, 14); put("tree-4", 2.5, -0.8, 0.8); put("bush", 0.95, 1.95, 0.62); }
+    if (fall) {
+      const [X, Y] = fall;
+      for (const q of [[X + 17, Y - 8, 15, 38, "#75736c"], [X - 15, Y - 6, 12, 30, "#7f7c73"], [X + 1, Y - 9, 16, 50, "#86827a"], [X + 28, Y + 1, 10, 18, "#85827a"]]) boulder(x, ...q);
+      leaves(X - 17, Y - 33, 8, 5, GREEN, 36); leaves(X + 18, Y - 45, 8, 5, GREEN, 36);
+      // the cleft it wells up in, the wet rock under it, and the ledge it drops from
+      const g = x.createLinearGradient(0, Y - 50, 0, Y - 20); g.addColorStop(0, "rgba(44,52,52,0.6)"); g.addColorStop(0.4, "rgba(52,62,60,0.34)"); g.addColorStop(1, "rgba(52,62,60,0.2)");
+      x.beginPath(); x.moveTo(X - 4.5, Y - 47); x.quadraticCurveTo(X, Y - 53, X + 5, Y - 47); x.quadraticCurveTo(X + 6, Y - 34, X + 8, Y - 21); x.lineTo(X - 8, Y - 21); x.quadraticCurveTo(X - 5, Y - 34, X - 4.5, Y - 47); x.fillStyle = g; x.fill(); oval(X, Y - 46.5, 3.6, 2, "#1f2526");
+      boulder(x, X - 3.5, Y - 47, 7, 7.5, "#8d897e"); boulder(x, X + 5, Y - 46.5, 6, 6.5, "#7c7972"); leaves(X - 8, Y - 51, 5.5, 3.2, GREEN, 26); leaves(X + 8, Y - 49, 5, 3, GREEN, 22);
+      boulder(x, X, Y - 1, 13.5, 22, "#7a776f"); oval(X, Y - 21.5, 9.6, 3, "#55534c"); oval(X, Y - 21.8, 8.4, 2.4, "#3f7f86");
+      x.beginPath(); x.moveTo(X - 7, Y - 21); x.lineTo(X + 7, Y - 21); x.lineTo(X + 8, Y + 1); x.quadraticCurveTo(X, Y + 4, X - 8, Y + 1); x.closePath(); x.fillStyle = "rgba(40,48,48,0.5)"; x.fill();
+      boulder(x, X - 15, Y + 1, 7.5, 12, "#8d897e"); boulder(x, X + 15.5, Y + 1, 8, 13, "#7c7972");
+    }
+    if (lv >= 4) { spring(1.9, 0.6, 42, 23); if (fall) anim({ type: "falls", x: fall[0], y: fall[1] }); spring(-1.45, 1.85, 29, 14); put("tree-4", 2.5, -0.8, 0.8); put("bush", 0.95, 1.95, 0.62); }
     if (lv >= 5) { put("lantern", 1.0, 2.2, 0.72); put("tree-2", -2.2, 0.75, 0.6); }
   }
   x.restore();
@@ -2182,11 +2209,19 @@ function drawAnims(x, list, t, X0 = 0, Y0 = 0) {
     } else if (o.type === "pool") {
       const u = t / 7 + n * 0.41, k = Math.floor(u), p = (u - k) * 2.2; if (p < 1) { const a = rnd(n, k, "pl") * 6.28; for (const d of [0, 0.25]) if (p > d) { x.beginPath(); x.ellipse(X + Math.cos(a) * o.rx * 0.4, Y + Math.sin(a) * o.ry * 0.35, (p - d) * 13, (p - d) * 5.6, 0, 0, 7); x.strokeStyle = `rgba(226,246,248,${0.42 * (1 - p)})`; x.lineWidth = 1; x.stroke(); } }
     } else if (o.type === "falls") {
-      // water slipping over the lip and spreading as it drops
-      const w = night ? "168,206,226" : "226,242,244", edge = (d, q) => X + d * o.w * (0.3 + 0.26 * q) + Math.sin(q * 7 + d * 2) * 0.7 + Math.sin(t * 3 + q * 9) * 0.35;
-      for (const [k, a] of [[1.15, 0.28], [0.95, 0.42], [0.6, 0.5]]) { const g = x.createLinearGradient(0, Y, 0, Y + o.h); g.addColorStop(0, `rgba(${w},${a})`); g.addColorStop(0.75, `rgba(${w},${a * 0.8})`); g.addColorStop(1, `rgba(${w},${a * 0.4})`); x.fillStyle = g; x.beginPath(); for (let i = 0; i <= 8; i++) x.lineTo(edge(-k, i / 8), Y + o.h * i / 8); for (let i = 8; i >= 0; i--) x.lineTo(edge(k, i / 8), Y + o.h * i / 8); x.closePath(); x.fill(); }
-      for (let i = 0; i < 16; i++) { const p = (t * (0.7 + (i % 5) * 0.07) + i * 0.137) % 1, d = ((i * 37) % 16) / 8 - 1; x.beginPath(); x.moveTo(edge(d * 0.9, p * 0.86), Y + p * o.h * 0.86); x.lineTo(edge(d * 0.9, p * 0.86 + 0.13), Y + (p * 0.86 + 0.13) * o.h); x.strokeStyle = `rgba(255,255,255,${0.5 * Math.sin(p * 3.14)})`; x.lineWidth = 0.9; x.lineCap = "round"; x.stroke(); }
-      for (let i = 0; i < 7; i++) { const p = (t * 0.7 + i / 7) % 1; x.beginPath(); x.ellipse(X + (i - 3) * 3.6, Y + o.h - p * 3, 2 + p * 5, 1.2 + p * 2.2, 0, 0, 7); x.fillStyle = `rgba(${w},${0.4 * (1 - p)})`; x.fill(); }
+      // two drops: down the face of the rock to the ledge, then over its edge into the pool
+      const w = night ? "150,194,214" : "214,234,234", deep = night ? "74,124,146" : "104,164,170";
+      for (const [y0, y1, a0, a1, n0, soft] of [[Y - 47, Y - 22, 2.2, 4.6, 7, 1], [Y - 21, Y + 7, 6, 7.6, 11, 0]]) {
+        const H = y1 - y0, hw = (q) => a0 + (a1 - a0) * q, wob = (q, d) => Math.sin(q * 6 + d * 2 + t * 1.6) * 0.45, shape = () => { x.beginPath(); for (let i = 0; i <= 8; i++) { const q = i / 8; x.lineTo(X - hw(q) + wob(q, -1), y0 + H * q + (soft ? 0 : (1 - q) * Math.abs(-1) * 0.8)); } x.quadraticCurveTo(X, y1 + 1.6, X + hw(1) + wob(1, 1), y1); for (let i = 7; i >= 0; i--) { const q = i / 8; x.lineTo(X + hw(q) + wob(q, 1), y0 + H * q); } x.quadraticCurveTo(X, y0 - (soft ? 1.6 : -1.4), X - hw(0), y0); x.closePath(); };
+        x.save(); shape(); x.clip();
+        const g = x.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, `rgba(${deep},${soft ? 0.25 : 0.9})`); g.addColorStop(0.22, `rgba(${deep},0.85)`); g.addColorStop(1, `rgba(${w},0.72)`); x.fillStyle = g; x.fillRect(X - 12, y0 - 3, 24, H + 6);
+        // strands of lighter water sliding down, thicker in the middle
+        for (let i = 0; i < n0; i++) { const d = (i + 0.5) / n0 * 2 - 1, p = (t * (0.55 + rnd(i, 1, "wf") * 0.35) + rnd(i, 2, "wf")) % 1.35 - 0.2, L = 0.3 + rnd(i, 3, "wf") * 0.25, at = (q) => [X + d * hw(q) * 0.92 + wob(q, d) * 0.6, y0 + H * q]; x.beginPath(); x.moveTo(...at(p)); x.quadraticCurveTo(...at(p + L * 0.5), ...at(p + L)); x.strokeStyle = `rgba(${w},${0.62 * (1 - Math.abs(d) * 0.4)})`; x.lineWidth = 1.1; x.lineCap = "round"; x.stroke(); }
+        x.restore();
+      }
+      // where it lands: a little froth on the ledge, more in the pool, and rings going out
+      for (const [y, n0, sp] of [[Y - 21.4, 4, 4.5], [Y + 7, 8, 8]]) for (let i = 0; i < n0; i++) { const p = (t * 0.6 + rnd(i, y > Y ? 4 : 5, "wf")) % 1; x.beginPath(); x.ellipse(X + (i / (n0 - 1) - 0.5) * 2 * sp, y + p * 1.6, 1 + p * 1.8, 0.6 + p * 0.8, 0, 0, 7); x.fillStyle = `rgba(${w},${0.6 * Math.sin(p * 3.14)})`; x.fill(); }
+      for (let i = 0; i < 3; i++) { const p = (t * 0.32 + i / 3) % 1; x.beginPath(); x.ellipse(X - p * 3, Y + 9 + p * 5, 6 + p * 13, 2 + p * 5, 0, 0.15, 3); x.strokeStyle = `rgba(${w},${0.4 * (1 - p) * Math.min(1, p * 6)})`; x.lineWidth = 0.9; x.stroke(); }
     }
   });
 }
@@ -2362,7 +2397,7 @@ const ART_BOX = { b: [400, 430, 200, 330], m: [160, 130, 80, 95], r: [190, 120, 
 // the colour of lamplight (windows, doors, lamps) stays lit and gets a soft
 // glow. k: 0 = as drawn, 1 = the full effect.
 let SKY = "night";                                    // set by the app from your settings
-const setSky = (v) => { if (v === SKY) return; SKY = v; ART.clear(); };
+const setSky = (v) => { if (v === SKY) return; SKY = v; ART.clear(); PEOPLE.clear(); };
 const skyOf = (data) => data && data.settings && data.settings.sky === "day" ? "day" : "night";
 const TINTS = {
   night: { all: [0.70, 0.70, 0.82], blossom: [0.93, 0.85, 0.91], people: [0.80, 0.77, 0.86], fade: 0.2 },
@@ -2373,14 +2408,14 @@ const TINTS = {
 function glassMask(big, kind, draw) {
   const [bw, bh, ox, oy] = ART_BOX[kind], S = ART_SCALE, w = Math.round(bw * S), h = Math.round(bh * S), t = document.createElement("canvas"); t.width = w; t.height = h;
   const g = t.getContext("2d", { willReadFrequently: true }); g.scale(S, S); g.translate(ox, oy); g.lights = null; g.anims = null; g.marking = true; draw(g);
-  const d = g.getImageData(0, 0, w, h).data, isGlass = (i, side) => d[i + 3] > 250 && d[i + 2] > 170 && (side ? d[i] < 60 && d[i + 1] > 170 : d[i] > 170 && d[i + 1] < 60);
-  const out = [0, 1].map(side => {
+  const d = g.getImageData(0, 0, w, h).data, isGlass = (i) => d[i + 3] > 250 && d[i + 2] > 170 && ((d[i] < 60 && d[i + 1] > 170) || (d[i] > 170 && d[i + 1] < 60));      // side wall or front wall
+  const out = [0].map(() => {
     let x0 = w, x1 = -1, y0 = h, y1 = -1;
-    for (let Y = 0; Y < h; Y++) for (let X = 0; X < w; X++) if (isGlass((Y * w + X) * 4, side)) { if (X < x0) x0 = X; if (X > x1) x1 = X; if (Y < y0) y0 = Y; if (Y > y1) y1 = Y; }
+    for (let Y = 0; Y < h; Y++) for (let X = 0; X < w; X++) if (isGlass((Y * w + X) * 4)) { if (X < x0) x0 = X; if (X > x1) x1 = X; if (Y < y0) y0 = Y; if (Y > y1) y1 = Y; }
     if (x1 < 0) return null;
     const m = document.createElement("canvas"), mw = x1 - x0 + 1, mh = y1 - y0 + 1; m.width = mw; m.height = mh;
     const c = m.getContext("2d"), im = c.createImageData(mw, mh);
-    for (let Y = 0; Y < mh; Y++) for (let X = 0; X < mw; X++) if (isGlass(((Y + y0) * w + X + x0) * 4, side)) im.data[(Y * mw + X) * 4 + 3] = 255;
+    for (let Y = 0; Y < mh; Y++) for (let X = 0; X < mw; X++) if (isGlass(((Y + y0) * w + X + x0) * 4)) im.data[(Y * mw + X) * 4 + 3] = 255;
     c.putImageData(im, 0, 0); return { cv: m, x: x0 / S - ox, y: y0 / S - oy, w: mw / S, h: mh / S };
   });
   t.width = t.height = 0; return out;
@@ -2406,10 +2441,12 @@ function toDusk(cv, k, tint, lights, strict) {
   const tiny = document.createElement("canvas"); tiny.width = Math.ceil(cv.width / 22); tiny.height = Math.ceil(cv.height / 22);
   const t = tiny.getContext("2d"); t.imageSmoothingQuality = "high"; t.drawImage(full, 0, 0, tiny.width, tiny.height);
   x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = "lighter"; x.imageSmoothingEnabled = true; x.imageSmoothingQuality = "high"; x.globalAlpha = 0.55; x.drawImage(tiny, 0, 0, cv.width, cv.height); x.restore();
-  for (const [X, Y, r, col, still] of lights) still ? stillGlow(x, X, Y, r) : lampGlow(x, X, Y, r, col);
+  for (const [X, Y, r, col, still] of lights) still === "halo" ? haloGlow(x, X, Y, r) : still ? stillGlow(x, X, Y, r) : lampGlow(x, X, Y, r, col);
 }
 // a glow with no lantern drawn (for lamps that already have a body)
 function stillGlow(x, X, Y, r) { x.save(); x.globalCompositeOperation = "lighter"; const g = x.createRadialGradient(X, Y, 0, X, Y, r * 5); g.addColorStop(0, "rgba(255,186,100,0.5)"); g.addColorStop(0.4, "rgba(255,170,84,0.16)"); g.addColorStop(1, "rgba(255,160,70,0)"); x.fillStyle = g; x.beginPath(); x.arc(X, Y, r * 5, 0, 7); x.fill(); x.restore(); }
+// the soft halo round a paper roundel: it lights the air, not the sign itself
+function haloGlow(x, X, Y, r) { x.save(); x.globalCompositeOperation = "lighter"; const g = x.createRadialGradient(X, Y, r * 0.9, X, Y, r * 2.3); g.addColorStop(0, "rgba(255,180,92,0.3)"); g.addColorStop(0.45, "rgba(255,166,80,0.1)"); g.addColorStop(1, "rgba(255,160,70,0)"); x.fillStyle = g; x.beginPath(); x.arc(X, Y, r * 2.3, 0, 6.2832); x.closePath(); x.moveTo(X + r * 0.95, Y); x.arc(X, Y, r * 0.95, 0, 6.2832); x.closePath(); x.fill("evenodd"); x.restore(); }
 function lampGlow(x, X, Y, r, col = "#dc4532") {
   const red = parseInt(col.slice(3, 5), 16) < 120, halo = red ? "255,84,48" : "255,176,84";
   x.save(); x.globalCompositeOperation = "lighter";
@@ -2481,8 +2518,8 @@ function Tick({ t, dk, onTap, size = 46, still }) {
     <button onClick={onTap} aria-label={still ? undefined : `Log ${t.name}`} tabIndex={still ? -1 : 0} style={{ width: size, height: size, flexShrink: 0,
       background: "transparent", border: "none", padding: 0, cursor: "pointer", pointerEvents: still ? "none" : "auto", display: "block" }}>
       <svg width={size} height={size} style={{ display: "block" }}>
-        <circle cx={h} cy={h} r={r} fill={slipped ? BAD : done ? SOLID : "rgba(244,239,230,0.07)"}
-          stroke={done || slipped ? "none" : "rgba(244,239,230,0.16)"} strokeWidth="1.5"/>
+        <circle cx={h} cy={h} r={r} fill={slipped ? BAD : done ? PAPER : "rgba(243,234,216,0.07)"}
+          stroke={done || slipped ? "none" : "rgba(243,234,216,0.16)"} strokeWidth="1.5"/>
         {!done && !slipped && frac > 0 && (
           <circle cx={h} cy={h} r={r} fill="none" stroke={SOLID} strokeWidth="2.5"
             strokeDasharray={`${c * frac} ${c}`} transform={`rotate(-90 ${h} ${h})`} strokeLinecap="round"/>
@@ -3119,23 +3156,31 @@ function drawWind(x, t) {
 // Whoever is inside a building, walking about. It's the same villager you saw
 // go in: drawn whole, then kept only where that wall has glass or an open door.
 let paneCv = null;
-function drawInside(x, e, X, Y, people, t, sprite) {
-  if (!e.glass || !e.room) return;
-  const { a, b, b2, c, door, side, sx } = e.room, L1 = Math.hypot(b[0] - a[0], b[1] - a[1]), L2 = side ? Math.hypot(c[0] - b2[0], c[1] - b2[1]) : 0, turn = L1 / (L1 + L2), Q = 3, S = 46;
-  if (!paneCv) { paneCv = document.createElement("canvas"); paneCv.width = paneCv.height = S * Q; }
+const INDOOR_PACE = 21;                              // how fast they stroll about inside
+function drawInside(x, e, X, Y, people, t) {
+  const mask = e.glass && e.glass[0]; if (!mask || !e.room) return;
+  const { a, b, b2, c, door, sx } = e.room, L1 = Math.hypot(b[0] - a[0], b[1] - a[1]), L2 = Math.hypot(c[0] - b2[0], c[1] - b2[1]), len = L1 + L2, turn = L1 / len, Q = 3.5, S = 44, H = 48;
+  if (!paneCv) { paneCv = document.createElement("canvas"); paneCv.width = S * Q; paneCv.height = H * Q; }
   const g = paneCv.getContext("2d"), spot = (u) => { const f = u <= turn, [p, q, k] = f ? [a, b, u / turn] : [b2, c, (u - turn) / (1 - turn)]; return [(p[0] + (q[0] - p[0]) * k) * sx, p[1] + (q[1] - p[1]) * k, f ? 0 : 1]; };
   people.forEach(w => {
-    if (w.inAt == null) w.inAt = t;
-    // stroll to a spot, stand a moment, stroll to the next; the first walk starts at the door
-    const s = (t - w.inAt) / 5, k = Math.floor(s), f = Math.min(1, (s - k) / 0.72), stop = (i) => i <= 0 || (w.stops && i >= w.stops) ? door * turn : 0.05 + 0.9 * rnd(w.id, i, "room"), u0 = stop(k), u1 = stop(k + 1), u = u0 + (u1 - u0) * f, [px, py, wall] = spot(u), n = spot(Math.max(0, Math.min(1, u + Math.sign(u1 - u0) * 0.02))), moving = f < 1, mask = e.glass[wall];
-    if (!mask) return;
-    const im = sprite(w, moving ? facing(n[0] - px, n[1] - py) : (wall === 0) === (sx > 0) ? "south-west" : "south-east"); if (!im) return;
-    const fr = moving ? Math.floor(t * 8 + w.seed) % im.n : 0;
-    g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, S * Q, S * Q); g.imageSmoothingEnabled = false;
-    g.drawImage(im.cv, fr * im.w, 0, im.w, im.h, (S / 2 - im.w * 0.265) * Q, (S - 5 - im.h * 0.53) * Q, im.w * 0.53 * Q, im.h * 0.53 * Q);
-    g.globalCompositeOperation = "source-atop"; g.fillStyle = SKY === "night" ? "rgba(255,176,84,0.24)" : "rgba(150,112,66,0.26)"; g.fillRect(0, 0, S * Q, S * Q);       // the light in the room
-    g.globalCompositeOperation = "destination-in"; g.imageSmoothingEnabled = true; g.setTransform(Q, 0, 0, Q, (S / 2 - px) * Q, (S - 6 - py) * Q); g.drawImage(mask.cv, mask.x, mask.y, mask.w, mask.h);
-    x.drawImage(paneCv, X + px - S / 2, Y + py - S + 6, S, S);
+    if (!w.plan) {
+      // a visit: in at the door, over to a few spots with a pause at each, and back
+      // to the door. Always at the same easy pace, however far apart they are.
+      // (when the map first opens they're already inside, and soon set off)
+      const start = w.at == null, n = start ? -1 : 2 + Math.floor(roll(w.id + t) * 3), legs = []; let u = door * turn, at = t;
+      if (start) { const from = 0.05 + 0.9 * roll(w.id + "s"), go = Math.abs(u - from) * len / INDOOR_PACE; at = t + Math.max(0, w.wait); legs.push({ u: from, to: from, at: t, go: 0 }, { u: from, to: u, at, go }); at += go; }
+      for (let i = 0; i <= n; i++) { let to = door * turn; if (i < n) { to = 0.04 + 0.92 * roll(w.id + t + i); if (Math.abs(to - u) < 0.28) to = u < 0.5 ? u + 0.3 + 0.2 * roll(w.id + i) : u - 0.3 - 0.2 * roll(w.id + i); to = Math.max(0.03, Math.min(0.97, to)); } const go = Math.abs(to - u) * len / INDOOR_PACE; legs.push({ u, to, at, go }); at += go + (i < n ? 0.9 + roll(w.id + i + "p") * 1.4 : 0); u = to; }
+      w.plan = legs; w.wait = at - t;
+    }
+    let leg = w.plan[0]; for (const q of w.plan) if (q.at <= t) leg = q;
+    const f = leg.go ? Math.min(1, (t - leg.at) / leg.go) : 1, u = leg.u + (leg.to - leg.u) * f, [px, py, wall] = spot(u), moving = f < 1, n = spot(Math.max(0, Math.min(1, u + Math.sign(leg.to - leg.u) * 0.02)));
+    const way = moving ? facing(n[0] - px, n[1] - py) : (wall === 0) === (sx > 0) ? "south-west" : "south-east";
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, S * Q, H * Q); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+    g.setTransform(Q, 0, 0, Q, 0, 0); drawVillager(g, w.look, way, moving ? (f * leg.go * INDOOR_PACE / 14) % 1 : null, S / 2, H - 4, 0.86);
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = "source-atop"; g.fillStyle = SKY === "night" ? "rgba(255,176,84,0.22)" : "rgba(150,112,66,0.2)"; g.fillRect(0, 0, S * Q, H * Q);       // the light in the room
+    // kept only where there's glass or the open door in front of them
+    g.globalCompositeOperation = "destination-in"; g.setTransform(Q, 0, 0, Q, (S / 2 - px) * Q, (H - 4 - py) * Q); g.drawImage(mask.cv, mask.x, mask.y, mask.w, mask.h);
+    x.drawImage(paneCv, X + px - S / 2, Y + py - H + 4, S, H);
   });
 }
 // Fireflies at night. By day: butterflies, a passing flock, cloud shadows.
@@ -3206,26 +3251,168 @@ function getImg(src, onLoad) {
   if (onLoad && !e.ok && !e.bad) e.waits.push(onLoad);
   return e;
 }
-// A villager's pictures, dimmed to match the evening. Made once each.
-function duskSprite(e) {
-  if (e.dusk && e.sky === SKY) return e.dusk;
-  e.sky = SKY;
-  try {
-    const cv = document.createElement("canvas"); cv.width = e.img.width; cv.height = e.img.height;
-    const x = cv.getContext("2d"); x.drawImage(e.img, 0, 0); toDusk(cv, 1, TINTS[SKY].people, null); e.dusk = cv;
-  } catch { e.dusk = e.img; }
-  return e.dusk;
-}
-
 const DIRS = ["east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east"];
 const facing = (dx, dy) => DIRS[(Math.round(Math.atan2(dy * 2, dx) / (Math.PI / 4)) + 8) % 8];
+
+// ── THE VILLAGERS ──────────────────────────────────────────────────────────
+// Sixteen townsfolk, drawn in code in the same hand as the buildings. Each has
+// their own build, hair, clothes and something they carry. They're drawn facing
+// any of eight ways and kept as small pictures, so walking costs almost nothing.
+//   wear: kimono (long robe) · hakama (wide pleated trousers) · work (jacket and trousers)
+//   hair: short, tied, bun, long, bob, crop, bald · extras: band, scarf, beard, apron, coat, shawl
+const LOOKS_OF = [
+  { who: "m", tall: 1.0,  wear: "work",   robe: "#3f5878", under: "#e9e2d2", sash: "#c9b48a", legs: "#4a4e5e", skin: "#e2b48e", hair: "short", hue: "#2b2422", band: "#e9e2d2", apron: "#ece5d6" },                                  // cook
+  { who: "f", tall: 0.95, wear: "kimono", robe: "#b8627a", under: "#f3e6dc", sash: "#e0b765", dots: "#f0c4cc", skin: "#ecc4a2", hair: "bun",   hue: "#2a2020", pin: "#e0b765" },
+  { who: "m", tall: 1.04, wear: "hakama", robe: "#e6dfcf", under: "#ffffff", sash: "#2f3547", legs: "#38405a", skin: "#d8a67e", hair: "tied",  hue: "#241f20" },                                                                      // dojo student
+  { who: "f", tall: 0.94, wear: "kimono", robe: "#5d8a72", under: "#f0ead9", sash: "#c96f4a", stripes: "#6f9d84", skin: "#c98f68", hair: "bob",   hue: "#2c2320", carry: "basket" },
+  { who: "f", tall: 0.96, wear: "hakama", robe: "#d9a24e", under: "#f6ecd8", sash: "#7a3a44", legs: "#7a3a44", skin: "#edc7a6", hair: "long",  hue: "#33251f", bow: "#c9525a", carry: "book" },                                          // student
+  { who: "m", tall: 1.05, wear: "work",   robe: "#7c4b3a", under: "#e2d5bd", sash: "#d8c79e", legs: "#5a5348", skin: "#b97f57", hair: "crop",  hue: "#1f1b1a", coat: "#2f4a5e", carry: "tools" },                                        // carpenter
+  { who: "f", tall: 0.95, wear: "kimono", robe: "#e8e2d4", under: "#ffffff", sash: "#4a9c74", skin: "#e6b893", hair: "bun",   hue: "#4a2f24", apron: "#f6f2e8", scarf: "#f6f2e8", carry: "satchel" },                                       // clinic helper
+  { who: "m", tall: 1.0,  wear: "kimono", robe: "#46506e", under: "#ddd5c4", sash: "#a9804e", stripes: "#535e80", skin: "#e0b088", hair: "short", hue: "#3a2a22", coat: "#5e4a5c" },
+  { who: "f", tall: 0.95, wear: "kimono", robe: "#8a73b0", under: "#f1e8f0", sash: "#e8d4a0", dots: "#d9c8ea", skin: "#f0ccac", hair: "bun",   hue: "#241d22", pin: "#e07a8e", carry: "parasol" },
+  { who: "m", tall: 0.97, wear: "kimono", robe: "#6e7464", under: "#e6dfcc", sash: "#4c4a42", skin: "#dcae8a", hair: "bald",  hue: "#d8d4cb", beard: true, coat: "#4d5548", carry: "cane" },                                                // grandfather
+  { who: "f", tall: 0.88, wear: "kimono", robe: "#7a5c64", under: "#eee2d2", sash: "#b99a6a", skin: "#dfb491", hair: "bun",   hue: "#cfcac4", shawl: "#a8886e", carry: "cane" },                                                          // grandmother
+  { who: "m", tall: 0.7,  wear: "work",   robe: "#d0673f", under: "#f2e4cc", sash: "#3f5878", legs: "#5a6a7c", skin: "#e9bd98", hair: "short", hue: "#2a211e", child: true },
+  { who: "f", tall: 0.68, wear: "kimono", robe: "#e3a13f", under: "#fff3dc", sash: "#b8505c", dots: "#fbe2a8", skin: "#d39c74", hair: "bob",   hue: "#30241f", child: true, bow: "#b8505c" },
+  { who: "m", tall: 1.02, wear: "work",   robe: "#5f7a4a", under: "#e8dfc6", sash: "#8a6a44", legs: "#6b6250", skin: "#a9714c", hair: "tied",  hue: "#1e1a19", band: "#c9b48a", carry: "basket" },                                      // gardener
+  { who: "f", tall: 0.98, wear: "work",   robe: "#a8443a", under: "#f0e4d0", sash: "#2f3547", legs: "#38405a", skin: "#d9a37a", hair: "tied",  hue: "#3b2620", band: "#f0e4d0" },                                                         // festival drummer
+  { who: "m", tall: 1.03, wear: "hakama", robe: "#4e7f8a", under: "#ece6d6", sash: "#d8c79e", legs: "#5e5346", skin: "#e6ba95", hair: "crop",  hue: "#6b625c", coat: "#33505e", carry: "scroll" },                                       // innkeeper
+];
+// Everyone gets a different one: their own if it's free, otherwise the next
+// that suits their name. Oldest residents choose first, so nobody changes.
+const NAME_WHO = "mfmffmfmfm" + "fmfmfmfmfmfm" + "fmfmfmfm";          // matches NAMES, one letter each
+function pickLook(serial, taken) {
+  const n = LOOKS_OF.length, want = NAME_WHO[serial % NAME_WHO.length], ring = Array.from({ length: n }, (_, i) => (serial * 5 + i) % n);
+  const free = ring.filter(i => !taken.includes(i));
+  return free.find(i => LOOKS_OF[i].who === want) ?? free[0] ?? ring[0];
+}
+const lookOf = (v) => v.look ?? pickLook(v.serial || 0, []);
+
+const FACING = { "east": 0, "south-east": 1, "south": 2, "south-west": 3, "west": 4, "north-west": 5, "north": 6, "north-east": 7 };
+// One person standing on (0, 0), about 31 high. phase runs 0..1 through a stride;
+// null means standing still.
+function drawPerson(x, L, dir, phase) {
+  const a = FACING[dir] * Math.PI / 4, sn = Math.sin(a), cs = Math.cos(a), F = [cs, sn * 0.5], S = [sn, -cs * 0.5];       // forward, and their left, on screen
+  const walk = phase == null ? 0 : Math.sin(phase * 6.283), lift = phase == null ? 0 : Math.abs(Math.cos(phase * 6.283)) * 0.7, front = sn > -0.1, wide = 0.8 + 0.2 * Math.abs(sn), long = L.wear !== "work";
+  x.save(); x.scale(L.tall, L.tall); x.lineCap = "round"; x.lineJoin = "round";
+  const oval = (X, Y, w, h, c) => { x.beginPath(); x.ellipse(X, Y, w, h, 0, 0, 7); x.fillStyle = c; x.fill(); };
+  const line = (p, c, w) => { x.beginPath(); p.forEach((q, i) => i ? x.lineTo(...q) : x.moveTo(...q)); x.strokeStyle = c; x.lineWidth = w; x.stroke(); };
+  const side = (c, w) => { const g = x.createLinearGradient(-w, 0, w, 0); g.addColorStop(0, lighter(c, 0.14)); g.addColorStop(0.45, c); g.addColorStop(1, darker(c, 0.26)); return g; };      // lit from the left, like the houses
+  const up = -lift, big = L.child ? 1.18 : 1;
+  // legs and sandals: the farther one first
+  const stride = long ? 2.4 : 3.6, feet = [-1, 1].map(k => ({ k, X: S[0] * k * 1.8 + F[0] * walk * k * stride, Y: S[1] * k * 1.8 + F[1] * walk * k * stride - Math.max(0, (phase == null ? 0 : Math.cos(phase * 6.283) * k)) * 1.3 })).sort((p, q) => p.Y - q.Y);
+  for (const f of feet) {
+    oval(f.X + F[0] * 0.7, f.Y - 0.2, 2.1, 1.15, "#4b3428"); oval(f.X + F[0] * 0.7, f.Y - 1.1, 1.7, 1.15, "#e6dfd0");
+    const hip = [S[0] * f.k * 1.6, up - 12.5];
+    if (L.wear === "work") { line([hip, [(hip[0] + f.X) / 2 + F[0] * 0.7, (hip[1] + f.Y) / 2 - 1], [f.X, f.Y - 2.6]], f.k * S[0] < 0 || !S[0] ? darker(L.legs, 0.08) : L.legs, 3.7); line([[f.X, f.Y - 3.4], [f.X, f.Y - 1.8]], "#cfc5b1", 2.1); }
+    else line([[f.X, f.Y - 5], [f.X, f.Y - 1.6]], L.skin, 1.9);
+  }
+  const arm = (k) => {
+    const c = L.coat || L.robe, sw = -walk * k * 2.6, hold = (L.carry === "book" || L.carry === "parasol" || L.carry === "scroll" || L.carry === "cane") && k === (L.carry === "book" ? 1 : -1);
+    const sh = [S[0] * k * 3.9 * wide, up - 20.2 + S[1] * k * 1.4], hand = hold ? [sh[0] * 0.95 + F[0] * 3.6, up - 14.2 + S[1] * k + F[1] * 3.4] : [sh[0] * 1.16 + F[0] * sw, up - 11.8 + S[1] * k * 1.6 + F[1] * sw], mid = [(sh[0] + hand[0]) / 2 + S[0] * k * 0.5, (sh[1] + hand[1]) / 2 + (hold ? 1.4 : 0)];
+    const dark = (k * S[0] > 0.2) ? 0.2 : k * S[0] < -0.2 ? -0.06 : 0.08, col = dark < 0 ? lighter(c, 0.08) : darker(c, dark);
+    oval(hand[0], hand[1] + 0.5, 1.25, 1.35, L.skin);
+    line([sh, mid, [hand[0], hand[1] - 0.9]], col, 3.5);
+    if (long) { x.beginPath(); x.moveTo(mid[0] - 1.6, mid[1]); x.lineTo(hand[0] + 1.7, hand[1] - 1.8); x.lineTo(hand[0] + 1.3, hand[1] + 2.4); x.quadraticCurveTo(hand[0] - 0.4, hand[1] + 3, hand[0] - 1.6, hand[1] + 1.9); x.closePath(); x.fillStyle = col; x.fill(); line([[hand[0] - 1.1, hand[1] - 0.4], [hand[0] + 1.3, hand[1] - 0.5]], L.under, 0.7); }
+    if (hold) {
+      if (L.carry === "cane") { line([[hand[0] + F[0] * 0.5, hand[1] - 1.4], [hand[0] + F[0] * 1.4, 0.2 + F[1] * 3 + S[1] * k]], "#6b4a33", 1.2); oval(hand[0], hand[1], 1.2, 1.2, L.skin); }
+      if (L.carry === "book") { x.save(); x.translate(hand[0] - 0.6, hand[1] - 1); x.rotate(-0.12); x.fillStyle = "#e9dfc8"; x.fillRect(-2.2, -2.6, 5, 5.4); x.fillStyle = "#4f679f"; x.fillRect(-2.7, -3, 4.8, 5.6); x.fillStyle = "rgba(240,230,205,0.8)"; x.fillRect(-1.6, -1.9, 1.3, 2.7); x.restore(); oval(hand[0] + 0.6, hand[1] + 1.2, 1.2, 1, L.skin); }
+      if (L.carry === "scroll") { line([[hand[0] - 2.2, hand[1] - 0.6], [hand[0] + 2.6, hand[1] - 1.8]], "#efe5cc", 2.2); line([[hand[0] - 0.1, hand[1] - 1.9], [hand[0] + 0.4, hand[1]]], "#b0463a", 0.9); }
+      if (L.carry === "parasol") { const [hx, hy] = hand, T = [hx * 0.5 + 0.6, up - 36.5]; line([[hx, hy + 1.5], T], "#5e4230", 0.9); L.top = () => { const n = 12, cX = T[0], cY = T[1] + 3.4; for (let i = 0; i < n; i++) { const u = i / n * 6.283 + 0.1, w = (i + 1) / n * 6.283 + 0.1; x.beginPath(); x.moveTo(T[0], T[1] - 0.6); x.lineTo(cX + Math.cos(u) * 11, cY + Math.sin(u) * 5); x.lineTo(cX + Math.cos(w) * 11, cY + Math.sin(w) * 5); x.closePath(); const m = Math.cos((u + w) / 2); x.fillStyle = m < 0 ? lighter("#c9606f", -m * 0.2) : darker("#c9606f", m * 0.2); x.fill(); x.strokeStyle = "rgba(90,34,42,0.4)"; x.lineWidth = 0.35; x.stroke(); } x.beginPath(); for (let i = 0; i <= n; i++) { const u = i / n * 6.283 + 0.1; x.lineTo(cX + (T[0] - cX) * 0.32 + Math.cos(u) * 7.4, cY - 1.3 + Math.sin(u) * 3.3); } x.strokeStyle = "rgba(250,234,216,0.75)"; x.lineWidth = 1; x.stroke(); oval(T[0], T[1] - 0.8, 0.9, 0.9, "#5e4230"); }; }
+    }
+  };
+  const far = S[1] >= 0 ? -1 : 1, sideOn = Math.abs(cs) > 0.5;
+  if (L.carry === "basket" && front) backpack();
+  arm(sideOn ? far : -1); if (!sideOn && !front) arm(1);
+  // the body
+  const hem = long ? -3 : -10.4, hw = L.wear === "hakama" ? 5.5 : long ? 4.5 : 4.5, sway = F[0] * walk * 0.5;
+  if (L.wear === "hakama") {
+    x.beginPath(); x.moveTo(-3.5 * wide, up - 15); x.quadraticCurveTo(-hw * wide - 0.4, -9, -hw * wide + sway, hem); x.quadraticCurveTo(sway, hem + 1.5, hw * wide + sway, hem); x.quadraticCurveTo(hw * wide + 0.4, -9, 3.5 * wide, up - 15); x.closePath(); x.fillStyle = side(L.legs, 5); x.fill();
+    for (const q of [-0.62, -0.25, 0.14, 0.52]) line([[q * 2.8 * wide, up - 14], [q * hw * wide + sway, hem + 0.7]], darker(L.legs, 0.24), 0.6);
+  }
+  const bottom = L.wear === "hakama" ? -13.5 : hem;
+  const trunk = (c, k, b, g = 0) => { x.beginPath(); x.moveTo(-2.2 * wide, up - 22.4); x.quadraticCurveTo(-4.7 * wide - g, up - 21.6, -4.4 * wide - g, up - 17.6); x.quadraticCurveTo(-3.7 * wide - g, up - 14, -k * wide - g + sway, b); x.quadraticCurveTo(sway, b + 1.5, k * wide + g + sway, b); x.quadraticCurveTo(3.7 * wide + g, up - 14, 4.4 * wide + g, up - 17.6); x.quadraticCurveTo(4.7 * wide + g, up - 21.6, 2.2 * wide, up - 22.4); x.closePath(); x.fillStyle = side(c, 5); x.fill(); };
+  trunk(L.robe, L.wear === "hakama" ? 3.8 : hw, bottom);
+  x.save(); x.clip();
+  if (L.stripes) for (let q = -5; q < 6; q += 1.7) line([[q, up - 22], [q * 1.05 + sway, bottom + 2]], L.stripes, 0.55);
+  if (L.dots) for (let i = 0; i < 17; i++) { const X = (rnd(i, 1, "dt") - 0.5) * 10, Y = -4 - rnd(i, 2, "dt") * 12.5; for (const [p, q] of [[0, 0], [0.7, 0.1], [0.3, -0.6]]) oval(X + p, Y + q, 0.42, 0.42, L.dots); }
+  if (long && L.wear === "kimono" && front) { const m = -S[0] * 1.2 + F[0] * 2.2; line([[m, up - 13], [m - 0.5 + sway + F[0] * walk, hem + 1]], darker(L.robe, 0.3), 0.8); }
+  if (long && L.wear === "kimono") line([[-5, hem + 0.2], [0, hem + 1], [5, hem + 0.2]], darker(L.robe, 0.2), 0.9);
+  x.restore();
+  // the sash, tied behind
+  { const y = up - 15.2, h = L.who === "f" && long ? 3.4 : 2.1, w = 3.85 * wide; x.beginPath(); x.moveTo(-w, y); x.quadraticCurveTo(0, y + 1.3, w, y); x.lineTo(w * 0.98, y + h); x.quadraticCurveTo(0, y + h + 1.3, -w * 0.98, y + h); x.closePath(); x.fillStyle = side(L.sash, 4); x.fill(); if (h > 3 && front) line([[-w, y + h * 0.5], [0, y + h * 0.5 + 1.2], [w, y + h * 0.5]], lighter(L.sash, 0.35), 0.6); }
+  // collar, crossed left over right
+  if (front) { const n = [F[0] * 1.6, up - 22.6], v = [F[0] * 2.5 - S[0] * 0.3, up - 17]; line([[n[0] - S[0] * 1.9, n[1]], v], L.under, 1.7); line([[n[0] + S[0] * 1.9, n[1]], v, [v[0] - S[0] * 1.1, v[1] + 1.7]], L.under, 1.7); line([[n[0] + S[0] * 2.7, n[1] + 0.5], [v[0] - S[0] * 0.5, v[1] + 1.4]], darker(L.robe, 0.22), 0.6); }
+  if (L.apron && front) { const c = F[0] * 1.8, b = long ? -5 : -7.5; x.beginPath(); x.moveTo(c - 2.9 * wide, up - 13.6); x.lineTo(c + 2.9 * wide, up - 13.6); x.lineTo(c + 3.3 * wide + sway, b); x.quadraticCurveTo(c + sway, b + 1.2, c - 3.3 * wide + sway, b); x.closePath(); x.fillStyle = side(L.apron, 4); x.fill(); line([[c - 1 * wide, up - 12.4], [c - 1.2 * wide + sway, b + 0.2]], "rgba(120,104,84,0.28)", 0.5); line([[-3.9 * wide, up - 13.9], [c, up - 12.9], [3.9 * wide, up - 13.9]], darker(L.apron, 0.1), 1); }
+  if (L.coat) { const b = long ? -7.5 : -9, G = 0.55; if (front) for (const k of [-1, 1]) { const e = S[0] * k * 4.5 * wide + F[0] * -0.6, m = S[0] * k * 1.5 + F[0] * 2.6; x.beginPath(); x.moveTo(S[0] * k * 1.9 + F[0], up - 22.6); x.quadraticCurveTo(e * 1.12, up - 21.6, e * 1.06, up - 17.6); x.lineTo(e * 1.12 + sway, b); x.lineTo(m + sway, b + 1); x.closePath(); x.fillStyle = k * S[0] > 0 ? darker(L.coat, 0.16) : lighter(L.coat, 0.05); x.fill(); line([[S[0] * k * 1.9 + F[0], up - 22.4], [m + sway, b + 0.8]], darker(L.coat, 0.3), 1); } else trunk(L.coat, 4.8, b, G); if (!front) { oval(-F[0] * 0.6, up - 17.6, 1.7, 1.7, "rgba(238,228,206,0.8)"); oval(-F[0] * 0.6, up - 17.6, 1, 1, L.coat); } }
+  if (L.shawl) { x.beginPath(); x.moveTo(-2.4, up - 23); x.quadraticCurveTo(-5.8 * wide, up - 21, -5.2 * wide, up - 15.6); x.quadraticCurveTo(F[0] * 2, up - 13 + (front ? 1.4 : 0), 5.2 * wide, up - 15.6); x.quadraticCurveTo(5.8 * wide, up - 21, 2.4, up - 23); x.closePath(); x.fillStyle = side(L.shawl, 5); x.fill(); line([[-4.9 * wide, up - 16], [F[0] * 2, up - 13.4 + (front ? 0.9 : 0)], [4.9 * wide, up - 16]], lighter(L.shawl, 0.3), 0.7); }
+  if (!front && L.who === "f" && long && !L.shawl && !L.coat) { const X = -F[0] * 1.2, y = up - 14; oval(X - 1.7, y - 0.2, 1.9, 2.1, lighter(L.sash, 0.1)); oval(X + 1.7, y - 0.2, 1.9, 2.1, darker(L.sash, 0.12)); oval(X, y, 1.1, 1.5, darker(L.sash, 0.2)); line([[X - 0.8, y + 1], [X - 1.3, y + 5]], L.sash, 1.7); line([[X + 0.8, y + 1], [X + 1.2, y + 4.4]], darker(L.sash, 0.12), 1.7); }
+  if (L.carry === "satchel") { line([[-S[0] * 3 - F[0], up - 21.4], [S[0] * 4, up - 12.6]], "#8a6444", 0.9); const X = S[0] * 4.6 * wide - F[0] * 0.8; x.fillStyle = side("#a5784a", 6); roundRect(x, X - 2.2, up - 13, 4.4, 4, 1); x.fill(); x.fillStyle = "#4a9c74"; x.fillRect(X - 0.4, up - 12, 0.9, 2.2); x.fillRect(X - 1.05, up - 11.35, 2.2, 0.9); }
+  if (L.carry === "tools") { line([[-4 * wide, up - 13.4], [4 * wide, up - 13.4]], "#5a3f2c", 1.5); const X = -S[0] * 3.4 - F[0] * 0.6; line([[X, up - 13], [X, up - 8.6]], "#8a6444", 1); line([[X - 1.2, up - 13.6], [X + 1.3, up - 13.6]], "#9a9ca0", 1.5); }
+  function backpack() { const X = -F[0] * 4.4, y = up - 21.4 - F[1] * 1.5; x.fillStyle = side("#b38a56", 5); x.beginPath(); x.moveTo(X - 3.9, y); x.quadraticCurveTo(X - 3.4, y + 8.4, X - 2.6, y + 9); x.quadraticCurveTo(X, y + 10, X + 2.6, y + 9); x.quadraticCurveTo(X + 3.4, y + 8.4, X + 3.9, y); x.closePath(); x.fill(); for (let i = 1; i < 4; i++) { x.beginPath(); x.ellipse(X, y + i * 2.3, 3.8 - i * 0.28, 1, 0, 0, Math.PI); x.strokeStyle = "rgba(84,56,28,0.45)"; x.lineWidth = 0.55; x.stroke(); } for (const [p, q, c] of [[-2.2, -0.8, "#5d8a4c"], [0.2, -1.5, "#d98a3e"], [2.2, -0.7, "#79a65a"], [-0.6, -0.2, "#c9553f"], [1.4, 0, "#e6c15c"]]) oval(X + p, y + q, 1.7, 1.5, c); oval(X, y + 0.5, 3.9, 0.9, "rgba(90,60,30,0.28)"); }
+  if (L.carry === "basket" && !front) backpack();
+  if (sideOn) arm(-far); else if (front) arm(1);
+
+  // the head
+  const hx = F[0] * 0.9, hy = up - 26.6 - (big - 1) * 3, r = 4.05 * big, h = L.hue, hl = lighter(h, 0.22);
+  line([[F[0] * 0.4, up - 21.8], [hx, hy + r * 0.7]], darker(L.skin, 0.12), 2.5);
+  const lock = (pts, w) => line(pts, h, w);
+  if (L.hair === "long") { x.beginPath(); x.moveTo(hx - r * 0.95 - F[0], hy - 0.6); x.quadraticCurveTo(hx - r * 1.05 - F[0] * 2.4, hy + 5, hx - r * 0.6 - F[0] * 2.6, up - 14.6 + (front ? 0 : 1.5)); x.lineTo(hx + r * 0.6 - F[0] * 2.6, up - 14.6 + (front ? 0 : 1.5)); x.quadraticCurveTo(hx + r * 1.05 - F[0] * 2.4, hy + 5, hx + r * 0.95 - F[0], hy - 0.6); x.closePath(); if (!front || Math.abs(F[0]) > 0.3) { x.fillStyle = side(h, 5); x.fill(); } }
+  if (L.hair === "tied" && front && Math.abs(F[0]) > 0.3) lock([[hx - F[0] * r, hy - 1], [hx - F[0] * (r + 2.2), hy + 2.4], [hx - F[0] * (r + 1.8), hy + 5.5]], 2);
+  if (L.hair !== "bald") oval(hx - F[0] * 0.5, hy - 0.35, r * 1.09, r * 1.1, side(h, r));
+  else oval(hx, hy, r, r * 1.05, side(L.skin, r + 1));
+  if (L.hair === "bob") { x.beginPath(); x.ellipse(hx - F[0] * 0.7, hy + 1.4, r * 1.14, r * 0.98, 0, 0, 7); x.fillStyle = side(h, r + 1); x.fill(); }
+  if (sn > -0.45) {
+    // the face, set toward the way they're looking
+    x.save(); x.beginPath(); x.ellipse(hx, hy, r * 1.0, r * 1.07, 0, 0, 7); x.clip();
+    const fx = hx + F[0] * (sn > 0.9 ? 0 : 1.5), fy = hy + 1.05; oval(fx, fy, r * (sn > 0.9 ? 0.84 : 0.8), r * 0.88, L.skin); oval(fx + 1.5, fy + 0.8, r * 0.6, r * 0.7, "rgba(120,60,40,0.06)");
+    if (L.hair !== "bald") { x.beginPath(); x.moveTo(fx - r * 1.1, fy - r * 0.3); x.quadraticCurveTo(fx - S[0] * 0.8 - 0.4, fy - r * (L.hair === "bob" || L.child ? 0.28 : 0.52), fx + r * 1.1, fy - r * 0.34); x.lineTo(fx + r * 1.1, fy - r * 1.4); x.lineTo(fx - r * 1.1, fy - r * 1.4); x.closePath(); x.fillStyle = side(h, r); x.fill(); }
+    x.restore();
+    const eyes = sn > 0.9 ? [-1.45, 1.45] : sn > 0.3 ? [F[0] > 0 ? -0.55 : 0.55, F[0] > 0 ? 1.95 : -1.95] : [F[0] * 1.5];
+    for (const e of eyes) { oval(fx + e * big, fy + 0.35, 0.46 * big, 0.66 * big, "#2b2021"); line([[fx + e * big - 0.6, fy - 1.05 * big], [fx + e * big + 0.6, fy - 1.1 * big]], L.hair === "bald" ? "#b9b2a6" : darker(h, 0), 0.42); }
+    const mx = fx + (sn > 0.9 ? 0 : F[0] * 0.9); line([[mx - 0.55, fy + 2.15], [mx, fy + 2.35], [mx + 0.55, fy + 2.15]], "rgba(140,62,52,0.75)", 0.42);
+    if (L.who === "f" || L.child) for (const e of sn > 0.3 ? eyes : []) oval(fx + e * 1.45, fy + 1.55, 0.75, 0.45, "rgba(224,110,96,0.32)");
+    if (L.beard) { x.beginPath(); x.moveTo(mx - 2.5, fy + 1.5); x.quadraticCurveTo(mx - 1.8, fy + 5.8, mx, fy + 6.6); x.quadraticCurveTo(mx + 1.8, fy + 5.8, mx + 2.5, fy + 1.5); x.quadraticCurveTo(mx, fy + 3, mx - 2.5, fy + 1.5); x.fillStyle = side("#d8d4cb", 3); x.fill(); line([[mx - 1.6, fy + 1.7], [mx, fy + 1.45], [mx + 1.6, fy + 1.7]], "#e6e2da", 0.9); }
+  }
+  if (L.hair === "bald") { for (const k of [-1, 1]) if (sn < 0.9 ? k * F[0] <= 0 : true) oval(hx + (sn > 0.9 || sn < -0.9 ? k * r * 0.92 : -F[0] * r * 0.8), hy + 1, 1.1, 1.7, "#cfcac0"); if (!front) oval(hx, hy + 1.8, r * 0.85, 1.6, "#cfcac0"); }
+  // a soft shine on the hair
+  if (L.hair !== "bald") { x.beginPath(); x.ellipse(hx - 0.8 - F[0] * 0.6, hy - r * 0.62, r * 0.5, r * 0.2, -0.25, 0, 7); x.fillStyle = hl; x.globalAlpha = 0.45; x.fill(); x.globalAlpha = 1; }
+  if (L.hair === "bun") { const X = hx - F[0] * 2.4, Y = hy - r * 1.02 - (front ? 0 : -0.8); oval(X, Y, 2.35, 2, side(h, 2.5)); oval(X - 0.6, Y - 0.6, 0.9, 0.5, hl); if (L.pin) { line([[X - 2.9, Y + 0.7], [X + 2.8, Y - 0.6]], L.pin, 0.7); oval(X + 2.9, Y - 0.7, 0.85, 0.85, lighter(L.pin, 0.2)); } }
+  if (L.hair === "tied") { const X = hx - F[0] * 2.8, Y = hy - r * 0.86; oval(X, Y, 1.5, 1.35, h); if (!front) { lock([[X, Y], [X - F[0] * 0.8, hy + 2], [X - F[0] * 0.4, up - 18.6]], 2.2); line([[X - 1.1, Y + 1.2], [X + 1.1, Y + 1.2]], L.sash, 0.8); } }
+  if (L.bow) { const X = hx - F[0] * 3 + (front && Math.abs(F[0]) < 0.3 ? 2.6 : 0), Y = hy - r * (L.child ? 0.95 : 0.6); oval(X - 1.4, Y - 0.2, 1.4, 1, L.bow); oval(X + 1.4, Y - 0.2, 1.4, 1, darker(L.bow, 0.14)); oval(X, Y, 0.65, 0.7, darker(L.bow, 0.28)); }
+  if (L.band) { x.beginPath(); x.ellipse(hx - F[0] * 0.3, hy - r * 0.34, r * 1.08, r * 0.36, 0, front ? 0.05 : Math.PI, front ? Math.PI - 0.05 : 6.283); x.strokeStyle = L.band; x.lineWidth = 1.35; x.stroke(); if (!front) { const X = hx - F[0] * 2; line([[X, hy - 0.6], [X - 1.5, hy + 1.6]], L.band, 1); line([[X, hy - 0.6], [X + 1.2, hy + 1.8]], L.band, 1); } }
+  if (L.scarf) { x.beginPath(); x.moveTo(hx - r * 1.12, hy - r * 0.3); x.quadraticCurveTo(hx - r * 1.05, hy - r * 1.25, hx, hy - r * 1.24); x.quadraticCurveTo(hx + r * 1.05, hy - r * 1.25, hx + r * 1.12, hy - r * 0.3); x.quadraticCurveTo(hx + F[0], hy - r * (front ? 0.72 : -0.5), hx - r * 1.12, hy - r * 0.3); x.closePath(); x.fillStyle = side(L.scarf, r); x.fill(); }
+  if (L.top) { L.top(); L.top = null; }
+  x.restore();
+}
+// Pictures of them, made the first time they're needed: one strip of eight
+// steps for each way they face.
+const PEOPLE = new Map(), STEPS = 8, PW = 34, PH = 52, PSCALE = 3;
+function personPic(look, dir, still) {
+  const key = look + dir + (still ? "s" : "") + SKY; if (PEOPLE.has(key)) return PEOPLE.get(key);
+  const n = still ? 1 : STEPS, cv = document.createElement("canvas"); cv.width = PW * PSCALE * n; cv.height = PH * PSCALE;
+  const x = cv.getContext("2d"); x.scale(PSCALE, PSCALE);
+  for (let i = 0; i < n; i++) { x.save(); x.translate(PW * i + PW / 2, PH - 6); drawPerson(x, LOOKS_OF[look % LOOKS_OF.length], dir, still ? null : i / n); x.restore(); }
+  toDusk(cv, 1, TINTS[SKY].people, null);
+  const e = { cv, n }; PEOPLE.set(key, e); return e;
+}
+const drawVillager = (x, look, dir, step, X, Y, s = 1) => { const e = personPic(look, dir, step == null), i = step == null ? 0 : Math.floor(step * e.n) % e.n; x.drawImage(e.cv, i * PW * PSCALE, 0, PW * PSCALE, PH * PSCALE, X - PW / 2 * s, Y - (PH - 6) * s, PW * s, PH * s); };
+// A still portrait for lists and pages.
+const FACES = new Map();
+function facePic(look, size, whole) {
+  const key = look + "|" + size + whole; if (FACES.has(key)) return FACES.get(key);
+  if (typeof document === "undefined") return "";
+  const px = Math.round(size * 3), cv = document.createElement("canvas"); cv.width = cv.height = px; const x = cv.getContext("2d"), L = LOOKS_OF[look % LOOKS_OF.length];
+  const top = 31 * L.tall, span = whole ? 40 : 17; x.scale(px / span, px / span); x.translate(span / 2, whole ? 35 : top + 1.6 + (L.child ? 1 : 0)); drawPerson(x, whole ? L : { ...L, carry: L.carry === "parasol" ? null : L.carry }, whole ? "south" : "south", null);
+  const u = cv.toDataURL(); FACES.set(key, u); return u;
+}
 
 // ── VILLAGERS WALKING ──────────────────────────────────────────────────────
 // Each one goes from a building to the square to another building, steps
 // inside for a bit, then comes out and goes somewhere else. They head for
 // whatever they need most, so a hungry village crowds the Ramen Shop.
 function makeWalker(v, i, built) {
-  return { id: v.id, look: (v.serial % 4) + 1, v, seed: i, route: null, t: 0, wait: 1 + i * 1.3, at: null };
+  return { id: v.id, look: lookOf(v), v, seed: i, route: null, t: 0, wait: 1 + i * 1.3, at: null };
 }
 function pickTarget(w, built, k) {
   const v = w.v;
@@ -3302,14 +3489,13 @@ function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlac
   useEffect(() => {
     const healthy = sim.villagers.filter(v => !v.sick).slice(0, 18);
     const old = new Map(walkers.current.map(w => [w.id, w]));
-    walkers.current = healthy.map((v, i) => { const w = old.get(v.id) || makeWalker(v, i, sim.built); w.v = v; return w; });
+    walkers.current = healthy.map((v, i) => { const w = old.get(v.id) || makeWalker(v, i, sim.built); w.v = v; w.look = lookOf(v); return w; });
   }, [sim]);
 
   useEffect(() => {
     const cv = ref.current; if (!cv) return;
     const ctx = cv.getContext("2d");
     let raf = 0, last = performance.now(), alive = true;
-    for (let i = 1; i <= 4; i++) for (const d of DIRS) getImg(`/villager-${i}-walk-${d}.png`);
 
     const fit = () => {
       const r = cv.getBoundingClientRect();
@@ -3390,7 +3576,7 @@ function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlac
           } else {
             const e = buildingPic(b.id, lv, p.flip), X = baseX, Y = wy(p.c, p.r);
             ctx.drawImage(e.cv, X - e.ox, Y - e.oy, e.w, e.h);
-            drawInside(ctx, e, X, Y, walkers.current.filter(w => !w.route && (w.at || "hall") === b.id), T, (w, way) => { const q = IMG.get(`/villager-${w.look}-walk-${way}.png`); if (!q || !q.ok) return null; const n = Math.max(1, Math.round(q.img.width / q.img.height)); return { cv: duskSprite(q), n, w: q.img.width / n, h: q.img.height }; });
+            drawInside(ctx, e, X, Y, walkers.current.filter(w => !w.route && (w.at || "hall") === b.id), T);
             drawAnims(ctx, e.anims, T, X, Y);
             newHits.push({ id: b.id, x0: X + e.box.l, x1: X + e.box.r, y0: Y + e.box.t, y1: Y + e.box.b, d: p.c + p.r });
           }
@@ -3403,7 +3589,7 @@ function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlac
             const zs = view.current.z / (view.current.base || 0.55), near = Math.max(0, Math.min(1, (zs - 1.3) / 0.35));
             const k = Math.max(0.66, Math.min(0.9, 0.66 + (zs - 1) * 0.1)) / view.current.z;
             const NAVY = "rgba(24,28,50,", INK = "rgba(240,234,220,0.92)", SOFT = "rgba(240,234,220,0.58)", DUE = "#e9bd78", OK = "#9ccfa0";
-            const F1 = "600 11px Oswald, 'Arial Narrow', ui-sans-serif, sans-serif", F2 = "700 8.5px 'JetBrains Mono', ui-monospace, monospace";
+            const F1 = `700 10.5px ${DISPLAY}`, F2 = `700 8.5px ${MONO}`;
             const under = empty ? baseY + 4 : wy(p.c, p.r) + Math.min(58, Math.max(44, buildingPic(b.id, lv, p.flip).box.b - 8));
             const todo = left ? `${left} ${left === 1 ? "TASK" : "TASKS"}` : "", tick = (X, Y) => { ctx.strokeStyle = OK; ctx.lineWidth = 1.6; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X + 2.2, Y + 2.4); ctx.lineTo(X + 6.4, Y - 2.8); ctx.stroke(); };
             ctx.save(); ctx.textBaseline = "middle";
@@ -3447,7 +3633,7 @@ function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlac
           if (!flat && !["bench", "fence", "flower-planter", "signpost", "rock", "well"].includes(d.kind)) shade(X, Y, d.kind.startsWith("tree") ? 22 : d.kind === "street-lamp" ? 8 : 15);
           stand(e, X, Y, sc, swayOf(d.kind));
           if (M && M.kind === "edit") {
-            ctx.strokeStyle = "rgba(242,169,59,0.9)"; ctx.lineWidth = 2; ctx.setLineDash([4, 3]);
+            ctx.strokeStyle = "rgba(238,180,95,0.9)"; ctx.lineWidth = 2; ctx.setLineDash([4, 3]);
             ctx.beginPath(); ctx.moveTo(wx(d.c, d.r), wy(d.c, d.r)); ctx.lineTo(wx(d.c + 1, d.r), wy(d.c + 1, d.r));
             ctx.lineTo(wx(d.c + 1, d.r + 1), wy(d.c + 1, d.r + 1)); ctx.lineTo(wx(d.c, d.r + 1), wy(d.c, d.r + 1)); ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
           }
@@ -3459,7 +3645,7 @@ function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlac
         const ok = canPlace(D, c, r);
         const e = thingPic(M.item);
         items.push({ depth: c + r + 1.2, draw: () => {
-          ctx.fillStyle = ok ? "rgba(124,207,138,0.45)" : "rgba(239,106,85,0.45)";
+          ctx.fillStyle = ok ? "rgba(124,207,138,0.45)" : "rgba(232,120,95,0.45)";
           ctx.beginPath(); ctx.moveTo(wx(c, r), wy(c, r)); ctx.lineTo(wx(c + 1, r), wy(c + 1, r));
           ctx.lineTo(wx(c + 1, r + 1), wy(c + 1, r + 1)); ctx.lineTo(wx(c, r + 1), wy(c, r + 1)); ctx.closePath(); ctx.fill();
           const sc = M.item.startsWith("tree") ? 1.2 : 1, X = wx(c + 0.5, r + 0.5), Y = wy(c + 0.5, r + 0.5);
@@ -3503,27 +3689,18 @@ function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlac
         }
         w.t += dt * 7;                            // steps are about 5 pixels apart
         const i = Math.floor(w.t);
-        if (i >= w.route.length - 1) { w.at = w.to; w.route = null; w.stops = 2 + Math.floor(roll(w.id + now) * 3); w.wait = w.stops * 5 - 1.3; w.inAt = now / 1000; continue; }
+        if (i >= w.route.length - 1) { w.at = w.to; w.route = null; w.wait = 12; w.plan = null; continue; }
         const a = w.route[i], b = w.route[i + 1], f = w.t - i;
         const ahead = w.route[Math.min(w.route.length - 1, i + 4)];
-        const e = IMG.get(`/villager-${w.look}-walk-${facing(ahead[0] - a[0], ahead[1] - a[1])}.png`);
+        const way = facing(ahead[0] - a[0], ahead[1] - a[1]), child = LOOKS_OF[w.look].child;
         const ends = Math.min(w.t, w.route.length - 1 - w.t);          // steps from a door
         const lane = (((w.seed * 5) % 13) - 6) * Math.min(1, Math.max(0, ends - 9) / 10);       // so they don't walk in single file, but do use the door
         const X = a[0] + (b[0] - a[0]) * f + lane, Y = a[1] + (b[1] - a[1]) * f + lane * 0.4;
         w.X = X; w.Y = Y;
         items.push({ depth: a[2] + (b[2] - a[2]) * f + lane * 0.03, draw: () => {
-          ctx.fillStyle = "rgba(0,0,0,0.25)";
-          ctx.beginPath(); ctx.ellipse(X, Y + 1, 9, 4, 0, 0, 7); ctx.fill();
-          if (e && e.ok) {
-            const frames = Math.max(1, Math.round(e.img.width / e.img.height));
-            const fw = e.img.width / frames, fr = Math.floor(now / 110 + w.seed) % frames;
-            const s = 0.62;
-            ctx.imageSmoothingEnabled = v.z * dpr < 2;       // the villagers are pixel art: keep them crisp up close
-            ctx.drawImage(duskSprite(e), fr * fw, 0, fw, e.img.height, X - (fw * s) / 2, Y + 2 - e.img.height * s, fw * s, e.img.height * s);
-            ctx.imageSmoothingEnabled = true;
-          } else {
-            ctx.fillStyle = "#e9d8b4"; ctx.beginPath(); ctx.arc(X, Y - 12, 6, 0, 7); ctx.fill();
-          }
+          ctx.fillStyle = SKY === "day" ? "rgba(46,54,34,0.28)" : "rgba(8,12,22,0.36)";
+          ctx.beginPath(); ctx.ellipse(X + 1, Y + 0.6, child ? 5.5 : 7.5, child ? 2.4 : 3.2, 0, 0, 7); ctx.fill();
+          drawVillager(ctx, w.look, way, (w.t * 5 / (child ? 12 : 16)) % 1, X, Y, 0.94);      // feet keep pace with the ground
           ctx.globalAlpha = 1;
         } });
       }
@@ -3687,8 +3864,8 @@ const STATE_COLOR = { open: GOOD, half: ACCENT, closed: BAD, rest: FAINT, empty:
 function leftToday(data, id, dk) {
   return data.tasks.filter(t => !t.archived && t.home === id && !t.vice && !isWeekly(t) && isDueOn(t, dk) && !isDoneOn(t, dk)).length;
 }
-const glass = { background: "rgba(12,12,10,0.62)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)",
-  border: "1px solid rgba(244,239,230,0.12)" };
+const glass = { background: "var(--v-glass, rgba(20,25,46,0.7))", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)",
+  border: "1px solid rgba(243,234,216,0.12)" };
 
 function VillageScreen({ data, sim, today, onTap, onEdit, onNew, onOpen, onSettings, onHelp, onReport, onVillager, onSick, status, update }) {
   const pause = activePause(data, today);
@@ -3936,7 +4113,7 @@ function BuildingSheet({ data, sim, id, dk, onClose, onTap, onEdit, onNew }) {
           {[0,1,2,3,4,5].map(l => (
             <button key={l} onClick={() => setPeek(l === bd.lv ? null : l)}
               style={{ width: 40, height: 40, borderRadius: 20, border: "none", cursor: "pointer", fontFamily: MONO, fontSize: 12, fontWeight: 700,
-                background: shown === l ? SOLID : l === bd.lv ? "rgba(242,169,59,0.25)" : "rgba(244,239,230,0.07)",
+                background: shown === l ? PAPER : l === bd.lv ? "rgba(238,180,95,0.25)" : "rgba(243,234,216,0.07)",
                 color: shown === l ? BG : l > bd.lv ? FAINT : SOLID, display: "flex", alignItems: "center", justifyContent: "center" }}>
               {l > bd.lv ? <Icon name="lock" size={13}/> : l}
             </button>
@@ -3970,7 +4147,7 @@ function BuildingSheet({ data, sim, id, dk, onClose, onTap, onEdit, onNew }) {
         {[0,1,2,3,4,5].map(l => (
           <div key={l} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 0",
             borderBottom: l === 5 ? "none" : `1px solid ${HAIR}`, opacity: l > bd.lv ? 0.55 : 1 }}>
-            <div style={{ width: 28, height: 28, borderRadius: 14, background: l === bd.lv ? ACCENT : "rgba(244,239,230,0.08)",
+            <div style={{ width: 28, height: 28, borderRadius: 14, background: l === bd.lv ? ACCENT : "rgba(243,234,216,0.08)",
               color: l === bd.lv ? BG : SOLID, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: MONO, fontSize: 12, fontWeight: 700 }}>{l}</div>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontFamily: DISPLAY, fontSize: 15, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.4 }}>{LEVEL_NAMES[l]}</div>
@@ -4025,11 +4202,9 @@ function VillagerSheet({ data, sim, id, today, update, onClose }) {
   return (
     <Sheet title={v.name} onClose={onClose} full>
       <div style={{ display: "flex", alignItems: "center", gap: 18, marginTop: 6 }}>
-        <div style={{ width: 110, height: 110, borderRadius: 24, background: "radial-gradient(circle at 50% 60%, #3a3a2e, #1a1915)", display: "flex",
-          alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 }}>
-          <div style={{ width: 128, height: 128, backgroundImage: `url(/villager-${(v.serial % 4) + 1}-walk-south.png)`,
-            backgroundSize: "768px 128px", backgroundPosition: "0 0", imageRendering: "pixelated", backgroundRepeat: "no-repeat",
-            filter: v.sick ? "saturate(0.3) brightness(0.85)" : "none" }}/>
+        <div style={{ width: 110, height: 128, borderRadius: 24, background: "linear-gradient(#46566f 0%, #66756a 62%, #7d8f5e 63%, #6b7d50 100%)", display: "flex",
+          alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0, filter: v.sick ? "saturate(0.35) brightness(0.85)" : "none" }}>
+          <img src={facePic(lookOf(v), 124, true)} alt="" width={124} height={124} style={{ display: "block", flexShrink: 0 }}/>
         </div>
         <div style={{ flex: 1 }}>
           <div style={T.label}>Happiness</div>
@@ -4042,7 +4217,7 @@ function VillagerSheet({ data, sim, id, today, update, onClose }) {
 
       <div style={{ ...CARD, marginTop: 16 }}>
         <div style={{ fontFamily: DISPLAY, fontSize: 19, fontWeight: 600, textTransform: "uppercase", color: ACCENT }}>The {v.trait}</div>
-        <div style={{ ...T.body, marginTop: 4 }}>{v.name} is {v.about}. <NeedWord id={v.fav}/> counts <b style={{ color: SOLID }}>double</b> in their happiness.</div>
+        <div style={{ ...T.body, marginTop: 4 }}>{v.name} {["fit", "learning"].includes(v.fav) ? "is " : ""}{v.about}. <NeedWord id={v.fav}/> counts <b style={{ color: SOLID }}>double</b> in their happiness.</div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 14, marginTop: 10, ...T.label, fontSize: 9.5 }}>
           <span>Birthday {monthDay(v.birthday)}</span>
           <span>Friends: {(v.friends || []).length ? v.friends.map(id => (sim.villagers.find(x => x.id === id) || {}).name).filter(Boolean).join(", ") : "none yet"}</span>
@@ -4063,7 +4238,7 @@ function VillagerSheet({ data, sim, id, today, update, onClose }) {
 
       <div style={{ ...T.label, margin: "22px 0 10px" }}>Job</div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-        <button onClick={() => setJob(null)} style={BTN.chip(!job, SOLID)}>None</button>
+        <button onClick={() => setJob(null)} style={BTN.chip(!job, PAPER)}>None</button>
         {BUILDINGS.filter(b => b.need).map(b => {
           const taken = (data.town.keepers || {})[b.id];
           const other = taken && taken.id !== v.id ? sim.villagers.find(x => x.id === taken.id) : null;
@@ -4329,12 +4504,12 @@ function HelpSheet({ data, onClose }) {
       <div style={T.h2}>{children}</div>
     </div>
   );
-  const P = ({ children }) => <div style={{ ...T.body, marginTop: 8, color: "rgba(244,239,230,0.78)" }}>{children}</div>;
+  const P = ({ children }) => <div style={{ ...T.body, marginTop: 8, color: "rgba(243,234,216,0.78)" }}>{children}</div>;
   const Box = ({ children }) => <div style={{ ...CARD, padding: "4px 14px", marginTop: 12 }}>{children}</div>;
   const Line = ({ children, last }) => <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 0", borderBottom: last ? "none" : `1px solid ${HAIR}`, ...T.body, fontSize: 13.5, color: SOLID }}>{children}</div>;
   return (
     <Sheet title="How it works" onClose={onClose} full>
-      <div style={{ ...CARD, borderColor: "rgba(242,169,59,0.4)" }}>
+      <div style={{ ...CARD, borderColor: "rgba(238,180,95,0.4)" }}>
         <div style={{ ...T.label, color: ACCENT }}>The short version</div>
         <div style={{ ...T.body, color: SOLID, marginTop: 10 }}>1. Every habit belongs to a building.</div>
         <div style={{ ...T.body, color: SOLID, marginTop: 6 }}>2. Each night, every building raises or lowers one bar for every villager. Do more than half its habits and the bar goes up. Less than half and it goes down.</div>
@@ -4388,7 +4563,7 @@ function HelpSheet({ data, onClose }) {
           </div>
         ))}
       </Box>
-      <div style={{ ...CARD, marginTop: 12, borderColor: "rgba(242,169,59,0.35)" }}>
+      <div style={{ ...CARD, marginTop: 12, borderColor: "rgba(238,180,95,0.35)" }}>
         <div style={{ ...T.label, color: ACCENT }}>XP and points are different</div>
         <div style={{ ...T.body, color: SOLID, marginTop: 8 }}><b>XP</b> is for the building. It decides the building's level.</div>
         <div style={{ ...T.body, color: SOLID, marginTop: 6 }}><b>Points</b> are for villagers. They fill each person's bars.</div>
@@ -4511,7 +4686,7 @@ function MorningReport({ data, sim, today, dk, onClose, onVillager, closeText = 
   const week = monday ? weekSummary(data, sim, today) : null;
   const letters = evs.filter(e => e.kind === "left" && e.letter);
   return (
-    <div style={{ position: "fixed", inset: 0, zIndex: 85, background: "radial-gradient(90% 60% at 50% 20%, #2b2a24 0%, #0f0e0c 70%)",
+    <div style={{ position: "fixed", inset: 0, zIndex: 85, background: `radial-gradient(90% 60% at 50% 20%, ${BG_UP2} 0%, ${BG} 70%)`,
       overflowY: "auto", paddingTop: "calc(env(safe-area-inset-top, 0px) + 22px)", paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 24px)" }}>
       <div style={{ maxWidth: 520, margin: "0 auto", padding: "0 20px" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -4588,7 +4763,7 @@ function MorningReport({ data, sim, today, dk, onClose, onVillager, closeText = 
           </>
         )}
 
-        <button onClick={onClose} style={{ ...BTN.outline, width: "100%", marginTop: 28, background: SOLID, color: BG }}>{closeText}</button>
+        <button onClick={onClose} style={{ ...BTN.outline, width: "100%", marginTop: 28, background: PAPER, color: BG }}>{closeText}</button>
       </div>
     </div>
   );
@@ -4611,10 +4786,10 @@ function Onboarding({ sim, onDone }) {
   const homes = [...new Set(chosen.map(s => s.home))];
   const finish = () => onDone(chosen);
   const wrap = (children, button, ok = true) => (
-    <div style={{ position: "fixed", inset: 0, zIndex: 90, background: "radial-gradient(80% 50% at 50% 35%, #2a2824 0%, #0f0e0c 75%)",
+    <div style={{ position: "fixed", inset: 0, zIndex: 90, background: `radial-gradient(80% 50% at 50% 35%, ${BG_UP2} 0%, ${BG} 75%)`,
       display: "flex", flexDirection: "column", paddingTop: "calc(env(safe-area-inset-top, 0px) + 16px)", paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 16px)" }}>
       <div style={{ display: "flex", justifyContent: "center", gap: 6, padding: "6px 0 10px" }}>
-        {[0,1,2,3].map(i => <div key={i} style={{ width: i === step ? 18 : 6, height: 6, borderRadius: 3, background: i === step ? SOLID : "rgba(244,239,230,0.2)" }}/>)}
+        {[0,1,2,3].map(i => <div key={i} style={{ width: i === step ? 18 : 6, height: 6, borderRadius: 3, background: i === step ? PAPER : "rgba(243,234,216,0.2)" }}/>)}
       </div>
       <div style={{ flex: 1, overflowY: "auto", padding: "10px 22px", maxWidth: 520, width: "100%", margin: "0 auto", boxSizing: "border-box" }}>{children}</div>
       <div style={{ padding: "10px 22px 4px", maxWidth: 520, width: "100%", margin: "0 auto", boxSizing: "border-box" }}>
@@ -4697,7 +4872,7 @@ function Tip({ id, data, update }) {
   const seen = (data.settings.tips || {})[id];
   if (seen || !TIPS[id]) return null;
   return (
-    <div style={{ ...CARD, margin: "12px 0 0", display: "flex", gap: 12, alignItems: "center", borderColor: "rgba(242,169,59,0.4)", animation: "vpop .3s ease-out" }}>
+    <div style={{ ...CARD, margin: "12px 0 0", display: "flex", gap: 12, alignItems: "center", borderColor: "rgba(238,180,95,0.4)", animation: "vpop .3s ease-out" }}>
       <div style={{ color: ACCENT }}><Icon name="bulb" size={20}/></div>
       <div style={{ ...T.body, fontSize: 13, color: SOLID, flex: 1 }}>{TIPS[id]}</div>
       <button onClick={() => update(d => ({ ...d, settings: { ...d.settings, tips: { ...(d.settings.tips || {}), [id]: true } } }))}
@@ -4730,7 +4905,7 @@ function WeekStrip({ data, today, dk, setDk }) {
           <button key={d} onClick={() => setDk(d)} aria-label={prettyDay(d)}
             style={{ background: "transparent", border: "none", padding: 0, cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", width: 42 }}>
             <svg width="40" height="40">
-              <circle cx="20" cy="20" r={r} fill={all ? SOLID : sel ? "rgba(244,239,230,0.1)" : "rgba(244,239,230,0.05)"} stroke="none"/>
+              <circle cx="20" cy="20" r={r} fill={all ? PAPER : sel ? "rgba(243,234,216,0.1)" : "rgba(243,234,216,0.05)"} stroke="none"/>
               {!all && f > 0 && <circle cx="20" cy="20" r={r} fill="none" stroke={SOLID} strokeWidth="2" strokeDasharray={`${c * f} ${c}`} transform="rotate(-90 20 20)" strokeLinecap="round"/>}
               {all ? <path d="m13.5 20.5 4.5 4.5 8.5-9" fill="none" stroke={BG} strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"/>
                 : <text x="20" y="24.5" textAnchor="middle" fontFamily={MONO} fontSize="12" fontWeight="700" fill={sel ? SOLID : FAINT}>{Number(d.slice(8))}</text>}
@@ -4771,7 +4946,7 @@ function TodayScreen({ data, today, dk, setDk, onTap, onEdit, onNew }) {
         if (!list.length) return null;
         const left = list.filter(t => !isWeekly(t) && !t.vice && !isDoneOn(t, dk)).length;
         return (
-          <div key={b.id} style={{ marginTop: 30, background: "rgba(244,239,230,0.025)", border: `1px solid ${HAIR}`,
+          <div key={b.id} style={{ marginTop: 30, background: "rgba(243,234,216,0.025)", border: `1px solid ${HAIR}`,
             borderRadius: 20, padding: "14px 16px 4px", borderTop: `2px solid ${b.color}` }}>
             <div style={{ display: "flex", alignItems: "baseline" }}>
               <div style={{ ...T.label, color: b.color, flex: 1 }}>{b.name}</div>
@@ -4808,7 +4983,7 @@ function DayCircles({ days, onChange }) {
         return (
           <button key={i} onClick={() => onChange(on ? days.filter(x => x !== i) : [...days, i].sort())}
             style={{ width: 42, height: 42, borderRadius: 21, border: "none", cursor: "pointer",
-              background: on ? SOLID : "rgba(244,239,230,0.09)", color: on ? BG : DIM,
+              background: on ? PAPER : "rgba(243,234,216,0.09)", color: on ? BG : DIM,
               fontFamily: MONO, fontSize: 13, fontWeight: 700 }}>{n[0]}</button>
         );
       })}
@@ -4823,7 +4998,7 @@ function EffortCircles({ value, onChange }) {
         return (
           <button key={e} onClick={() => onChange(e)} style={{ flex: 1, background: "transparent", border: "none", cursor: "pointer", padding: 0 }}>
             <div style={{ width: 54, height: 54, margin: "0 auto", borderRadius: 27, display: "flex", alignItems: "center", justifyContent: "center",
-              background: on ? SOLID : "rgba(244,239,230,0.08)", color: on ? BG : DIM, fontFamily: DISPLAY, fontSize: 24, fontWeight: 700 }}>{e}</div>
+              background: on ? PAPER : "rgba(243,234,216,0.08)", color: on ? BG : DIM, fontFamily: DISPLAY, fontSize: 24, fontWeight: 700 }}>{e}</div>
             <div style={{ ...T.label, fontSize: 9, marginTop: 8, color: on ? SOLID : FAINT }}>{EFFORT_NAMES[e]}</div>
           </button>
         );
@@ -4840,7 +5015,7 @@ function BuildingPicker({ value, onChange }) {
       {HOME_CHOICES.map(b => {
         const on = value === b.id;
         return (
-          <button key={b.id} onClick={() => onChange(b.id)} style={{ background: on ? "rgba(244,239,230,0.08)" : "transparent",
+          <button key={b.id} onClick={() => onChange(b.id)} style={{ background: on ? "rgba(243,234,216,0.08)" : "transparent",
             border: `1.5px solid ${on ? SOLID : HAIR}`, borderRadius: 18, padding: "6px 4px 10px", cursor: "pointer", color: SOLID }}>
             <div style={{ display: "flex", justifyContent: "center" }}><BuildingArt id={b.id} lv={1} size={72}/></div>
             <div style={{ fontFamily: DISPLAY, fontSize: 14, fontWeight: 600, letterSpacing: 0.4, textTransform: "uppercase", marginTop: 2 }}>{b.name}</div>
@@ -4854,11 +5029,11 @@ function BuildingPicker({ value, onChange }) {
 function OftenPicker({ f, set }) {
   const mode = f.vice ? "avoid" : f.freq === "weekly" ? "weekly" : "days";
   return (
-    <div style={{ display: "flex", background: "rgba(244,239,230,0.07)", borderRadius: 999, padding: 3 }}>
+    <div style={{ display: "flex", background: "rgba(243,234,216,0.07)", borderRadius: 999, padding: 3 }}>
       {[["days", "Set days"], ["weekly", "X a week"], ["avoid", "Avoid"]].map(([k, l]) => (
         <button key={k} onClick={() => { set("freq", k === "weekly" ? "weekly" : "daily"); set("vice", k === "avoid"); }}
           style={{ flex: 1, border: "none", borderRadius: 999, padding: "10px 0", cursor: "pointer", fontFamily: MONO, fontSize: 11, fontWeight: 700,
-            letterSpacing: 1, textTransform: "uppercase", background: mode === k ? SOLID : "transparent", color: mode === k ? BG : DIM }}>{l}</button>
+            letterSpacing: 1, textTransform: "uppercase", background: mode === k ? PAPER : "transparent", color: mode === k ? BG : DIM }}>{l}</button>
       ))}
     </div>
   );
@@ -4885,7 +5060,7 @@ function NewHabitFlow({ home, onSave, onClose }) {
             <div style={{ marginTop: 14 }}>
               {SUGGESTIONS.map(s => (
                 <div key={s} onClick={() => set("name", s)} style={{ fontFamily: DISPLAY, fontSize: 26, fontWeight: 600, textTransform: "uppercase",
-                  color: "rgba(244,239,230,0.28)", lineHeight: 1.35, cursor: "pointer" }}>{s}</div>
+                  color: "rgba(243,234,216,0.28)", lineHeight: 1.35, cursor: "pointer" }}>{s}</div>
               ))}
             </div>
           )}
@@ -4916,14 +5091,14 @@ function NewHabitFlow({ home, onSave, onClose }) {
     else onSave({ ...f, name: f.name.trim(), days });
   }
   return (
-    <div style={{ position: "fixed", inset: 0, zIndex: 75, background: "radial-gradient(70% 45% at 50% 42%, #2a2824 0%, #121110 70%)",
+    <div style={{ position: "fixed", inset: 0, zIndex: 75, background: `radial-gradient(70% 45% at 50% 42%, ${BG_UP2} 0%, ${BG} 70%)`,
       display: "flex", flexDirection: "column", paddingTop: "env(safe-area-inset-top, 0px)", paddingBottom: "env(safe-area-inset-bottom, 0px)" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 8px" }}>
         <button onClick={() => step ? setStep(step - 1) : onClose()} aria-label="Back" style={{ width: 48, height: 48, background: "transparent", border: "none", color: SOLID, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
           <Icon name="back" size={24}/>
         </button>
         <div style={{ display: "flex", gap: 6 }}>
-          {steps.map((_, i) => <div key={i} style={{ width: i === step ? 18 : 6, height: 6, borderRadius: 3, background: i === step ? SOLID : "rgba(244,239,230,0.2)", transition: "width .2s" }}/>)}
+          {steps.map((_, i) => <div key={i} style={{ width: i === step ? 18 : 6, height: 6, borderRadius: 3, background: i === step ? PAPER : "rgba(243,234,216,0.2)", transition: "width .2s" }}/>)}
         </div>
         <button onClick={onClose} aria-label="Close" style={{ width: 48, height: 48, background: "transparent", border: "none", color: SOLID, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
           <Icon name="close" size={22}/>
@@ -5050,8 +5225,8 @@ function SettingsSheet({ data, today, update, onClose }) {
             <Icon name={t.icon} size={21}/>
             <span style={{ flex: 1, fontSize: 15.5, fontWeight: 600 }}>{t.label}</span>
             {fixed ? <span style={T.small}>Always on</span> : (
-              <span aria-hidden="true" style={{ width: 46, height: 28, borderRadius: 14, padding: 3, boxSizing: "border-box", background: on ? ACCENT : "rgba(244,239,230,0.16)", transition: "background .15s", flexShrink: 0 }}>
-                <span style={{ display: "block", width: 22, height: 22, borderRadius: 11, background: on ? "#1a1206" : "rgba(244,239,230,0.75)", transform: on ? "translateX(18px)" : "none", transition: "transform .15s" }}/>
+              <span aria-hidden="true" style={{ width: 46, height: 28, borderRadius: 14, padding: 3, boxSizing: "border-box", background: on ? ACCENT : "rgba(243,234,216,0.16)", transition: "background .15s", flexShrink: 0 }}>
+                <span style={{ display: "block", width: 22, height: 22, borderRadius: 11, background: on ? "#1a1206" : "rgba(243,234,216,0.75)", transform: on ? "translateX(18px)" : "none", transition: "transform .15s" }}/>
               </span>
             )}
           </button>
@@ -5137,10 +5312,10 @@ function HabitHistory({ t, today }) {
           if (!d) return <div key={i}/>;
           const isDue = isDueOn(t, d), ok = isDoneOn(t, d) && (getReps(t, d) > 0 || t.vice);
           const past = d < today, before = d < born;
-          const bg = before || d > today ? "transparent" : ok ? SOLID : isDue && past ? "rgba(239,106,85,0.35)" : "rgba(244,239,230,0.06)";
+          const bg = before || d > today ? "transparent" : ok ? PAPER : isDue && past ? "rgba(232,120,95,0.35)" : "rgba(243,234,216,0.06)";
           return (
             <div key={d} style={{ aspectRatio: "1 / 1", borderRadius: "50%", background: bg, display: "flex", alignItems: "center", justifyContent: "center",
-              fontFamily: MONO, fontSize: 10, fontWeight: 700, color: ok && !before ? BG : before ? "rgba(244,239,230,0.18)" : FAINT,
+              fontFamily: MONO, fontSize: 10, fontWeight: 700, color: ok && !before ? BG : before ? "rgba(243,234,216,0.18)" : FAINT,
               outline: d === today ? `1.5px solid ${ACCENT}` : "none" }}>{Number(d.slice(8))}</div>
           );
         })}
@@ -5190,11 +5365,11 @@ function TasksScreen({ data, update }) {
         <div style={T.label}>One-off things to get done</div>
         <div style={{ ...T.h1, fontSize: 34, marginTop: 6 }}>Tasks</div>
       </div>
-      <div style={{ display: "flex", background: "rgba(244,239,230,0.07)", borderRadius: 999, padding: 3, marginBottom: 18 }}>
+      <div style={{ display: "flex", background: "rgba(243,234,216,0.07)", borderRadius: 999, padding: 3, marginBottom: 18 }}>
         {[["board", "Board"], ["lists", "Lists"]].map(([k, l]) => (
           <button key={k} onClick={() => setView(k)} style={{ flex: 1, border: "none", borderRadius: 999, padding: "11px 0", cursor: "pointer",
             fontFamily: MONO, fontSize: 11.5, fontWeight: 700, letterSpacing: 1.2, textTransform: "uppercase",
-            background: view === k ? SOLID : "transparent", color: view === k ? BG : DIM }}>{l}</button>
+            background: view === k ? PAPER : "transparent", color: view === k ? BG : DIM }}>{l}</button>
         ))}
       </div>
       {view === "board" ? <Board data={data} update={update}/> : <Lists data={data} update={update}/>}
@@ -5227,7 +5402,7 @@ function Board({ data, update }) {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6 }}>
         {BOARD_COLS.map(c => (
           <button key={c.id} onClick={() => setCol(c.id)} style={{ border: `1.5px solid ${col === c.id ? SOLID : HAIR}`, borderRadius: 16,
-            background: col === c.id ? "rgba(244,239,230,0.08)" : "transparent", padding: "10px 0 9px", cursor: "pointer", color: SOLID }}>
+            background: col === c.id ? "rgba(243,234,216,0.08)" : "transparent", padding: "10px 0 9px", cursor: "pointer", color: SOLID }}>
             <div style={T.big(24, col === c.id ? SOLID : DIM)}>{(k[c.id] || []).length}</div>
             <div style={{ ...T.label, fontSize: 9, marginTop: 5, color: col === c.id ? SOLID : FAINT }}>{c.name}</div>
           </button>
@@ -5239,7 +5414,7 @@ function Board({ data, update }) {
             placeholder={`Add to ${BOARD_COLS.find(c => c.id === col).name.toLowerCase()}`}
             style={{ flex: 1, minWidth: 0, background: BG_UP, border: `1px solid ${HAIR}`, borderRadius: 14, padding: "13px 14px",
               color: SOLID, fontFamily: FONT, fontSize: 15, outline: "none" }}/>
-          <button onClick={add} aria-label="Add" style={{ width: 48, borderRadius: 14, border: "none", background: SOLID, color: BG, cursor: "pointer",
+          <button onClick={add} aria-label="Add" style={{ width: 48, borderRadius: 14, border: "none", background: PAPER, color: BG, cursor: "pointer",
             display: "flex", alignItems: "center", justifyContent: "center" }}><Icon name="plus" size={20} stroke={2.4}/></button>
         </div>
       )}
@@ -5252,7 +5427,7 @@ function Board({ data, update }) {
             <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "13px 0", borderBottom: i === cards.length - 1 ? "none" : `1px solid ${HAIR}` }}>
               <button onClick={() => move(col, c.id, col === "done" ? "todo" : "done")} aria-label={col === "done" ? "Not done" : "Done"}
                 style={{ width: 30, height: 30, borderRadius: 15, flexShrink: 0, cursor: "pointer", padding: 0,
-                  border: col === "done" ? "none" : `1.5px solid rgba(244,239,230,0.3)`, background: col === "done" ? SOLID : "transparent",
+                  border: col === "done" ? "none" : `1.5px solid rgba(243,234,216,0.3)`, background: col === "done" ? PAPER : "transparent",
                   display: "flex", alignItems: "center", justifyContent: "center", color: BG }}>
                 {col === "done" && <svg width="14" height="14" viewBox="0 0 14 14"><path d="m2.5 7.5 3 3 6-7" fill="none" stroke={BG} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/></svg>}
               </button>
@@ -5332,7 +5507,7 @@ function Lists({ data, update }) {
       <div style={{ display: "flex", gap: 8, marginTop: 18 }}>
         <input value={name} onChange={e => setName(e.target.value)} onKeyDown={e => e.key === "Enter" && add()} placeholder="New page"
           style={{ flex: 1, minWidth: 0, background: BG_UP, border: `1px solid ${HAIR}`, borderRadius: 14, padding: "13px 14px", color: SOLID, fontFamily: FONT, fontSize: 15, outline: "none" }}/>
-        <button onClick={add} aria-label="Add page" style={{ width: 48, borderRadius: 14, border: "none", background: SOLID, color: BG, cursor: "pointer",
+        <button onClick={add} aria-label="Add page" style={{ width: 48, borderRadius: 14, border: "none", background: PAPER, color: BG, cursor: "pointer",
           display: "flex", alignItems: "center", justifyContent: "center" }}><Icon name="plus" size={20} stroke={2.4}/></button>
       </div>
     </div>
@@ -5397,7 +5572,7 @@ function ListPage({ list, update, onBack }) {
             {text_({ it, pid: null })}
             {it.children.length > 0 && (
               <button onClick={() => mut(l => ({ ...l, items: l.items.map(x => x.id === it.id ? { ...x, collapsed: !x.collapsed } : x) }))}
-                style={{ ...T.label, fontSize: 9, background: "rgba(244,239,230,0.07)", border: "none", borderRadius: 999, padding: "5px 8px", cursor: "pointer", color: DIM }}>
+                style={{ ...T.label, fontSize: 9, background: "rgba(243,234,216,0.07)", border: "none", borderRadius: 999, padding: "5px 8px", cursor: "pointer", color: DIM }}>
                 {it.collapsed ? `+${it.children.length}` : "hide"}
               </button>
             )}
@@ -5557,7 +5732,7 @@ function TrainScreen({ data, today, update, toast }) {
         <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: "20px 0" }}>
           <div style={{ position: "relative", width: 290, height: 290 }}>
             <svg width="290" height="290" style={{ position: "absolute", inset: 0 }}>
-              <circle cx="145" cy="145" r={R} fill="none" stroke="rgba(244,239,230,0.07)" strokeWidth="10"/>
+              <circle cx="145" cy="145" r={R} fill="none" stroke="rgba(243,234,216,0.07)" strokeWidth="10"/>
               <circle cx="145" cy="145" r={R} fill="none" stroke={tm.runningSince ? color : FAINT} strokeWidth="10" strokeLinecap="round"
                 strokeDasharray={`${C * Math.max(0.002, frac)} ${C}`} transform="rotate(-90 145 145)" style={{ transition: "stroke-dasharray .25s linear" }}/>
             </svg>
@@ -5572,7 +5747,7 @@ function TrainScreen({ data, today, update, toast }) {
         </div>
         <div style={{ display: "flex", gap: 10 }}>
           <button onClick={pauseResume} style={{ ...BTN.outline, flex: 1 }}>{tm.runningSince ? "Pause" : "Resume"}</button>
-          <button onClick={() => finish(false)} style={{ ...BTN.outline, flex: 1, background: SOLID, color: BG }}>Finish</button>
+          <button onClick={() => finish(false)} style={{ ...BTN.outline, flex: 1, background: PAPER, color: BG }}>Finish</button>
         </div>
         <button onClick={cancel} style={{ background: "none", border: "none", ...T.label, marginTop: 18, cursor: "pointer", padding: 8 }}>
           Throw this session away
@@ -5607,7 +5782,7 @@ function TrainScreen({ data, today, update, toast }) {
       <div style={{ ...T.label, fontSize: 9.5, lineHeight: 1.7, marginTop: 6 }}>Time a habit for at least a minute and it pays its XP <span style={{ color: ACCENT }}>twice</span> today: a 6 XP habit becomes 12.</div>
 
       {/* which habit: one big row, opens a clean picker */}
-      <button onClick={() => setPicking(true)} aria-label="Choose habit" style={{ width: "100%", marginTop: 22, background: "rgba(244,239,230,0.04)", border: `1px solid ${HAIR}`,
+      <button onClick={() => setPicking(true)} aria-label="Choose habit" style={{ width: "100%", marginTop: 22, background: "rgba(243,234,216,0.04)", border: `1px solid ${HAIR}`,
         borderLeft: `3px solid ${cb ? cb.color : HAIR}`, borderRadius: 18, padding: "16px 16px", display: "flex", alignItems: "center", gap: 12, cursor: "pointer", textAlign: "left", color: SOLID }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ ...T.label, fontSize: 9, color: cb ? cb.color : FAINT }}>{cb ? cb.name : "Habit"}</div>
@@ -5618,11 +5793,11 @@ function TrainScreen({ data, today, update, toast }) {
       </button>
 
       {/* what kind of timer */}
-      <div style={{ display: "flex", background: "rgba(244,239,230,0.07)", borderRadius: 999, padding: 3, marginTop: 14 }}>
+      <div style={{ display: "flex", background: "rgba(243,234,216,0.07)", borderRadius: 999, padding: 3, marginTop: 14 }}>
         {[["up", "Count up"], ["down", "Countdown"], ["intervals", "Intervals"]].map(([k, l]) => (
           <button key={k} onClick={() => setMode(k)} style={{ flex: 1, border: "none", borderRadius: 999, padding: "11px 0", cursor: "pointer",
             fontFamily: MONO, fontSize: 11, fontWeight: 700, letterSpacing: 1, textTransform: "uppercase",
-            background: mode === k ? SOLID : "transparent", color: mode === k ? BG : DIM }}>{l}</button>
+            background: mode === k ? PAPER : "transparent", color: mode === k ? BG : DIM }}>{l}</button>
         ))}
       </div>
 
@@ -5634,7 +5809,7 @@ function TrainScreen({ data, today, update, toast }) {
         {mode === "down" && <>
           <BigDial value={work} onChange={setWork} min={1} max={180} unit="min"/>
           <div style={{ display: "flex", gap: 6, marginTop: 18 }}>
-            {[10, 20, 30, 45, 60].map(m => <button key={m} onClick={() => setWork(m)} style={{ ...BTN.chip(work === m, SOLID), padding: "8px 12px" }}>{m}</button>)}
+            {[10, 20, 30, 45, 60].map(m => <button key={m} onClick={() => setWork(m)} style={{ ...BTN.chip(work === m, PAPER), padding: "8px 12px" }}>{m}</button>)}
           </div>
         </>}
         {mode === "intervals" && <>
@@ -5645,7 +5820,7 @@ function TrainScreen({ data, today, update, toast }) {
           </div>
           <div style={{ display: "flex", gap: 6, marginTop: 16, flexWrap: "wrap", justifyContent: "center" }}>
             {[[25,5,4,"Focus"],[50,10,2,"Deep work"],[1,1,10,"Sets"]].map(([w,r,n,l]) => (
-              <button key={l} onClick={() => { setWork(w); setRest(r); setRounds(n); }} style={{ ...BTN.chip(work === w && rest === r && rounds === n, SOLID), padding: "8px 12px" }}>{l} {w}/{r}</button>
+              <button key={l} onClick={() => { setWork(w); setRest(r); setRounds(n); }} style={{ ...BTN.chip(work === w && rest === r && rounds === n, PAPER), padding: "8px 12px" }}>{l} {w}/{r}</button>
             ))}
           </div>
         </>}
@@ -5654,8 +5829,8 @@ function TrainScreen({ data, today, update, toast }) {
 
       <div style={{ display: "flex", justifyContent: "center", marginTop: 10 }}>
         <button onClick={startIt} aria-label="Start" style={{ width: 96, height: 96, borderRadius: 48, border: "none", cursor: "pointer",
-          background: pick ? SOLID : "rgba(244,239,230,0.12)", color: pick ? BG : FAINT, display: "flex", alignItems: "center", justifyContent: "center",
-          boxShadow: pick ? "0 10px 40px rgba(244,239,230,0.12)" : "none" }}>
+          background: pick ? PAPER : "rgba(243,234,216,0.12)", color: pick ? BG : FAINT, display: "flex", alignItems: "center", justifyContent: "center",
+          boxShadow: pick ? "0 10px 40px rgba(243,234,216,0.12)" : "none" }}>
           <Icon name="play" size={38} stroke={2.2}/>
         </button>
       </div>
@@ -5754,7 +5929,7 @@ function StatsScreen({ data, today }) {
     for (let i = 0; i < 7; i++) { const dk = addDays(startGrid, w * 7 + i); col.push({ dk, m: perDay[dk] || 0, future: dk > today }); }
     cols.push(col);
   }
-  const heat = (m) => m <= 0 ? "rgba(244,239,230,0.06)" : m < 15 ? "rgba(242,169,59,0.30)" : m < 45 ? "rgba(242,169,59,0.55)" : m < 90 ? "rgba(242,169,59,0.8)" : ACCENT;
+  const heat = (m) => m <= 0 ? "rgba(243,234,216,0.06)" : m < 15 ? "rgba(238,180,95,0.30)" : m < 45 ? "rgba(238,180,95,0.55)" : m < 90 ? "rgba(238,180,95,0.8)" : ACCENT;
 
   return (
     <div style={{ padding: "0 16px 30px" }}>
@@ -5838,6 +6013,7 @@ function CalendarScreen({ data, sim, today, onPickDay, onNight }) {
   for (let d = 1; d <= count; d++) cells.push(`${month}-${pad2(d)}`);
   const shift = (n) => { const dt = new Date(y, m - 1 + n, 1); setMonth(`${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}`); };
   const [sel, setSel] = useState(today);
+  const card = useRef(null);
   const due = data.tasks.filter(t => !t.archived && isDueOn(t, sel))
     .sort((a, b) => BUILDING_IDS.indexOf(a.home) - BUILDING_IDS.indexOf(b.home));
   // a day that hasn't happened yet has nothing done, even "avoid" habits
@@ -5856,9 +6032,9 @@ function CalendarScreen({ data, sim, today, onPickDay, onNight }) {
         {cells.map((dk, i) => {
           if (!dk) return <div key={i}/>;
           const s = dk <= today ? dayScore(data, dk) : null;
-          const bg = s == null ? BG_UP : s >= 1 ? GOOD : s >= 0.5 ? ACCENT : s > 0 ? "rgba(239,106,85,0.6)" : "rgba(239,106,85,0.25)";
+          const bg = s == null ? BG_UP : s >= 1 ? GOOD : s >= 0.5 ? ACCENT : s > 0 ? "rgba(232,120,95,0.6)" : "rgba(232,120,95,0.25)";
           return (
-            <button key={dk} onClick={() => { setSel(dk); if (hasNight(dk)) onNight(dk); }} style={{ aspectRatio: "1 / 1", borderRadius: 10, border: dk === sel ? `2px solid ${SOLID}` : `1px solid ${HAIR}`,
+            <button key={dk} onClick={() => { setSel(dk); haptic(6); setTimeout(() => { try { card.current.scrollIntoView({ behavior: "smooth", block: "nearest" }); } catch {} }, 40); }} style={{ aspectRatio: "1 / 1", borderRadius: 10, border: dk === sel ? `2px solid ${SOLID}` : `1px solid ${HAIR}`,
               background: bg, color: s != null && s >= 0.5 ? "#15120a" : DIM, fontFamily: FONT, fontSize: 13, fontWeight: 800,
               cursor: "pointer", opacity: dk > today ? 0.35 : 1, position: "relative", padding: 0 }}>
               {Number(dk.slice(8))}
@@ -5867,7 +6043,7 @@ function CalendarScreen({ data, sim, today, onPickDay, onNight }) {
           );
         })}
       </div>
-      <div style={{ ...CARD, marginTop: 16 }}>
+      <div ref={card} style={{ ...CARD, marginTop: 16, scrollMarginBottom: 14 }}>
         <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between" }}>
           <div style={T.h2}>{prettyDay(sel)}</div>
           <div style={T.small}>{paused ? "Paused · " : ""}{mins > 0 ? `${fmtMin(mins)} trained` : ""}</div>
@@ -5884,6 +6060,11 @@ function CalendarScreen({ data, sim, today, onPickDay, onNight }) {
             </div>
           );
         })()}
+        {hasNight(sel) && (
+          <button onClick={() => onNight(sel)} style={{ ...BTN.ghost, background: BG_UP2, width: "100%", margin: "12px 0 6px", display: "flex", alignItems: "center", justifyContent: "center", gap: 9 }}>
+            <Icon name="news" size={18} color={ACCENT}/>See that night in the village
+          </button>
+        )}
         {due.length === 0 && <div style={{ ...T.body, marginTop: 8 }}>Nothing was due.</div>}
         {due.map(t => (
           <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderBottom: `1px solid ${HAIR}` }}>
@@ -5892,9 +6073,6 @@ function CalendarScreen({ data, sim, today, onPickDay, onNight }) {
             <span style={{ ...T.small, color: buildingById(t.home).color }}>{buildingById(t.home).name}</span>
           </div>
         ))}
-        {hasNight(sel) && (
-          <button onClick={() => onNight(sel)} style={{ ...BTN.ghost, width: "100%", marginTop: 12 }}>That night's summary</button>
-        )}
         {sel <= today && daysBetween(sel, today) <= 7 && (
           <button onClick={() => onPickDay(sel)} style={{ ...BTN.ghost, width: "100%", marginTop: 12 }}>Change this day</button>
         )}
@@ -5923,7 +6101,7 @@ const SALES_CATS = [
 ];
 const PIE_COLORS = ["#f2a93b", "#6cc49a", "#8fa8e0", "#e2622a", "#c9a2f2", "#5ec2c9", "#d95a4a",
   "#e0c45a", "#7fb0a0", "#d88fb8", "#a3b86c", "#b08f6c", "#6c8fb0", "#c97a5e"];
-const OTHER_COLOR = "rgba(244,239,230,0.45)";
+const OTHER_COLOR = "rgba(243,234,216,0.45)";
 
 function salesOf(data) {
   const s = (data.sales && typeof data.sales === "object") ? data.sales : {};
@@ -6155,7 +6333,7 @@ function SalesScreen({ data, today, update }) {
               <button key={k} onClick={() => { setSel(k); setView("day"); }} aria-label={prettyDay(k)}
                 style={{ aspectRatio: "1 / 1", borderRadius: 9, padding: 0, cursor: "pointer", position: "relative",
                   border: on ? `2px solid ${SOLID}` : `1px solid ${HAIR}`,
-                  background: x.doors ? `rgba(242,169,59,${0.15 + 0.6 * (x.doors / maxDoors)})` : BG,
+                  background: x.doors ? `rgba(238,180,95,${0.15 + 0.6 * (x.doors / maxDoors)})` : BG,
                   color: x.doors ? SOLID : DIM, opacity: k > today ? 0.35 : 1,
                   display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", fontFamily: FONT }}>
                 <span style={{ fontSize: 12.5, fontWeight: 800 }}>{Number(k.slice(8))}</span>
@@ -6191,7 +6369,7 @@ function SalesScreen({ data, today, update }) {
                 {shown.map(c => {
                   const n = d.obj[c.id] || 0;
                   return (
-                    <div key={c.id} style={{ display: "flex", borderRadius: 13, border: `1px solid ${n ? ACCENT : HAIR}`, background: n ? "rgba(242,169,59,0.12)" : BG_UP, overflow: "hidden" }}>
+                    <div key={c.id} style={{ display: "flex", borderRadius: 13, border: `1px solid ${n ? ACCENT : HAIR}`, background: n ? "rgba(238,180,95,0.12)" : BG_UP, overflow: "hidden" }}>
                       <button onClick={() => { haptic(8); addObj(c.id, 1); }}
                         style={{ flex: 1, minWidth: 0, background: "transparent", border: "none", padding: "11px 10px", textAlign: "left", cursor: "pointer",
                           fontFamily: FONT, fontSize: 13, fontWeight: 700, color: SOLID, lineHeight: 1.25 }}>
@@ -6204,7 +6382,7 @@ function SalesScreen({ data, today, update }) {
                     </div>
                   );
                 })}
-                <div style={{ display: "flex", borderRadius: 13, border: `1px dashed ${d.other.length ? ACCENT : FAINT}`, background: d.other.length ? "rgba(242,169,59,0.12)" : "transparent", overflow: "hidden" }}>
+                <div style={{ display: "flex", borderRadius: 13, border: `1px dashed ${d.other.length ? ACCENT : FAINT}`, background: d.other.length ? "rgba(238,180,95,0.12)" : "transparent", overflow: "hidden" }}>
                   <button onClick={() => setOtherOpen(true)} style={{ flex: 1, minWidth: 0, background: "transparent", border: "none", padding: "11px 10px", textAlign: "left", cursor: "pointer",
                     fontFamily: FONT, fontSize: 13, fontWeight: 700, color: d.other.length ? SOLID : DIM }}>Other…{d.other.length > 0 && <span style={{ color: ACCENT, fontWeight: 850 }}> · {d.other.length}</span>}</button>
                   {d.other.length > 0 && (
@@ -6392,8 +6570,7 @@ export default function App() {
   // edges or when you pull the page past its end.
   useEffect(() => {
     try {
-      document.documentElement.style.background = BG;
-      document.body.style.background = BG;
+      paintTheme(data ? skyOf(data) : "night");
       document.body.style.overscrollBehavior = "none";
       document.documentElement.style.overscrollBehavior = "none";
       // iPhone home-screen apps with a see-through status bar report a
@@ -6404,9 +6581,9 @@ export default function App() {
       document.body.style.minHeight = "100%";
       let m = document.querySelector('meta[name="theme-color"]');
       if (!m) { m = document.createElement("meta"); m.name = "theme-color"; document.head.appendChild(m); }
-      m.content = BG;
+      m.content = THEMES[data ? skyOf(data) : "night"].bg;
     } catch {}
-  }, []);
+  }, [data ? skyOf(data) : "night"]);
   useEffect(() => { try { localStorage.setItem("life-rpg-tab", tab); } catch {} }, [tab]);
   // Give the village its starter decorations once (and refresh them when
   // the layout changes). Things you bought are never touched.
@@ -6453,10 +6630,11 @@ export default function App() {
     <div style={{ position: "fixed", top: 0, left: 0, right: 0, height: FULL_H, maxHeight: "100lvh", background: BG, color: SOLID, fontFamily: FONT,
       display: "flex", flexDirection: "column", overflow: "hidden" }}>
       <div key={tab} style={{ flex: 1, minHeight: 0, overflowY: "auto", WebkitOverflowScrolling: "touch",
-        paddingTop: "env(safe-area-inset-top, 0px)", overscrollBehavior: "contain" }}>
+        paddingTop: tab === "village" ? "env(safe-area-inset-top, 0px)" : 0, overscrollBehavior: "contain" }}>
+        {tab !== "village" && <VillageScene tab={tab} sim={sim} sky={skyOf(data)}/>}
         <div style={{ maxWidth: 560, margin: "0 auto", minHeight: "100%" }}>
           {status === "failed" && (
-            <div onClick={retry} style={{ margin: "10px 16px 0", padding: "10px 14px", borderRadius: 12, background: "rgba(239,106,85,0.15)",
+            <div onClick={retry} style={{ margin: "10px 16px 0", padding: "10px 14px", borderRadius: 12, background: "rgba(232,120,95,0.15)",
               border: `1px solid ${BAD}`, ...T.body, color: SOLID, cursor: "pointer" }}>
               Your last change didn't save. Tap to try again.
             </div>
@@ -6507,7 +6685,7 @@ export default function App() {
       {toastMsg && (
         <div style={{ position: "fixed", left: 16, right: 16, bottom: "calc(env(safe-area-inset-bottom, 0px) + 76px)", zIndex: 90,
           display: "flex", justifyContent: "center", pointerEvents: "none" }}>
-          <div style={{ background: SOLID, color: BG, borderRadius: 14, padding: "12px 16px", fontFamily: FONT, fontSize: 14, fontWeight: 750,
+          <div style={{ background: PAPER, color: BG, borderRadius: 14, padding: "12px 16px", fontFamily: FONT, fontSize: 14, fontWeight: 750,
             boxShadow: "0 8px 30px rgba(0,0,0,0.4)" }}>{toastMsg}</div>
         </div>
       )}
@@ -6520,6 +6698,48 @@ function Center({ children }) {
       <div style={{ maxWidth: 380, textAlign: "center" }}>{children}</div>
     </div>
   );
+}
+
+// ── THE VIEW FROM EACH PAGE ────────────────────────────────────────────────
+// A strip of the village across the top of every tab: your own building at its
+// real level, under the same sky, with your villagers walking by.
+const SCENE_OF = { today: "hall", tasks: "library", train: "dojo", stats: "inn", calendar: "bath", sales: "ramen" };
+const SCENE_H = 116;
+function drawScene(x, W, H, id, lv) {
+  const night = SKY === "night", land = H - 34, g = x.createLinearGradient(0, 0, 0, land);
+  for (const [p, c] of night ? [[0, "#1a2142"], [0.55, "#343a68"], [1, "#7a5a74"]] : [[0, "#5f8f98"], [0.55, "#93b3a4"], [1, "#dcc59a"]]) g.addColorStop(p, c);
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+  if (night) for (let i = 0; i < 34; i++) { x.beginPath(); x.arc(rnd(i, 1, "st") * W, rnd(i, 2, "st") * land * 0.62, 0.4 + rnd(i, 3, "st") * 0.7, 0, 7); x.fillStyle = `rgba(255,244,214,${0.25 + rnd(i, 4, "st") * 0.5})`; x.fill(); }
+  { const X = W * 0.2, Y = land - 58, r = night ? 11 : 13, q = x.createRadialGradient(X, Y, r * 0.6, X, Y, r * 4.4); q.addColorStop(0, night ? "rgba(255,236,190,0.36)" : "rgba(255,240,200,0.55)"); q.addColorStop(1, "rgba(255,236,190,0)"); x.fillStyle = q; x.fillRect(X - 70, Y - 70, 140, 140); x.beginPath(); x.arc(X, Y, r, 0, 7); x.fillStyle = night ? "#f6e7c2" : "#fbeecb"; x.fill(); }
+  [[30, 14, night ? "#4a4a76" : "#8fae9f"], [19, 9, night ? "#35395f" : "#739a80"], [9, 5, night ? "#283152" : "#5b8463"]].forEach(([h, a, c], k) => { x.beginPath(); x.moveTo(0, H); for (let X = 0; X <= W; X += 4) x.lineTo(X, land - h - Math.sin(X * 0.013 * (1 + k * 0.4) + k * 2.1) * a - Math.sin(X * 0.031 + k) * a * 0.4); x.lineTo(W, H); x.closePath(); x.fillStyle = c; x.fill(); });
+  x.fillStyle = night ? "#34503f" : "#7f9a5c"; x.fillRect(0, land - 2, W, H); x.fillStyle = night ? "#565673" : "#b3a27f"; x.beginPath(); x.ellipse(W / 2, land + 21, W * 0.7, 9, 0, 0, 7); x.fill();
+  const stand = (kind, X, Y, s) => { const e = thingPic(kind); x.drawImage(e.cv, X - e.ox * s, Y - e.oy * s, e.w * s, e.h * s); };
+  for (let i = 0; i < W / 26; i++) { const X = 6 + i * 27 + rnd(i, 1, id) * 10; if (Math.abs(X - W * 0.73) > 60) stand(rnd(i, 2, id) < 0.4 ? "tree-2" : "tree-4", X, land + 1 + rnd(i, 3, id) * 4, 0.42 + rnd(i, 4, id) * 0.14); }
+  const e = buildingPic(id, lv, false), s = Math.min(0.62, (land - 20) / Math.max(90, -e.box.t)), X = W * 0.73, Y = land + 12 - Math.min(40, e.box.b * 0.4) * s;
+  x.drawImage(e.cv, X - e.ox * s, Y - e.oy * s, e.w * s, e.h * s);
+  stand("tree-2", W * 0.44, land + 9, 0.72); stand("street-lamp", W * 0.54, land + 13, 0.66); stand("street-lamp", W * 0.08, land + 13, 0.66); stand("bush", W * 0.94, land + 10, 0.7);
+}
+function VillageScene({ tab, sim, sky }) {
+  const ref = useRef(null), id = SCENE_OF[tab] || "hall", lv = id === "hall" ? sim.ledger.hallLv : (sim.ledger.levels[id] || 0);
+  const who = useRef([]); who.current = sim.villagers.filter(v => !v.sick).slice(0, 12).map(lookOf);
+  useEffect(() => {
+    const cv = ref.current; if (!cv) return;
+    const r = cv.getBoundingClientRect(), W = Math.max(280, r.width), H = r.height || SCENE_H, D = Math.min(2, window.devicePixelRatio || 1);
+    const back = document.createElement("canvas"); cv.width = back.width = Math.round(W * D); cv.height = back.height = Math.round(H * D);
+    const b = back.getContext("2d"); b.scale(D, D); b.imageSmoothingQuality = "high"; drawScene(b, W, H, id, lv);
+    const x = cv.getContext("2d"), still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches, t0 = performance.now();
+    const step = () => {
+      if (document.hidden) return;
+      const t = (performance.now() - t0) / 1000; x.setTransform(1, 0, 0, 1, 0, 0); x.drawImage(back, 0, 0); x.setTransform(D, 0, 0, D, 0, 0); x.imageSmoothingQuality = "high";
+      const L = who.current;
+      for (let k = 0; k < Math.min(3, L.length); k++) { const span = W + 120, go = (t * (15 + k * 2.5) + (0.2 + k * 0.31) * span), lap = Math.floor(go / span), dir = k % 2 ? -1 : 1, X = dir > 0 ? go % span - 60 : W + 60 - go % span, Y = H - 14 + k * 3; x.fillStyle = "rgba(14,18,26,0.28)"; x.beginPath(); x.ellipse(X, Y + 0.5, 7, 2.6, 0, 0, 7); x.fill(); drawVillager(x, L[(k + lap * 3) % L.length], dir > 0 ? "east" : "west", (go / 15) % 1, X, Y, 0.95); }
+      for (let i = 0; i < 9; i++) { const p = (t * (0.05 + rnd(i, 1, "pt") * 0.04) + rnd(i, 2, "pt")) % 1; x.save(); x.translate(((rnd(i, 3, "pt") + p * 0.35) % 1) * W + Math.sin(t + i) * 5, p * H); x.rotate(t + i); x.beginPath(); x.ellipse(0, 0, 2.2, 1.2, 0, 0, 7); x.fillStyle = `rgba(240,184,204,${0.75 * Math.sin(p * 3.14)})`; x.fill(); x.restore(); }
+    };
+    step(); if (still) return;
+    const h = setInterval(step, 70); return () => clearInterval(h);
+  }, [id, lv, sky]);
+  return <canvas ref={ref} aria-hidden="true" style={{ display: "block", width: "100%", height: `calc(${SCENE_H}px + env(safe-area-inset-top, 0px))`,
+    WebkitMaskImage: "linear-gradient(#000 80%, transparent)", maskImage: "linear-gradient(#000 80%, transparent)" }}/>;
 }
 
 // ── THE TAB BAR ────────────────────────────────────────────────────────────
@@ -6568,7 +6788,7 @@ function TabBar({ tab, order, hidden, onPick, onReorder }) {
         return (
           <button key={t.id} onPointerDown={(e) => down(t.id, e)} onPointerUp={up} onContextMenu={e => e.preventDefault()}
             onClick={() => { if (justDragged.current) { justDragged.current = false; return; } onPick(t.id); }}
-            style={{ flex: 1, background: lifted ? "rgba(244,239,230,0.08)" : "transparent", border: "none", padding: "10px 0 6px", cursor: "pointer",
+            style={{ flex: 1, background: lifted ? "rgba(243,234,216,0.08)" : "transparent", border: "none", padding: "10px 0 6px", cursor: "pointer",
               color: on || lifted ? SOLID : FAINT, fontFamily: FONT, position: "relative", borderRadius: 14,
               transform: lifted ? "translateY(-6px) scale(1.08)" : "none", transition: "transform .15s",
               WebkitUserSelect: "none", userSelect: "none", WebkitTouchCallout: "none", touchAction: "manipulation" }}>
