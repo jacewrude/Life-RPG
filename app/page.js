@@ -5039,6 +5039,26 @@ function SettingsSheet({ data, today, update, onClose }) {
       </div>
       <div style={{ ...T.small, marginTop: 8 }}>Anything you log before {fmtHour(ds)} counts for the day before. The village settles up at {fmtHour(ds)} too.</div>
 
+      <div style={{ ...T.label, margin: "26px 0 4px" }}>Tabs at the bottom</div>
+      {TABS.map((t, i) => {
+        const fixed = t.id === "village", hid = hiddenTabs(data), on = !hid.includes(t.id);
+        return (
+          <button key={t.id} role="switch" aria-checked={on} aria-label={`${t.label} tab`} disabled={fixed}
+            onClick={() => { haptic(8); update(d => { const h = hiddenTabs(d); return { ...d, settings: { ...d.settings, hiddenTabs: h.includes(t.id) ? h.filter(x => x !== t.id) : [...h, t.id] } }; }); }}
+            style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", minHeight: 50, padding: "6px 0", background: "transparent", border: "none", textAlign: "left",
+              borderTop: i ? `1px solid ${HAIR}` : "none", color: on ? SOLID : FAINT, cursor: fixed ? "default" : "pointer", fontFamily: FONT }}>
+            <Icon name={t.icon} size={21}/>
+            <span style={{ flex: 1, fontSize: 15.5, fontWeight: 600 }}>{t.label}</span>
+            {fixed ? <span style={T.small}>Always on</span> : (
+              <span aria-hidden="true" style={{ width: 46, height: 28, borderRadius: 14, padding: 3, boxSizing: "border-box", background: on ? ACCENT : "rgba(244,239,230,0.16)", transition: "background .15s", flexShrink: 0 }}>
+                <span style={{ display: "block", width: 22, height: 22, borderRadius: 11, background: on ? "#1a1206" : "rgba(244,239,230,0.75)", transform: on ? "translateX(18px)" : "none", transition: "transform .15s" }}/>
+              </span>
+            )}
+          </button>
+        );
+      })}
+      <div style={{ ...T.small, marginTop: 6 }}>Turning a tab off only hides it. Everything in it is kept, and comes back when you turn it on again.</div>
+
       <div style={{ ...T.label, margin: "26px 0 8px" }}>Pause the village</div>
       {pause ? (
         <>
@@ -6310,6 +6330,9 @@ const TABS = [
   { id: "sales",   label: "Sales",   icon: "door" },
 ];
 
+// Tabs turned off in Settings. The village can't be: it's where Settings lives.
+const hiddenTabs = (data) => (Array.isArray(data.settings.hiddenTabs) ? data.settings.hiddenTabs : []).filter(id => id !== "village");
+
 // The whole screen's height. On an iPhone home-screen app the browser's
 // own measurement can stop short of the bottom, leaving a gap under the
 // tabs (and the large-viewport unit can overshoot it and hide them). The
@@ -6349,6 +6372,9 @@ export default function App() {
   const { data, update, err, status, retry, reload } = useSave();
   const FULL_H = useScreenHeight();
   const [tab, setTab] = useState(() => { try { return (readTimer() && "train") || localStorage.getItem("life-rpg-tab") || "village"; } catch { return "village"; } });
+  // don't open on a tab that's been turned off (unless its timer is running)
+  const loaded = !!data;
+  useEffect(() => { if (loaded && hiddenTabs(data).includes(tab) && !(tab === "train" && readTimer())) setTab("village"); }, [loaded]);
   const [clock, setClock] = useState(Date.now());
   const [dk, setDk] = useState(null);           // the day the Habits tab shows
   const [open, setOpen] = useState(null);       // a building
@@ -6450,7 +6476,7 @@ export default function App() {
         </div>
       </div>
 
-      <TabBar tab={tab} order={data.settings.tabOrder} onPick={(id) => { setTab(id); if (id === "today") setDk(null); }}
+      <TabBar tab={tab} order={data.settings.tabOrder} hidden={hiddenTabs(data)} onPick={(id) => { setTab(id); if (id === "today") setDk(null); }}
         onReorder={(order) => update(d => ({ ...d, settings: { ...d.settings, tabOrder: order } }))}/>
 
       {open && <BuildingSheet data={data} sim={sim} id={open} dk={today} onClose={() => setOpen(null)}
@@ -6504,11 +6530,13 @@ function orderedTabs(order) {
   TABS.forEach(t => { if (!ids.includes(t.id)) ids.push(t.id); });
   return ids.map(id => TABS.find(t => t.id === id));
 }
-function TabBar({ tab, order, onPick, onReorder }) {
-  const [tabs, setTabs] = useState(() => orderedTabs(order));
+function TabBar({ tab, order, hidden, onPick, onReorder }) {
+  // the tab you're on always shows, so there's always a way back
+  const off = hidden.filter(id => id !== tab).join(), shown = () => orderedTabs(order).filter(t => !off.split(",").includes(t.id));
+  const [tabs, setTabs] = useState(shown);
   const [drag, setDrag] = useState(null);          // id being moved
   const timer = useRef(0), startX = useRef(0), moved = useRef(false), bar = useRef(null);
-  useEffect(() => { if (!drag) setTabs(orderedTabs(order)); }, [order, drag]);
+  useEffect(() => { if (!drag) setTabs(shown()); }, [order, drag, off]);
   const down = (id, e) => {
     startX.current = e.clientX; moved.current = false;
     clearTimeout(timer.current);
@@ -6525,8 +6553,9 @@ function TabBar({ tab, order, onPick, onReorder }) {
   const justDragged = useRef(false);
   const up = () => {
     clearTimeout(timer.current);
-    if (drag) { onReorder(tabs.map(t => t.id)); setDrag(null); justDragged.current = true; }
+    if (drag) { let i = 0; onReorder(orderedTabs(order).map(t => tabs.some(x => x.id === t.id) ? tabs[i++].id : t.id)); setDrag(null); justDragged.current = true; }
   };
+  if (tabs.length < 2) return null;                // only the village left: no bar needed
   return (
     <nav ref={bar} onPointerMove={move} onPointerLeave={() => clearTimeout(timer.current)}
       style={{ flexShrink: 0, display: "flex", background: BG, borderTop: `1px solid ${HAIR}`,
