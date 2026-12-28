@@ -1707,8 +1707,8 @@ const mixHex = (a, b, k) => {
 const darker = (c, k) => mixHex(c, "#1d1626", k), lighter = (c, k) => mixHex(c, "#fff6df", k);
 
 function isoPen(x, flip) {
-  const slide = { a: 0 };                                  // moves what's drawn along the front of its lot
-  const P = (a, b, z = 0) => [(a + slide.a - b) * 32, (a + slide.a + b) * 16 - z];
+  const slide = { a: 0, b: 0 };                            // moves what's drawn on its lot
+  const P = (a, b, z = 0) => [(a + slide.a - b - slide.b) * 32, (a + slide.a + b + slide.b) * 16 - z];
   // light comes from the left, so turned buildings swap their light and dark sides
   const lit = (side, c) => (side === "y") !== !!flip ? c : darker(c, 0.24);
   const poly = (pts, col, line = true) => {
@@ -1925,7 +1925,7 @@ function drawBuilding(x, id, lv, flip) {
       else if (!k && !o.plain) { pane("y", y1, x0, x1, z, z + 9, mixHex(trim, wall, 0.18)); pane("x", x1, y0, y1, z, z + 9, mixHex(trim, wall, 0.18)); }
       const win = (side, at, c, ww, a, b, kind) => {
         const p0 = c - ww / 2, p1 = c + ww / 2, pt = (q, zz) => side === "y" ? P(q, at, zz) : P(at, q, zz);
-        if (kind === "books" && lv >= 2) {
+        if (kind === "books" && lv >= 2 && !(side === "y" && !k && o.door)) {
           const g = 0.09, q0 = c - ww * 0.62, q1 = c + ww * 0.62, lo = k ? a - 3 : a - 4, hi = k ? b + 4.5 : b + 3; pane(side, at, q0 - 0.06, q1 + 0.06, lo - 2, hi + 2, trim); pane(side, at, q0, q1, lo, hi, "#4a3022", false); pane(side, at, q0, q1, hi - 3.2, hi, "#ffe9b0", false);
           const H = (hi - lo) / 2; for (const i of [0, 1]) { const z0 = lo + i * H; shelf(side, at, q0 + 0.01, q1 - 0.01, z0 + 1, z0 + H - 1.6, 1.25); pane(side, at, q0, q1, z0 - 0.4, z0 + 1, "#a5744a", false); } line([pt(q0, hi), pt(q0, lo), pt(q1, lo), pt(q1, hi), pt(q0, hi)], lighter(trim, 0.12), 1.2); return;
         }
@@ -1942,7 +1942,7 @@ function drawBuilding(x, id, lv, flip) {
         const dw = o.dw || 0.44, dz = z + 30;
         pane("y", y1, -dw - 0.08, dw + 0.08, z, dz + 3, trim); glass("y", y1, -dw, dw, z, dz, "#54381f");
         for (const q of [-1, 1]) { const a = Math.min(q * dw, q * dw * 0.6), b = Math.max(q * dw, q * dw * 0.6); pane("y", y1, a, b, z, dz, "#fbe7b4", false); for (const h of [0.3, 0.62]) line([P(a, y1, z + 30 * h), P(b, y1, z + 30 * h)], trim, 0.7); line([P(q * dw * 0.6, y1, z), P(q * dw * 0.6, y1, dz)], trim, 1.8); }
-        for (const s of [-1, 1]) { const e = s < 0 ? x0 : x1, side = (s * dw + e) / 2 + s * 0.03, ww = Math.min(0.8, Math.abs(e - s * dw) - 0.24); if (ww > 0.2) win("y", y1, side, ww * (kind === "books" ? 0.86 : 1), z + 10, z + 31, kind); }
+        for (const s of [-1, 1]) { const e = s < 0 ? x0 : x1, side = (s * dw + e) / 2 + s * 0.03, ww = Math.min(0.8, Math.abs(e - s * dw) - 0.24); if (ww > 0.2) win("y", y1, side, ww, z + 10, z + 31, kind); }
       } else { const m = Math.max(1, Math.round(wd / 0.95)); for (let i = 0; i < m; i++) win("y", y1, x0 + wd * (i + 0.5) / m, wd / m * 0.62, z + (k ? 8 : 10), z + (k ? 23 : 31), kind); }
       { const m = Math.max(1, Math.round(len / 1.05)); for (let i = 0; i < m; i++) win("x", x1, y0 + len * (i + 0.5) / m, len / m * (k ? 0.58 : 0.68), z + (k ? 8 : 10), z + (k ? 23 : 31), kind); }
       for (const q of [x0 + 0.05, x1 - 0.05]) pane("y", y1, q - 0.05, q + 0.05, z, z1, trim, false);
@@ -2312,7 +2312,65 @@ function drawBuilding(x, id, lv, flip) {
   // ── THE POND GARDEN ── a gate up from the clinic's street, two raked gardens, and a deck down over the water.
   // It grows with the town hall. It's drawn in four pieces, so people can walk through the gate.
   const cairn = (a, b, z, k, n) => { let [X, Y] = P(a, b, z); oval(X + 2, Y + 1, 9 * k, 4 * k, "rgba(60,54,42,0.3)"); for (let i = 0; i < n; i++) { const w = (8.4 - i * 1.5) * k * (i === n - 1 ? 0.8 : 1), h = (4.4 - i * 0.45) * k, c = ["#8d897e", "#9c988c", "#827f76"][i % 3], o = ((i * 5) % 3 - 1) * 0.7 * k, g = x.createRadialGradient(X + o - w * 0.4, Y - h * 1.4, 0.5, X + o, Y - h * 0.7, w * 1.1); g.addColorStop(0, lighter(c, 0.42)); g.addColorStop(0.55, c); g.addColorStop(1, darker(c, 0.4)); x.beginPath(); x.ellipse(X + o, Y - h * 0.8, w, h, 0, 0, 7); x.fillStyle = g; x.fill(); Y -= h * 1.42; } };
+  // ── what stands on the far side of the pond, once the town hall is finished ──
+  const mossy = (pts, key) => fix(key, () => { for (const [a, b, w] of pts) for (let i = 0; i < 90 * w; i++) { const t = rr() * 6.283, d = Math.sqrt(rr()) * w, [X, Y] = P(a + Math.cos(t) * d, b + Math.sin(t) * d); oval(X, Y, 6 + rr() * 5, 3 + rr() * 2, ["rgba(86,122,58,0.22)", "rgba(110,146,70,0.2)", "rgba(72,104,50,0.2)"][i % 3]); } });
+  const rocks = (list) => list.forEach(([a, b, w, h, c = "#8d897e"]) => boulder(x, ...P(a, b), w, h, c));
+  // a little paper light standing on the ground, like the ones out on the water
+  const paperLight = (a, b, k = 1) => { const [X, Y] = P(a, b); oval(X + 1.5, Y + 0.6, 6.4 * k, 2.8 * k, "rgba(40,34,20,0.3)"); oval(X, Y - 0.4, 4.9 * k, 2.2 * k, "#5e3f2a"); shape("#ffe9b0", () => { x.moveTo(X - 4.4 * k, Y - 10.4 * k); x.quadraticCurveTo(X, Y - 8.6 * k, X + 4.4 * k, Y - 10.4 * k); x.lineTo(X + 3.7 * k, Y - 1); x.quadraticCurveTo(X, Y + 1, X - 3.7 * k, Y - 1); }); oval(X, Y - 10.4 * k, 4.4 * k, 1.7 * k, "#fff0c4"); line([[X - 1.4 * k, Y - 9 * k], [X - 1.2 * k, Y - 0.4]], "rgba(150,110,60,0.35)", 0.7); line([[X + 1.6 * k, Y - 9 * k], [X + 1.4 * k, Y - 0.4]], "rgba(150,110,60,0.35)", 0.7); if (keep_) keep_.push([X * sx, Y - 6, 15 * k, "255,196,116", "sign"]); };
+  const wisteria = (a0, a1, b, front) => {                // in two halves, so someone can sit inside
+    const d = 0.62, H = 58, n = 5, C = ["#7f6cb8", "#9a86d0", "#b9a8e4"], bay = (a1 - a0) / (n - 1), W1 = "#6b4a33";
+    if (!front) { poly([P(a0 - 0.3, b - d - 0.2), P(a1 + 0.3, b - d - 0.2), P(a1 + 0.5, b + d + 0.35), P(a0 - 0.1, b + d + 0.35)], "rgba(38,44,26,0.2)", false);
+    for (let i = 0; i < 7; i++) for (let j = 0; j < 2; j++) { const u = a0 + (a1 - a0) * (i + 0.5) / 7, [X, Y] = P(u, b - 0.2 + j * 0.42); oval(X, Y + 1, 11, 5.4, "rgba(60,54,42,0.35)"); oval(X, Y, 10.4, 5, ["#a9a294", "#b5ae9e", "#9d9688"][(i + j) % 3]); }
+    }
+    const posts = (v) => { for (let i = 0; i < n; i++) { const u = a0 + bay * i; box(u - 0.06, b + v - 0.06, u + 0.06, b + v + 0.06, 0, H, W1); } line([P(a0 - 0.3, b + v, H), P(a1 + 0.3, b + v, H)], darker(W1, 0.25), 5); };
+    const tassels = (v, m, L, key) => fix(key + a0, () => { for (let i = 0; i < m; i++) { const u = a0 - 0.22 + (a1 - a0 + 0.44) * (i + 0.3 + rr() * 0.4) / m, [X, Y] = P(u, b + v, H - 2), l = L * (0.65 + rr() * 0.5); for (let k = 0; k < 34; k++) { const t = rr(), w = 4.6 * (1 - t * 0.82); oval(X + (rr() - 0.5) * 2 * w, Y + t * l, 1.5, 1.4, C[t < 0.3 ? (k % 2 ? 1 : 2) : t > 0.72 ? 0 : k % 3]); } } });
+    if (!front) { posts(-d); tassels(-d + 0.05, 12, 15, "ta"); for (const t of [0.5, 2, 3.5]) paperLight(a0 + bay * t, b - 0.36, 0.95); seat(a0 + bay * 1.15, b - 0.12, a0 + bay * 1.85, b + 0.16, "#8f6442"); seat(a0 + bay * 2.15, b - 0.12, a0 + bay * 2.85, b + 0.16, "#8f6442"); tassels(0, 10, 15, "tb"); return; }
+    for (const t of [0.42, 2, 3.58]) paperLight(a0 + bay * t, b + 0.3); posts(d);
+    for (let i = 0; i <= 14; i++) { const u = a0 - 0.2 + (a1 - a0 + 0.4) * i / 14; line([P(u, b - d - 0.22, H + 3), P(u, b + d + 0.22, H + 3)], darker(W1, 0.1), 2.6); }
+    fix("vine" + a0, () => { for (let i = 0; i < 36; i++) { const u = a0 - 0.25 + (a1 - a0 + 0.5) * rr(), v = (rr() - 0.5) * 2 * (d + 0.16), [X, Y] = P(u, b + v, H + 6); leaves(X, Y, 12, 6.4, ["#4f7a3f", "#6b9648", "#8fb465"], 26); if (i % 3 === 0) for (let k = 0; k < 9; k++) oval(X + (rr() - 0.5) * 20, Y + (rr() - 0.5) * 8, 1.6, 1.4, C[k % 3]); } });
+    tassels(d + 0.18, 17, 22, "tc");
+    fix("tend" + a0, () => { for (let i = 0; i < 9; i++) { const v = -d + 2 * d * (i + 0.5) / 9, [X, Y] = P(a1 + 0.3, b + v, H - 1), l = 14 + rr() * 8; for (let k = 0; k < 28; k++) { const t = rr(), w = 4 * (1 - t * 0.8); oval(X + (rr() - 0.5) * 2 * w, Y + t * l, 1.4, 1.3, darker(C[k % 3], 0.12)); } } });
+  };
+  const pagoda = (a, b) => {
+    const w = 0.92; shadow(a - w, b - w, a + w, b + w);
+    const k = block({ x0: a - w, x1: a + w, y0: b - w, y1: b + w, base: 9, floors: 3, tall: 30, upper: 23, pitch: 22, over: 0.4, shrink: 0.8, wall: "#e9dcc2", trim: "#8a3a2c", roof: "#4d6468", stone: "#aca698", gold: 0 });
+    for (let i = 2; i >= 0; i--) box(a - 0.34, b + w + 0.24, a + 0.34, b + w + 0.24 + 0.16 * (i + 1), 0, 9 - (i + 1) * 2.6, "#a39c8b", "#c6bfae");
+    { const f = b + w + 0.004; pane("y", f, a - 0.27, a + 0.27, 9, 33, "#6b2c22"); pane("y", f + 0.002, a - 0.22, a + 0.22, 9, 31, "#8f3d2e"); line([P(a, f + 0.006, 9), P(a, f + 0.006, 31)], "#4f1f18", 1.3); }
+    const [X, Y] = P(k.cx, k.cy, k.top); line([[X, Y - 2], [X, Y - 32]], "#a5792f", 2.6); for (let i = 0; i < 5; i++) { oval(X, Y - 9 - i * 3.8, 5 - i * 0.6, 1.6, "#c99a3e"); oval(X, Y - 9.7 - i * 3.8, 4.6 - i * 0.6, 1.2, "#e2b85c"); } oval(X, Y - 32, 2, 2.6, "#e2b85c");
+  };
+  const bigMaple = (a, b) => {
+    const [X, Y] = P(a, b), at = (u, v) => [X + u, Y + v], bark = "#5c4032"; oval(X + 6, Y + 3, 62, 24, "rgba(50,44,24,0.28)");
+    for (const [p, w] of [[[[-9, 3], [-3, -10], [-4, -30]], 9], [[[8, 4], [3, -8], [0, -24]], 9], [[[0, 3], [-1, -16], [-6, -36], [-24, -62]], 13], [[[-1, -24], [16, -42], [34, -60]], 9], [[[-6, -36], [2, -58], [4, -82]], 8], [[[-14, -48], [-36, -56], [-52, -66]], 6]]) { line(p.map(q => at(...q)), darker(bark, 0.25), w); line(p.map(([u, v]) => at(u - w * 0.18, v)), bark, w * 0.55); }
+    const C = ["#8a3325", "#b2492f", "#d67a45"], L = [[-56, -66, 25, 16], [50, -64, 27, 17], [-28, -76, 28, 18], [22, -80, 28, 18], [-2, -70, 26, 16], [-44, -90, 24, 16], [42, -92, 24, 16], [-12, -98, 28, 18], [18, -104, 24, 16], [-24, -112, 20, 13], [2, -118, 20, 12]];
+    fix("big", () => { for (const [u, v, w, h] of L) oval(X + u, Y + v + 5, w * 1.04, h * 0.98, C[0]); for (const [u, v, w, h] of L) { oval(X + u - 1, Y + v - 1, w * 0.94, h * 0.84, C[1]); for (let i = 0; i < 120; i++) { const t = rr() * 6.283, d = Math.sqrt(rr()) * 1.06, up = Math.sin(t) * d; oval(X + u + Math.cos(t) * d * w, Y + v + up * h, 1.6 + rr() * 1.2, 1.3, up > 0.4 ? C[0] : up < -0.15 ? C[2] : C[1 + i % 2]); } } });
+  };
+  const mapleHill = () => {
+    fix("hill", () => { const [X, Y] = P(-1.6, 7.1); oval(X + 4, Y + 10, 118, 50, "rgba(38,44,26,0.2)"); const g = x.createLinearGradient(X, Y - 44, X, Y + 46); g.addColorStop(0, "#94b468"); g.addColorStop(0.55, "#7c9c56"); g.addColorStop(1, "#5f7f45"); x.beginPath(); x.moveTo(X - 112, Y + 8); x.bezierCurveTo(X - 92, Y - 26, X - 50, Y - 40, X, Y - 40); x.bezierCurveTo(X + 52, Y - 40, X + 92, Y - 24, X + 110, Y + 8); x.bezierCurveTo(X + 88, Y + 44, X + 34, Y + 54, X, Y + 54); x.bezierCurveTo(X - 40, Y + 54, X - 92, Y + 42, X - 112, Y + 8); x.closePath(); x.fillStyle = g; x.fill();
+      for (let i = 0; i < 420; i++) { const t = rr() * 6.283, d = Math.sqrt(rr()); oval(X + Math.cos(t) * d * 102, Y + 6 + Math.sin(t) * d * 42, 2 + rr() * 3, 1.2 + rr(), ["rgba(66,96,44,0.35)", "rgba(168,194,110,0.35)", "rgba(110,142,66,0.4)"][i % 3]); }
+      for (let i = 0; i < 6; i++) { const u = X + 74 - i * 10, v = Y + 34 - i * 9; oval(u, v + 2, 13, 6, "rgba(40,44,28,0.4)"); oval(u, v, 12.4, 5.4, ["#a9a294", "#b5ae9e", "#9d9688"][i % 3]); }
+      for (const [u, v, w, h] of [[-86, 20, 13, 14], [-68, 31, 9, 8], [92, 14, 11, 11], [30, 50, 10, 9], [-20, 53, 13, 12], [-34, 50, 8, 7]]) boulder(x, X + u, Y + v, w, h, "#8d897e");
+      for (const [u, v] of [[-52, -8], [48, -12], [-94, 6], [64, 30]]) leaves(X + u, Y + v, 13, 7, ["#3f6236", "#5f8a48", "#86a95c"], 60);
+      for (let i = 0; i < 60; i++) oval(X - 10 + (rr() + rr() - 1) * 84, Y - 6 + (rr() + rr() - 1) * 30, 1.9, 1.1, ["#c4583a", "#d9824c", "#a8402f"][i % 3]); });
+  };
+  // k: which piece. The ground is laid first, then what stands on it. The trees are the map's own, so they sway.
+  const farSide = (k, k2) => {
+    slide.a = 1.25; slide.b = -5;                           // nearer the middle of the picture; the map puts it back
+    const tree = (kind, a, b, s) => { const [X, Y] = P(a, b); if (k2 === 1 && x.trees) x.trees.push([X * sx, Y, s, kind, a + b]); }, ground = k2 === 1, things = !ground;
+    if (k === 1) {                                          // a grove of the best trees in the village
+      if (ground) mossy([[-3.9, 2.2, 1.0], [-3.9, 4.2, 1.1], [-3.3, 6.2, 1.4], [-1.4, 7.3, 1.5], [0.7, 7.9, 1.4], [2.7, 8.2, 1.3], [-0.6, 8.9, 1.2]], "moss");
+      if (things) { rocks([[-3.3, 3.2, 10, 10], [-3.1, 3.6, 6, 5], [-2.5, 5.7, 12, 11], [-2.1, 6.0, 7, 6]]); fix("u1", () => bushy(-3.4, 4.9, 0.8)); stoneLamp(-0.2, 6.6); fix("u2", () => bushy(0.5, 6.8, 0.8)); rocks([[1.5, 7.0, 10, 9], [1.9, 7.1, 6, 5]]); fix("u3", () => bushy(3.2, 7.3, 0.8)); }
+      for (const t of [["tree-1", -4.4, 1.6, 1.3], ["maple", -4.4, 3.7, 1.4], ["tree-4", -4.4, 5.6, 1.45], ["tree-2", -3.0, 6.9, 1.4], ["maple-gold", -4.4, 7.7, 1.45], ["maple", -1.1, 7.5, 1.45], ["tree-1", -2.4, 8.9, 1.4], ["tree-4", 0.8, 8.0, 1.4], ["tree-4", -0.3, 9.6, 1.45], ["tree-2", 2.6, 8.4, 1.35], ["maple-gold", 1.7, 9.9, 1.4], ["tree-1", 4.2, 8.7, 1.35]]) tree(...t);
+    }
+    if (k === 2) {                                          // two wisteria walks end to end, with paper lights set along the path
+      if (ground) { mossy([[-4.4, 7.0, 0.9], [-2.6, 7.4, 1.2], [0, 7.3, 1.0], [2.6, 7.4, 1.2], [4.6, 7.2, 0.8]], "moss"); fix("step", () => [[-0.42, 6.85], [0.02, 6.7], [0.42, 6.95], [-0.5, 7.25], [0.3, 7.38]].forEach(([a, b], i) => { const [X, Y] = P(a, b); oval(X, Y + 1, 9.4, 4.8, "rgba(60,54,42,0.35)"); oval(X, Y, 8.8, 4.4, ["#a9a294", "#b5ae9e", "#9d9688"][i % 3]); })); }
+      else { wisteria(-4.8, -0.86, 7.0, k2 === 3); if (k2 === 3) andon(-0.12, 7.5); wisteria(0.86, 4.8, 7.0, k2 === 3); }
+      for (const t of [["tree-1", -4.4, 2.2, 1.3], ["tree-4", -4.5, 4.4, 1.4], ["tree-4", -1.6, 10.6, 1.4], ["tree-2", 1.3, 10.9, 1.3]]) tree(...t);
+    }
+    if (k === 3) { if (ground) mossy([[-2.9, 6.6, 1.7], [-4.0, 3.2, 1.0], [1.2, 7.8, 1.3]], "moss"); else { pagoda(-2.8, 6.5); rocks([[-1.0, 6.6, 11, 10], [-0.7, 7.0, 7, 6], [2.0, 7.2, 9, 8]]); fix("u1", () => bushy(-0.6, 7.6, 0.9)); stoneLamp(-3.6, 8.5); stoneLamp(-2.0, 8.5); } for (const t of [["tree-1", -4.4, 1.8, 1.35], ["maple", -4.5, 3.9, 1.4], ["maple", 1.5, 8.0, 1.35], ["tree-1", 3.3, 8.3, 1.35], ["tree-4", 0.2, 10.4, 1.35]]) tree(...t); }
+    if (k === 4) { if (ground) mapleHill(); else { bigMaple(-2.0, 6.6); stoneLamp(-0.1, 6.9); } for (const t of [["tree-1", -4.4, 2.4, 1.35], ["tree-4", 4.6, 8.4, 1.3], ["tree-1", 3.0, 8.6, 1.3]]) tree(...t); }
+  };
   const gardenPart = (n, g) => {
+    if (n > 4) return farSide(2, n - 4);
     const T = 9, S = "#a9a291", TR = "#5a3a28", TILE = "#5d6672", up = (a, b) => [a - T / 32, b - T / 32];
     if (n === 1) {
       const A = 4.6, b0 = -4.4, b1 = -1.3;
@@ -2324,11 +2382,11 @@ function drawBuilding(x, id, lv, flip) {
       // turf on top, with a coping of stone round it
       fix("turf", () => { for (let i = 0; i < 420; i++) { const [X, Y] = P(-A + 0.2 + rr() * (2 * A - 0.4), b0 + 0.18 + rr() * (b1 - b0 - 0.36), T); oval(X, Y, 1.6 + rr() * 2, 0.9 + rr() * 0.5, ["rgba(122,156,80,0.5)", "rgba(166,194,112,0.45)", "rgba(138,170,92,0.5)"][i % 3]); } });
       for (const q of [[-A, b1 - 0.12, A, b1], [A - 0.12, b0, A, b1], [-A, b0, -A + 0.12, b1], [-A, b0, -0.78, b0 + 0.12], [0.78, b0, A, b0 + 0.12]]) flat(...q, T + 0.1, "#b9b2a2", "#8f897a");
-      // the way in: worn grass at first, laid stone once the town hall is finished
-      if (g < 5) fix("worn", () => { for (let i = 0; i < 150; i++) { const [X, Y] = P((rr() + rr() - 1) * 0.66, b0 + 0.25 + rr() * (b1 - b0 - 0.6), T); oval(X, Y, 4.6, 2.2, "rgba(168,150,108,0.16)"); } });
+      // the way in: worn grass at first, then laid stone
+      if (g < 3) fix("worn", () => { for (let i = 0; i < 150; i++) { const [X, Y] = P((rr() + rr() - 1) * 0.66, b0 + 0.25 + rr() * (b1 - b0 - 0.6), T); oval(X, Y, 4.6, 2.2, "rgba(168,150,108,0.16)"); } });
       else fix("flags", () => { for (let i = 0; i < 6; i++) for (let j = 0; j < 3; j++) { const u = -0.75 + j * 0.5, v = b0 + 0.05 + i * 0.505; flat(u + 0.02, v, u + 0.47, v + 0.465, T + 0.2, ["#a59c88", "#b0a793", "#9c9380", "#aaa18d"][Math.floor(rr() * 4)], "#7d7564"); } });
       // the raked gardens
-      for (const s of [1, -1]) { if (g < (s > 0 ? 3 : 4)) continue;
+      for (const s of [1, -1]) { if (g < 4) continue;
         const a0 = s < 0 ? -4.3 : 1.2, a1 = s < 0 ? -1.2 : 4.3, c0 = -3.5, c1 = -1.68; box(a0 - 0.12, c0 - 0.12, a1 + 0.12, c1 + 0.12, T, T + 2.6, "#8f897a", "#c0b9a8"); const z = T + 2.8, t = (u, v) => P(u, v, z), q = [t(a0, c0), t(a1, c0), t(a1, c1), t(a0, c1)], m = (a0 + a1) / 2; poly(q, "#c9c2b2", "#8f897c");
         const stones = [[m + 0.55 * s, c0 + 0.85, 1.15, 5], [m - 0.75 * s, c0 + 0.6, 0.85, 4], [m - 0.5 * s, c0 + 1.3, 0.7, 3]];
         clip(q, () => { for (let u = a0 + 0.06; u < a1; u += 0.11) { const w = Array.from({ length: 15 }, (_, i) => t(u + Math.sin(i * 0.9 + s) * 0.05, c0 + (c1 - c0) * i / 14)); line(w, "rgba(138,130,112,0.75)", 1); line(w.map(([X, Y]) => [X, Y + 1]), "rgba(244,240,230,0.6)", 0.8); } for (const [u, v, k] of stones) { const [X, Y] = t(u, v); oval(X, Y, 23 * k, 11.5 * k, "#c9c2b2"); for (let i = 5; i > 0; i--) { x.beginPath(); x.ellipse(X, Y, (7 + i * 3.1) * k, (3.5 + i * 1.55) * k, 0, 0, 7); x.strokeStyle = i % 2 ? "rgba(138,130,112,0.8)" : "rgba(246,242,232,0.8)"; x.lineWidth = 1; x.stroke(); } } });
@@ -2337,7 +2395,7 @@ function drawBuilding(x, id, lv, flip) {
       // flowers planted along the foot of the bank
       if (g >= 2) for (const s of [-1, 1]) fix("bed" + s, () => { const p0 = s < 0 ? -A : 1.0, p1 = s < 0 ? -1.0 : A; box(p0, b1, p1, b1 + 0.4, 0, 4, S, "#5a4630"); box(p0, b1 + 0.32, p1, b1 + 0.42, 0, 5, "#b3ab98", "#cbc4b3"); for (let i = 0; i < 7; i++) { const v = p0 + 0.3 + i * (p1 - p0 - 0.6) / 6, [X, Y] = P(v, b1 + 0.18, 4), k = 0.46 + rr() * 0.12; x.save(); x.translate(X, Y); oval(0, -5 * k, 12 * k, 8 * k, "#3f6236"); leaves(0, -7 * k, 12.6 * k, 9 * k, GREEN, 70); if (i % 3 === 1) for (let j = 0; j < 12; j++) { const t = rr() * 6.283, e = Math.sqrt(rr()); oval(Math.cos(t) * e * 10 * k, -8 * k + Math.sin(t) * e * 7 * k, 1.9, 1.6, ["#e88aa8", "#f3b3c6"][j % 2]); } x.restore(); } });
       // the deck over the water
-      if (g >= 5) { const x0 = -0.72, x1 = 0.72, y0 = b1 - 0.02, y1 = 0.3, W1 = "#8a5836"; pane("x", x1 - 0.05, y0, y1, 0, T - 3, "#2e2019", false); for (const v of [-0.7, -0.2, 0.2]) box(x1 - 0.1, v, x1, v + 0.09, 0, T - 2, "#6b4128"); box(x0, y0, x1, y1, T - 3, T, W1, "#a9724a"); for (let v = y0 + 0.14; v < y1; v += 0.14) line([P(x0, v, T + 0.1), P(x1, v, T + 0.1)], "rgba(80,44,24,0.34)", 0.9); for (const u of [x0 + 0.04, x1 - 0.04]) { for (const v of [y0 + 0.05, (y0 + y1) / 2, y1 - 0.05]) box(u - 0.04, v - 0.04, u + 0.04, v + 0.04, T, T + 11, "#a8402f", "#c4543f"); for (const q of [5, 10]) line([P(u, y0 + 0.05, T + q), P(u, y1 - 0.05, T + q)], q > 6 ? "#c2432f" : "#96362b", q > 6 ? 2.6 : 1.6); } }
+      if (g >= 3) { const x0 = -0.72, x1 = 0.72, y0 = b1 - 0.02, y1 = 0.3, W1 = "#8a5836"; pane("x", x1 - 0.05, y0, y1, 0, T - 3, "#2e2019", false); for (const v of [-0.7, -0.2, 0.2]) box(x1 - 0.1, v, x1, v + 0.09, 0, T - 2, "#6b4128"); box(x0, y0, x1, y1, T - 3, T, W1, "#a9724a"); for (let v = y0 + 0.14; v < y1; v += 0.14) line([P(x0, v, T + 0.1), P(x1, v, T + 0.1)], "rgba(80,44,24,0.34)", 0.9); for (const u of [x0 + 0.04, x1 - 0.04]) { for (const v of [y0 + 0.05, (y0 + y1) / 2, y1 - 0.05]) box(u - 0.04, v - 0.04, u + 0.04, v + 0.04, T, T + 11, "#a8402f", "#c4543f"); for (const q of [5, 10]) line([P(u, y0 + 0.05, T + q), P(u, y1 - 0.05, T + q)], q > 6 ? "#c2432f" : "#96362b", q > 6 ? 2.6 : 1.6); } }
       return;
     }
     const w = -4.15;
@@ -2365,9 +2423,10 @@ function drawBuilding(x, id, lv, flip) {
   };
   // a cherry tree of the yard's own: the map draws it, so it sways and keeps its colour at night
   const yardTree = (a, b, k) => { const [X, Y] = P(a, b); if (x.trees) x.trees.push([X * sx, Y, k]); };
-  if (id === "garden") { gardenPart(lv % 10, Math.floor(lv / 10)); x.restore(); return; }
   const lampCol = id === "ramen" ? "#dc4532" : "#f2c25a";
   const shadow = (x0, y0, x1, y1) => { for (const [d, c] of [[0.62, 0.09], [0.46, 0.1], [0.32, 0.13]]) { x.beginPath(); [P(x0 - 0.2, y0), P(x1 + 0.2, y0 - 0.12), P(x1 + 0.2 + d * 0.7, y0 - 0.12 + d * 0.45), P(x1 + 0.2 + d * 0.7, y1 + 0.24 + d * 0.55), P(x0 - 0.2 + d * 0.3, y1 + 0.24 + d * 0.55), P(x0 - 0.2, y1 + 0.24)].forEach((q, i) => i ? x.lineTo(...q) : x.moveTo(...q)); x.closePath(); x.fillStyle = `rgba(38,48,24,${c})`; x.fill(); } };
+
+  if (id === "garden") { gardenPart(lv % 10, Math.floor(lv / 10)); x.restore(); return; }
 
   // ── the walk from the street to the steps ──
   { flat(-0.52, F + 0.2, 0.52, 2.2, 0, old ? "#8f8c84" : "#a5a198"); for (let i = 0; i < 5; i++) for (const k of [0, 1]) flat(k ? 0.02 : -0.48, F + 0.24 + i * 0.4, k ? 0.48 : -0.02, F + 0.6 + i * 0.4, 0, old ? ((i + k) % 2 ? "#9c9990" : "#a7a49a") : (i + k) % 2 ? "#b9b4a8" : "#c6c1b4", false); }
@@ -2379,7 +2438,7 @@ function drawBuilding(x, id, lv, flip) {
     if (id === "hall") seat(1.9, 3.9, 3.0, 4.2);
     if (id === "ramen") chalkboard(1.02, 3.55);
     if (id === "inn") seat(0.8, 1.5, 1.7, 1.8);
-    if (id === "clinic") { fix("bed1", () => planter(-2.2, 1.45, -0.8, 1.95, ["#b39ae0", "#f0e6f6"])); fix("bed2", () => planter(-2.3, 2.1, -0.95, 2.5, ["#f0b545", "#ffffff"])); }
+    if (id === "clinic" && lv >= 2) { fix("bed1", () => planter(-2.2, 1.45, -0.8, 1.95, ["#b39ae0", "#f0e6f6"])); fix("bed2", () => planter(-2.3, 2.1, -0.95, 2.5, ["#f0b545", "#ffffff"])); }
     if (id === "dojo") fix("post1", () => trainingPost(-1.5, 2.15));
     if (id === "library") fix("cart", () => bookCart(1.25, 1.65));
     if (id === "bath" && lv < 4) tub(-1.75, 1.85, 15);
@@ -2547,7 +2606,7 @@ function drawBuilding(x, id, lv, flip) {
     firstThings();
   } else if (id === "ramen") {
     // an open-front noodle bar, with a bowl on the roof that keeps getting bigger
-    if (lv >= 4) { flat(-2.35, 1.35, -0.6, 2.35, 0, "#8a6444"); for (let b = 1.5; b < 2.35; b += 0.14) line([P(-2.35, b), P(-0.6, b)], "rgba(50,30,20,0.35)", 0.9); }
+    if (lv >= 4) { flat(-2.35, 1.95, -0.7, 2.95, 0, "#8a6444"); for (let b = 2.1; b < 2.95; b += 0.14) line([P(-2.35, b), P(-0.7, b)], "rgba(50,30,20,0.35)", 0.9); }
     const k = block({ x0: -W, x1: W, y0: B, y1: F, open: "shop", door: true, floors: lv >= 4 ? 2 : 1, balcony: lv >= 4, tall: 44, upper: 30, gable: "x", pitch: 30, over: 0.36, shrink: 0.9, gold: lv >= 5 ? 1 : 0 });
     // the counter and stools
     box(-W + 0.05, F + 0.12, -0.5, F + 0.34, base, base + 15, "#7d4a2f", "#c08a58"); box(0.5, F + 0.12, W - 0.05, F + 0.34, base, base + 15, "#7d4a2f", "#c08a58");
@@ -2555,7 +2614,7 @@ function drawBuilding(x, id, lv, flip) {
 
     for (let i = 0; i < 6; i++) lantern(-W + (i + 0.5) * 2 * W / 6, F + 0.33, base + 28, "#dc4532", 5);
     if (lv >= 3) { const z = base + 50, yb = F + 0.12, hw = 0.48; box(-hw, yb - 0.3, hw, yb + 0.16, z - 5, z, "#5d3524", "#7a4a30"); const [bx, by] = P(0, yb - 0.02, z + 1); bowl(bx, by, 30); } else { badge(base + 50); }
-    if (lv >= 3) { table(1.35, 1.95, "#c9432f", true); } if (lv >= 4) table(-1.5, 1.9, "#c9432f", true);
+    if (lv >= 3) { table(1.55, 2.5, "#c9432f", true); } if (lv >= 4) table(-1.5, 2.5, "#c9432f", true);
     firstThings(); if (lv >= 5) teaCart(3.05, -0.75);
     if (lv >= 5) { const [X, Y] = P(W + 0.42, F + 0.3), h = 104; line([[X, Y], [X, Y - h]], "#3a2a26", 3.4); x.fillStyle = "#3a2420"; x.fillRect(X + 1, Y - h, 19, 62); x.fillStyle = "#ffe9b0"; x.fillRect(X + 3, Y - h + 2, 15, 58); x.save(); x.translate(X + 10.5, Y - h + 11); x.scale(sx, 1); x.beginPath(); x.arc(0, 0, 7, 0, 7); x.fillStyle = "#b53325"; x.fill(); crest(x, id, 6.4); x.restore(); for (let i = 0; i < 3; i++) { const q = Y - h + 25 + i * 12; line([[X + 6, q], [X + 15, q]], "#8d2c21", 2); line([[X + 10.5, q - 3], [X + 10.5, q + 6]], "#8d2c21", 2); line([[X + 7, q + 5], [X + 14, q + 5]], "#8d2c21", 1.6); } }
     from(4, "greens", () => vegetables(2.75, 1.15));
@@ -2568,7 +2627,7 @@ function drawBuilding(x, id, lv, flip) {
     if (lv < 3) { badge(base + 42); andon(1.0, 2.5); andon(-1.0, 2.7); }
     else {
       const X1 = W + 0.2, y0 = -1.5, y1 = 1.45;
-      if (lv >= 4) { yardTree(X1 + 1.9, y0 - 1.0, 1.3); fence(X1 + 0.1, y0 - 0.35, X1 + 2.5, y0 - 0.35, 27); fix("bamboo", () => bamboo(X1 + 1.95, y0 - 0.05, X1 + 2.45, y0 + 0.95, 12, 62)); fix("bush1", () => bushy(X1 + 1.95, y0 + 1.45, 0.8)); }
+      if (lv >= 4) { fence(X1 + 0.1, y0 - 0.35, X1 + 2.5, y0 - 0.35, 27); fix("bamboo", () => bamboo(X1 + 1.95, y0 - 0.05, X1 + 2.45, y0 + 0.95, 12, 62)); fix("bush1", () => bushy(X1 + 1.95, y0 + 1.45, 0.8)); }
       deck(X1, y0, X1 + 1.5, y1, base); noren(-0.64, 0.64, F + 0.16, base + 11.5, base + 33); sandals(-0.42, 2.45, 0.6);
       if (lv >= 4) { boulder(x, ...P(X1 + 1.85, y1 + 0.05), 8, 9, "#8d897e"); boulder(x, ...P(X1 + 1.98, y1 - 0.45), 6, 6, "#7c7b74"); fix("bush2", () => bushy(X1 + 1.15, y1 + 0.5, 0.85)); }
       fix("jar", () => blossomJar(-0.98, 1.5)); if (lv >= 5) towelStand(-2.4, 1.6); andon(1.0, 2.5); andon(-1.0, 2.7); innPost(-4.1, 2.15, true);
@@ -2603,7 +2662,7 @@ function drawBuilding(x, id, lv, flip) {
     // a quiet garden to read in
     firstThings();
     from(3, "ink", () => calligraphy(3.95, 1.25));
-    from(4, "nook", () => { yardTree(-3.9, -0.4, 1.35); bookShelves(-4.33, 2.1, 3.75); flatBooks(-4.35, 1.3, 0, ["#8f3a30", "#c08a3c", "#3c6650", "#2f4a78"], 0.22, 0.17); readingNook(-2.55, 2.75); scrollCrate(-4.55, 4.12); lowFence(-4.1, 4.68, -1.8, 4.68, 9); });
+    from(4, "nook", () => { yardTree(-3.9, -0.4, 1.35); bookShelves(-4.33, 2.1, 3.75); readingNook(-2.55, 2.75); scrollCrate(-4.55, 4.12); lowFence(-4.1, 4.68, -1.8, 4.68, 9); });
     from(5, "shogi", () => { shogi(2.15, 3.1); lowFence(1.45, 4.88, 3.05, 4.88, 9); lowFence(3.2, 3.3, 3.2, 4.72, 9); });
   } else if (id === "bath") {
     // a bathhouse behind its hot springs, with a tall brick chimney
@@ -2714,6 +2773,8 @@ function drawThing(x, kind) {
       [[-15, -27, 13, 8], [15, -35, 14, 8.5], [-1, -34, 11, 7], [-11, -46, 13, 8], [9, -50, 12, 8], [-1, -59, 12, 8.5]].forEach(([a, b, w, h], q) => clump(a, b, w, h, G, 46, q)); break; }
     case "tree-3":                         // (the old red maple: any already planted are cherries now)
     case "tree-2": leafy("#c98ba2", "#e6b0c1", "#f8dbe3", true); break;
+    case "maple": leafy("#8a3527", "#b34a32", "#d47a48"); break;
+    case "maple-gold": leafy("#a3722c", "#c5923c", "#dfb65c"); break;
     case "tree-4": leafy("#567f43", "#719d53", "#93ba69"); break;
     case "tree-5": {                       // a stand of bamboo: jointed canes under a cloud of narrow leaves
       const canes = [[-12, 56, -6], [-6, 68, -3], [0, 74, 1], [6, 66, 4], [12, 54, 8]], top = ([a, h, t], k) => [a + t * k * k, -h * k];
@@ -3408,6 +3469,7 @@ const MAP_LAYOUT = (() => {
     if (LAMPS.some(l => Math.abs(wx(l.c, l.r) - X) < 44 && wy(l.c, l.r) - Y < 14 && wy(l.c, l.r) - Y > -84)) continue;
     if (cross.some(q => Math.abs(q[0] - X) < 125 && Y - q[1] > -10 && Y - q[1] < 112)) continue;
     if ([0, 34, 70].some(up => { const m = (Y - up - ORIGIN_Y) / TH2; return Math.abs((u + m) / 2 - GARDEN.c) < 5.2 && Math.abs((m - u) / 2 - GARDEN.r) < 5.2; })) continue;
+    { const m = (Y - ORIGIN_Y) / TH2, a = (u + m) / 2 - GARDEN.c, b = (m - u) / 2 - GARDEN.r; if (a > -7 && a < 4.6 && b > -1 && b < 12) continue; }
     if (Math.abs(X - wx(FIELD.c, FIELD.r)) < 235 && Math.abs(Y - wy(FIELD.c, FIELD.r)) < 170) continue;
     if (Math.abs(X - wx(12.5, 24)) < 80 && Math.abs(Y - 20 - wy(12.5, 24)) < 90) continue;
     const back = Y < MID.y - 560; if (rnd(i, j, "wood") > (back ? 0.92 : 0.74)) continue;
@@ -3415,6 +3477,7 @@ const MAP_LAYOUT = (() => {
     woods.push({ kind: pink ? "tree-2" : k < 0.2 ? "tree-1" : k > 0.93 ? "bush" : "tree-4", c: Math.floor(c), r: Math.floor(r), x: X, y: Y, sc: 1.05 + rnd(i, j, "sz") * 0.3 });
   }
   for (let c = 41; c < 43; c++) blocked.add(c + ",53");
+  for (let c = 36; c < 48; c++) for (let r = 60; r < 63; r++) blocked.add(c + "," + r);      // and the wisteria walks
   for (let c = 37; c < 47; c++) for (let r = 49; r < 53; r++) blocked.add(c + "," + r);      // the pond garden
   return { blocked, woods };
 })();
@@ -3470,7 +3533,7 @@ function settleDecor(items) {
   }
   return [...out, ...starterDecor().filter(d => !used.has(d.c + "," + d.r))];
 }
-const STARTER_VERSION = 11;
+const STARTER_VERSION = 12;
 // The village grew from 42 tiles across to 60, so what you'd placed spreads out with it.
 const spreadDecor = (items) => items.map(d => ({ ...d, c: Math.round((d.c - 20.5) * 1.5 + 29.5), r: Math.round((d.r - 20.5) * 1.5 + 29.5) }));
 
@@ -4071,7 +4134,7 @@ function spotsIn(S, D) {
     if (id === "hall") { yard(id, 1.55, 3.4, "sweep", -1, 0.2, { who: GROWN }); if (lv >= 2) yard(id, 3.2, 2.66, "browse", 0, -1, { col: 3.4, secs: 10 }); if (lv >= 1) for (const a of [2.15, 2.75]) yard(id, a, 4.14, "sit", 0, 1, { secs: 18 }); }
     if (id === "ramen") { if (lv >= 2) for (const a of lv >= 3 ? [-1.04, -0.68] : [-1.04, -0.68, 0.68, 1.04]) yard(id, a, 1.57, "sit", 0, -1, { up: 5, secs: 18 }); else yard(id, -0.95, 2.4, "sweep", 1, 0, { who: GROWN, col: -0.7 }); }
     if (id === "inn") { if (lv >= 3) { const a = 2.67, up = plinthOf(id) + 4; for (const [b, d] of [[-1.0, 1], [0.72, -1]]) yard(id, a, b, "tea", 0, d, { col: a, by: [[a - 0.4, 1.9]], up, secs: 22 }); yard(id, -1.7, 2.9, "sweep", 1, 0, { who: GROWN }); } else yard(id, 0.9, 2.4, "sweep", -1, 0, { who: GROWN }); }
-    if (id === "clinic") { if (lv >= 1) { yard(id, -1.15, 1.27, "water", -0.35, 1, { col: -0.7, by: [[-0.68, 1.27]], who: GROWN }); yard(id, -1.8, 1.27, "kneel", 0, 1, { col: -0.7, by: [[-0.68, 1.27]] }); } else yard(id, 0.9, 2.3, "sweep", -1, 0, { who: GROWN }); }
+    if (id === "clinic") { if (lv >= 2) { yard(id, -1.15, 1.27, "water", -0.35, 1, { col: -0.7, by: [[-0.68, 1.27]], who: GROWN }); yard(id, -1.8, 1.27, "kneel", 0, 1, { col: -0.7, by: [[-0.68, 1.27]] }); } else yard(id, 0.9, 2.3, "sweep", -1, 0, { who: GROWN }); }
     if (id === "dojo") { if (lv >= 3) { yard(id, 1.12, 1.85, "swing", 1, 0, { who: ABLE, up: 8 }); yard(id, 1.95, 1.85, "swing", -1, 0, { who: ABLE, up: 8 }); } else yard(id, -0.72, 2.3, "swing", -1, 0, { who: ABLE }); if (lv >= 4) { const o = { who: ABLE, by: [[5.3, 0.4], [5.0, -2.3]], col: 5.3 }; yard(id, 4.95, -2.3, "swing", -1, -0.4, o); } }
     if (id === "library") {
       const up = 6, col = -1.35, w = [col, 4.05];
@@ -4098,7 +4161,9 @@ function spotsIn(S, D) {
   decorOf(D).forEach(d => plant(d, true)); MAP_LAYOUT.woods.forEach(d => plant(d, false));
   // the pond garden: someone raking the gravel, someone looking out over the water
   { const G = [GARDEN.c, GARDEN.r], up = 9, gl = lvOf("hall"), in_ = [[G[0], G[1] - 5.2], [G[0], G[1] - 3.9, up]], add = (k, a, b, pose, dir, o) => out.push({ key: "g" + k, home: null, mine: true, at: [G[0] + a, G[1] + b], via: in_, node: [42, 48], back: 0, pose, dir, who: ANYONE, up, secs: 18, ...o });
-    if (gl >= 3) add("rake", 0.98, -2.5, "sweep", look(1, 0), { who: GROWN }); if (gl >= 5) add("view", 0, -0.35, "listen", look(0, 1), { secs: 22 }); add("tidy", -0.5, -2.7, "sweep", look(-1, 0), { who: GROWN }); }
+    if (gl >= 4) add("rake", 0.98, -2.5, "sweep", look(1, 0), { who: GROWN }); if (gl >= 3) add("view", 0, -0.35, "listen", look(0, 1), { secs: 22 }); add("tidy", -0.5, -2.7, "sweep", look(-1, 0), { who: GROWN }); }
+  // the wisteria walks: a bench in each, reached from the gap between them
+  if (lvOf("hall") >= 5) for (const [a, dir] of [[2.55, 1], [-2.1, -1]]) { const at = (u, v) => [GARDEN.c + u, GARDEN.r + v]; out.push({ key: "w" + a, home: null, mine: true, at: at(a, 7.08), via: [at(5.0, 1.2), at(5.5, 8.6), at(0, 8.5), at(0, 7.45), at(dir * 0.8, 7.3)], node: [48, 53], back: 0, pose: "sit", dir: look(0, 1), who: ANYONE, up: 0, secs: 24 }); }
   // the fields
   for (const r of [FIELD.r + 0.7, FIELD.r + 1.9]) out.push({ key: "f" + r, home: null, at: [FIELD.c - 2.98, r], via: [[48.6, r]], node: [48, Math.round(r)], back: 0, pose: "hoe", dir: "south-east", who: ABLE, secs: 20 });
   // somewhere to stop and talk: two places facing each other at the side of the road
@@ -4419,6 +4484,12 @@ function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlac
       items.push({ depth: 37, draw: () => drawGate(ctx) });
       // the pond garden: its ground first, then the wall either side of the gate, so people can walk through
       const gl = Math.max(1, S.ledger.hallLv || 0); for (const [n, d] of [[1, 84], [2, 90.8], [3, 91.9], [4, 96.5]]) if (gl > 1 || n % 2) items.push({ depth: d, draw: () => { const e = buildingPic("garden", gl * 10 + n, false), X = wx(GARDEN.c, GARDEN.r), Y = wy(GARDEN.c, GARDEN.r); ctx.drawImage(e.cv, X - e.ox, Y - e.oy, e.w, e.h); } });
+      if (gl >= 5) {                               // and what stands on the far side of the water
+        const X = wx(GARDEN.c, GARDEN.r) - 200, Y = wy(GARDEN.c, GARDEN.r) + 60, mid = GARDEN.c + GARDEN.r;      // (it's drawn off to one side of its picture)
+        if (SKY === "night") items.push({ depth: 83.5, draw: () => { ctx.globalCompositeOperation = "lighter"; for (const a of [-3.7, -1.75, 0, 1.75, 3.7]) lightAt(ctx, wx(GARDEN.c + a, 0) - wx(GARDEN.r + 7.3, 0) + wx(0, 0), wy(GARDEN.c + a, GARDEN.r + 7.3), a ? 74 : 60, a ? 36 : 30, 0.55); ctx.globalCompositeOperation = "source-over"; } });
+        for (const [n, d] of [[55, 83], [56, mid + 4.6], [57, mid + 9.6]]) items.push({ depth: d, draw: () => { const e = buildingPic("garden", n, false); ctx.drawImage(e.cv, X - e.ox, Y - e.oy, e.w, e.h); } });
+        for (const [u, w, k, kind, d] of buildingPic("garden", 55, false).trees || []) items.push({ depth: mid + d, draw: () => { shade(X + u, Y + w, 20 * k); stand(thingPic(kind), X + u, Y + w, k, 0.02); } });
+      }
       { const e = thingPic("mill"), X = wx(MILL.c, MILL.r), Y = wy(MILL.c, MILL.r) - 6; items.push({ depth: MILL.c + MILL.r + 0.4, draw: () => { ctx.drawImage(e.cv, X - e.ox * 1.12, Y - e.oy * 1.12, e.w * 1.12, e.h * 1.12); drawWheel(ctx, T);  } }); }
       // the lampposts, each with a faint cone of light down to the road
       const post = thingPic("street-lamp"), night = SKY === "night";
@@ -7372,7 +7443,7 @@ export default function App() {
         return { ...d, town: { ...d.town, starter: STARTER_VERSION, decor: has ? decorOf(d) : [...decorOf(d), { id: "s-well", kind, c, r, free: true }] } }; });
       return;
     }
-    if (data.town.starter === 9 || data.town.starter === 10) { update(d => ({ ...d, town: { ...d.town, starter: STARTER_VERSION, decor: clearDecor(decorOf(d)) } })); return; }
+    if (data.town.starter === 9 || data.town.starter === 10 || data.town.starter === 11) { update(d => ({ ...d, town: { ...d.town, starter: STARTER_VERSION, decor: clearDecor(decorOf(d)) } })); return; }
     update(d => ({ ...d, town: { ...d.town, starter: STARTER_VERSION,
       decor: settleDecor(spreadDecor(decorOf(d).filter(x => !x.free))) } }));
   }, [data && data.town.starter]);
