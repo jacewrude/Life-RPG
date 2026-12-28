@@ -1798,18 +1798,18 @@ const LOOKS = {
 function crest(x, id, r, col = "#fffaf0") {
   const k = r / 10; x.save(); x.scale(k, k); x.strokeStyle = col; x.fillStyle = col; x.lineWidth = 1.8; x.lineCap = "round"; x.lineJoin = "round"; x.beginPath();
   if (id === "ramen") { x.moveTo(-6, 0); x.lineTo(6, 0); x.arc(0, 0, 6, 0, Math.PI); x.fill(); x.beginPath(); x.moveTo(-1, -2); x.lineTo(4, -7); x.moveTo(2, -2); x.lineTo(6, -6); x.stroke(); }
-  else if (id === "inn") { x.arc(0, 0, 6, 0.6, 4.9); x.quadraticCurveTo(-3, 0, 5, 3.4); x.fill(); }
+  else if (id === "inn") { x.moveTo(-6.4, -7.4); x.quadraticCurveTo(-3.4, -5.6, 0, -5.6); x.quadraticCurveTo(3.4, -5.6, 6.4, -7.4); x.bezierCurveTo(7.6, -2, 7.4, 6.8, 0, 6.8); x.bezierCurveTo(-7.4, 6.8, -7.6, -2, -6.4, -7.4); x.moveTo(-0.7, -1.2); x.arc(-3, -1.2, 2.3, 0, 7); x.moveTo(5.3, -1.2); x.arc(3, -1.2, 2.3, 0, 7); x.moveTo(-1.1, 1.6); x.lineTo(1.1, 1.6); x.lineTo(0, 4); x.closePath(); x.fill("evenodd"); for (const u of [-3, 3]) { x.beginPath(); x.arc(u, -1.2, 1.1, 0, 7); x.fill(); } }
   else if (id === "clinic") { x.fillRect(-2, -6, 4, 12); x.fillRect(-6, -2, 12, 4); }
   else if (id === "dojo") { x.moveTo(-5.5, 5); x.lineTo(5.5, -6); x.moveTo(5.5, 5); x.lineTo(-5.5, -6); x.moveTo(-5.6, 1.6); x.lineTo(-1.8, 5.2); x.moveTo(5.6, 1.6); x.lineTo(1.8, 5.2); x.stroke(); }
-  else if (id === "library") { x.moveTo(0, -4); x.quadraticCurveTo(-4, -6, -7, -4); x.lineTo(-7, 4); x.quadraticCurveTo(-4, 2, 0, 5); x.quadraticCurveTo(4, 2, 7, 4); x.lineTo(7, -4); x.quadraticCurveTo(4, -6, 0, -4); x.lineTo(0, 5); x.stroke(); }
-  else if (id === "bath") { for (const d of [-4, 0, 4]) { x.moveTo(d, 1); x.bezierCurveTo(d - 3, -2, d + 3, -4, d, -7); } x.moveTo(-6, 3); x.quadraticCurveTo(0, 9, 6, 3); x.stroke(); }
-  else { for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, q = i % 2 ? 2.8 : 6.8; x.lineTo(Math.cos(a) * q, Math.sin(a) * q); } x.closePath(); x.fill(); }
+  else if (id === "library") { x.lineWidth = 0.9; x.arc(0, 0.2, 5, 1.5708 - 2.3, 1.5708 + 2.3); x.stroke(); for (const s of [-1, 1]) for (let i = 0; i < 4; i++) for (const d of [-1, 1]) { const a = 1.5708 + s * (0.42 + i * 0.6); x.save(); x.translate(Math.cos(a) * 5, 0.2 + Math.sin(a) * 5); x.rotate(a + s * 1.5708 - s * d * 0.72); x.beginPath(); x.moveTo(0, 0); x.quadraticCurveTo(1.7, -1.5, 3.7, 0); x.quadraticCurveTo(1.7, 1.5, 0, 0); x.fill(); x.restore(); } }
+  else if (id === "bath") { const leaf = (a, h, w) => { x.save(); x.translate(0, 5); x.rotate(a); x.beginPath(); x.moveTo(0, 0); x.bezierCurveTo(-w, -h * 0.35, -w * 0.8, -h * 0.8, 0, -h); x.bezierCurveTo(w * 0.8, -h * 0.8, w, -h * 0.35, 0, 0); x.fill(); x.restore(); }; for (const a of [-1.22, -0.62, 0, 0.62, 1.22]) leaf(a, a ? 10 - Math.abs(a) * 1.6 : 12, 2.7) }
+  else { x.arc(0, 0, 6.4, 0, 7); x.stroke(); x.beginPath(); x.moveTo(0, -4); x.lineTo(0, 0); x.lineTo(3, 1.8); x.stroke(); }
   x.restore();
 }
 
 const FRONT = 0.95;                 // where the front walls stand, in tiles from the lot's middle
 const PLINTH = { hall: 16, ramen: 5, inn: 8, clinic: 8, dojo: 10, library: 9, bath: 7 };
-const plinthOf = (id, lv) => lv < 2 ? (id === "hall" ? 11 : 6) : PLINTH[id] + (id === "hall" ? (lv - 2) * 4 : lv >= 4 ? 3 : 0);
+const plinthOf = (id, lv) => lv < 2 ? (id === "hall" ? 11 : 6) : PLINTH[id] + (id === "hall" ? (lv - 2) * 2 : lv >= 4 ? 3 : 0);
 
 // How far a flight of steps reaches, for a floor that high (in tiles).
 const stairRun = (h) => Math.ceil(h / 5.5) * 0.19;
@@ -1962,65 +1962,74 @@ function drawBuilding(x, id, lv, flip) {
   });
   // bedding folded over a railing
   // The great signs, drawn by the same hand as the giant ramen bowl: one plain
-  // rounded object, soft shading from left to right, a few details. r = half its width.
+  // chunky object, a few details. r = half its width. They stand in line with the
+  // front wall: across is along the wall, and "back" goes in toward it.
   const side = (X, r, a, b, c) => { const g = x.createLinearGradient(X - r, 0, X + r, 0); g.addColorStop(0, a); g.addColorStop(0.5, b); g.addColorStop(1, c); return g; };
+  const trace = (p) => { x.beginPath(); p.forEach((q, i) => i ? x.lineTo(...q) : x.moveTo(...q)); x.closePath(); };
   const shape = (fill, fn) => { x.beginPath(); fn(); x.closePath(); x.fillStyle = fill; x.fill(); };
-  // flat-faced ones stand in line with the front wall, square on their platform
-  const TURNED = { hall: 0.62, clinic: 0.5, dojo: 0.74, library: 0.78 };
+  // corners taken off, so nothing looks cut from paper
+  const soft = (p, k) => p.flatMap((q, i) => { const a = p[(i + p.length - 1) % p.length], b = p[(i + 1) % p.length], to = (o) => { const l = Math.hypot(o[0] - q[0], o[1] - q[1]), f = Math.min(k, l * 0.45) / l; return [q[0] + (o[0] - q[0]) * f, q[1] + (o[1] - q[1]) * f]; }, A = to(a), B = to(b); return [0, 0.25, 0.5, 0.75, 1].map(t => [0, 1].map(d => A[d] * (1 - t) ** 2 + q[d] * 2 * t * (1 - t) + B[d] * t * t)); });
+  // an outline with real thickness: every edge you could see gets its own face, tops lighter than sides
+  const solid = (p, deep, front, top, dark, from = 0) => {
+    const at = (q, d) => [q[0] + d * sx, q[1] - d], area = p.reduce((s, q, i) => { const n = p[(i + 1) % p.length]; return s + q[0] * n[1] - n[0] * q[1]; }, 0), w = area > 0 ? 1 : -1, faces = [];
+    p.forEach((a, i) => { const b = p[(i + 1) % p.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = (b[1] - a[1]) / l * w, ny = -(b[0] - a[0]) / l * w; if (nx * sx - ny > 0.001) faces.push({ a, b, k: (a[0] + b[0]) / 2 * sx - (a[1] + b[1]) / 2, up: Math.max(0, Math.min(1, 0.5 - ny * 0.75 - nx * sx * 0.45)) }); });
+    faces.sort((a, b) => a.k - b.k).forEach(({ a, b, up }) => { trace([at(a, from), at(b, from), at(b, from + deep), at(a, from + deep)]); x.fillStyle = x.strokeStyle = mixHex(dark, top, up); x.lineWidth = 0.5; x.fill(); x.stroke(); });
+    trace(p.map(q => at(q, from))); x.fillStyle = front; x.fill();
+  };
+  const STAGE = { clinic: 0.56, dojo: 0.74, library: 0.8, inn: 0.72, bath: 0.8 };
   const grand = (b, z) => {
-    const r = lv >= 5 ? 25 : 20, hw = TURNED[id] ? TURNED[id] * r / 25 : 0.3 + (lv - 2) * 0.06; box(-hw, b - 0.3, hw, b + 0.16, z - 5, z, darker(L.trim, 0.05), lighter(L.trim, 0.14));
-    let up = 0; if (id === "library") for (const [w, c] of [[0.68, "#a9473a"], [0.62, "#4d7d68"]]) {      // the two closed books, lying flat
-      const q = w * r / 25, h = r * 0.29, z0 = z + up; box(-q, b - 0.24, q, b + 0.1, z0, z0 + h * 0.2, c); box(-q + 0.05, b - 0.22, q - 0.03, b + 0.075, z0 + h * 0.2, z0 + h * 0.8, "#e9dfca"); line([P(-q + 0.05, b + 0.075, z0 + h * 0.5), P(q - 0.03, b + 0.075, z0 + h * 0.5), P(q - 0.03, b - 0.22, z0 + h * 0.5)], "rgba(150,126,92,0.5)", 0.7); box(-q, b - 0.24, q, b + 0.1, z0 + h * 0.8, z0 + h, c); up += h;
-    }
-    const [X, Y] = P(0, TURNED[id] ? b + 0.04 : b - 0.02, z + (up || 1)); x.save(); x.translate(X, Y); x.scale(sx, 1); if (TURNED[id]) x.transform(1, 0.5 * sx, 0, 1, 0, 0); x.lineCap = "round"; x.lineJoin = "round"; SIGN[id](r); x.restore(); if (keep_) keep_.push([X * sx, Y - r * 0.85, r, { clinic: "150,240,190", bath: "140,226,232", inn: "110,70,30" }[id] || "255,196,116", "sign"]); return [X, Y, r];
+    const r = [0, 0, 0, 18, 21, 25][lv], k = r / 25, hw = STAGE[id] * k; box(-hw, b - 0.4, hw, b + 0.24, z - 5, z, darker(L.trim, 0.05), lighter(L.trim, 0.14));
+    const [X, Y] = P(0, b + 0.1, z), upright = id === "bath" || id === "inn"; x.save(); x.translate(X, Y); x.scale(sx, 1); if (!upright) x.transform(1, 0.5 * sx, 0, 1, 0, 0); x.lineCap = "round"; x.lineJoin = "round"; const lights = SIGN[id](r); x.restore();
+    if (keep_) for (const [u, v, q, c] of lights || [[0, -r * 0.85, r, id === "clinic" ? "150,240,190" : "255,196,116"]]) keep_.push([X * sx + u, Y + v, q, c, "sign"]);
   };
   const SIGN = {
-    // thick: the same outline repeated going back toward the wall, so you see its side and top
-    hall(r) {                                              // a gold star
-      const cy = -r * 0.9, pts = (dx, dy) => Array.from({ length: 10 }, (_, i) => { const a = -Math.PI / 2 + i * Math.PI / 5, q = r * (i % 2 ? 0.47 : 1.04); return [Math.cos(a) * q + dx, cy + Math.sin(a) * q + dy]; }), path = (p) => { x.beginPath(); p.forEach((q, i) => i ? x.lineTo(...q) : x.moveTo(...q)); x.closePath(); };
-      x.lineWidth = r * 0.14; for (let d = 8; d > 0; d--) { path(pts(d * r * 0.035 * sx, -d * r * 0.035)); x.fillStyle = x.strokeStyle = d > 6 ? "#a87a30" : "#8f6425"; x.fill(); x.stroke(); }
-      const p = pts(0, 0); path(p); x.fillStyle = x.strokeStyle = "#e3b04a"; x.fill(); x.stroke();
-      for (let i = 0; i < 10; i++) { const a = p[i], b = p[(i + 1) % 10]; shape(["#f4d083", "#c99038", "#e0aa45", "#b98232", "#d79f3e", "#c08a36", "#dba642", "#ecc26a", "#e5b452", "#f9d684"][i], () => { x.moveTo(0, cy); x.lineTo(...a); x.lineTo(...b); }); }
+    library(r) {                                           // a gold laurel wreath, tied with a red ribbon
+      const cy = -1.04, q = 0.98, dot = (u, v) => [u * r, v * r], leaf = (c, p) => { const m = (i) => [(p[i % 4][0] + p[(i + 1) % 4][0]) / 2, (p[i % 4][1] + p[(i + 1) % 4][1]) / 2], n = Math.min(...p.map(e => e[1])) * r, g = x.createLinearGradient(-0.1 * r, n, 0.1 * r, 0.04 * r); g.addColorStop(0, lighter(c, 0.22)); g.addColorStop(0.45, c); g.addColorStop(1, darker(c, 0.3)); x.beginPath(); x.moveTo(...dot(...m(3))); for (let i = 0; i < 4; i++) x.quadraticCurveTo(...dot(...p[i]), ...dot(...m(i))); x.closePath(); x.fillStyle = g; x.fill(); };
+      x.translate(0, -0.02 * r);
+      for (const s of [-1, 1]) {
+        line(Array.from({ length: 21 }, (_, i) => { const a = 1.5708 + s * (i / 20) * 2.6; return dot(Math.cos(a) * q, cy + Math.sin(a) * q); }), "#7d6a2c", r * 0.06);
+        for (let i = 1; i < 11; i++) { const a = 1.5708 + s * (i / 10.6) * 2.6; for (const d of [-1, 1]) { x.save(); x.translate(Math.cos(a) * q * r, (cy + Math.sin(a) * q) * r); x.rotate(a + s * 1.5708 + 1.5708 + d * 0.6); leaf(d > 0 ? "#d9b04c" : "#a8842c", [[0, 0.04], [-0.1, -0.12], [0, -0.34], [0.1, -0.12]]); x.restore(); } }
+      }
+      for (const d of [-1, 1]) { trace([dot(0, cy + 0.94), dot(d * 0.34, cy + 1.02), dot(d * 0.24, cy + 0.88)]); x.fillStyle = "#b53a2c"; x.fill(); } oval(0, (cy + 0.95) * r, r * 0.09, r * 0.08, "#c9432f"); oval(-r * 0.03, (cy + 0.93) * r, r * 0.035, r * 0.03, "#ee8468");
+      return Array.from({ length: 9 }, (_, i) => { const a = -0.6 + i * 0.54, u = Math.cos(a) * q * r; return [u, (cy + Math.sin(a) * q) * r + 0.5 * sx * u, 0.15 * r, "255,206,110"]; });
     },
-    library(r) {                                           // an open book, square on two closed ones
-      const y = -r * 0.13, page = (s, k) => { x.moveTo(0, y + k); x.bezierCurveTo(s * r * 0.28, y - r * 0.2 + k, s * r * 0.7, y - r * 0.2 + k, s * r * 0.98, y - r * 0.08 + k); x.lineTo(s * r * 0.98, y - r * 0.98 + k); x.bezierCurveTo(s * r * 0.7, y - r * 1.1 + k, s * r * 0.28, y - r * 1.1 + k, 0, y - r * 0.9 + k); };
-      for (let d = 5; d > 0; d--) shape("#2a3c6a", () => { const u = d * r * 0.03 * sx, v = -d * r * 0.03; x.moveTo(-r * 1.07 + u, y + r * 0.06 + v); x.lineTo(u, y + r * 0.14 + v); x.lineTo(r * 1.07 + u, y + r * 0.06 + v); x.lineTo(r * 1.07 + u, y - r * 0.94 + v); x.lineTo(u, y - r * 0.85 + v); x.lineTo(-r * 1.07 + u, y - r * 0.94 + v); });
-      for (const s of [-1, 1]) { shape("#39508a", () => { x.moveTo(0, y + r * 0.14); x.lineTo(s * r * 1.07, y + r * 0.06); x.lineTo(s * r * 1.07, y - r * 0.94); x.lineTo(0, y - r * 0.85); }); shape("#cdbf9f", () => page(s, r * 0.07)); shape(s < 0 ? "#f6ead2" : "#eadec3", () => page(s, 0)); for (let i = 0; i < 4; i++) { const v = y - r * (0.84 - i * 0.18); x.beginPath(); x.moveTo(s * r * 0.17, v - r * 0.05); x.quadraticCurveTo(s * r * 0.5, v - r * 0.15, s * r * (i === 3 ? 0.6 : 0.82), v - r * 0.09); x.strokeStyle = "rgba(110,88,66,0.6)"; x.lineWidth = r * 0.05; x.stroke(); } }
-      line([[0, y - r * 0.88], [0, y]], "rgba(120,96,70,0.6)", r * 0.05);
+    bath(r) {                                              // a pink lotus, open on its leaf
+      x.translate(5 * sx, -2.6); oval(0, 0, r * 1.05, r * 0.52, "#3f7d56"); oval(0, -r * 0.04, r, r * 0.5, "#5b9c69"); line([[0, -r * 0.04], [r * 0.9, r * 0.12]], "#4a8a5a", 1.4);
+      const petal = (a, h, w, c, y) => { x.save(); x.translate(0, y * r); x.rotate(a); const g = x.createLinearGradient(0, 0, 0, -h * r); g.addColorStop(0, lighter(c, 0.45)); g.addColorStop(0.5, c); g.addColorStop(1, darker(c, 0.14)); shape(g, () => { x.moveTo(0, 0); x.bezierCurveTo(-w * r, -h * 0.35 * r, -w * 0.8 * r, -h * 0.8 * r, 0, -h * r); x.bezierCurveTo(w * 0.8 * r, -h * 0.8 * r, w * r, -h * 0.35 * r, 0, 0); }); x.strokeStyle = darker(c, 0.2); x.lineWidth = 0.7; x.stroke(); x.restore(); };
+      for (const a of [-1.3, 1.3, -1.0, 1.0]) petal(a, 1.05, 0.34, "#d987a2", -0.18); for (const a of [-0.55, 0.55, 0]) petal(a, 1.5, 0.36, "#e39ab2", -0.2); for (const a of [-0.85, 0.85]) petal(a, 1.18, 0.36, "#e9abc0", -0.14); for (const a of [-0.36, 0.36]) petal(a, 1.2, 0.34, "#efb9cb", -0.12); petal(0, 1.02, 0.34, "#f6cbd9", -0.08); for (const a of [-1.15, 1.15]) petal(a, 0.8, 0.28, "#f3c2d1", -0.04);
+      return [[5, -2.6 - r * 0.62, r * 0.6, "255,176,190"]];
+    },
+    inn(r) {                                               // an owl on the ledge: asleep by day, wide awake at night
+      const C = "#a87850", D = "#7d5338", F = "#f5ead2", O = "#e0a23c", night = SKY === "night", E = [[-0.08, 0.27], [0.44, 0.24]], ev = -1.34, eh = 0.28, by = -0.13;
+      const bz = (c, p) => shape(c, () => { x.moveTo(p[0] * r, p[1] * r); for (let i = 2; i < p.length; i += 6) x.bezierCurveTo(...p.slice(i, i + 6).map(v => v * r)); }), el = (c, u, v, a, e) => oval(u * r, v * r, a * r, e * r, c), curve = (c, w, a, m, e) => { x.beginPath(); x.moveTo(a[0] * r, a[1] * r); x.quadraticCurveTo(m[0] * r, m[1] * r, e[0] * r, e[1] * r); x.strokeStyle = c; x.lineWidth = w * r; x.stroke(); };
+      const fur = (h) => { const g = x.createLinearGradient(-0.6 * r, -h * r, 0.6 * r, 0); g.addColorStop(0, lighter(C, 0.16)); g.addColorStop(0.5, C); g.addColorStop(1, darker(C, 0.18)); return g; };
+      x.translate(3 * sx, by * r); x.save(); x.transform(1, 0.5 * sx, 0, 1, 0, 0); oval(0, r * 0.06, r * 0.62, r * 0.17, "rgba(24,14,12,0.34)"); x.restore();
+      bz(D, [-0.3, -0.5, -0.6, -0.1, -0.62, 0.1, -0.5, 0.18, -0.3, 0.16, -0.1, -0.1, 0, -0.4, -0.1, -0.5, -0.2, -0.5, -0.3, -0.5]);
+      for (const u of [-0.06, 0.26]) for (const d of [-0.09, 0, 0.09]) line([[(u + d * 0.5) * r, -0.06 * r], [(u + d) * r, (0.1 + (u + d - 0.1) * 0.35 * sx + (d ? 0 : 0.03)) * r]], O, r * 0.1);
+      bz(fur(1.3), [0.1, -1.1, 0.5, -1.0, 0.64, -0.7, 0.6, -0.42, 0.56, -0.1, 0.34, 0.06, 0.06, 0.04, -0.34, 0.02, -0.7, -0.16, -0.7, -0.56, -0.7, -0.86, -0.4, -1.1, 0.1, -1.1]); el(F, 0.2, -0.46, 0.36, 0.44);
+      [-0.52, -0.36, -0.2].forEach((v, j) => { const n = j % 2 ? 2 : 3; for (let i = 0; i < n; i++) { const u = 0.2 + (i - (n - 1) / 2) * 0.2; curve("#c39a6c", 0.05, [u - 0.06, v - 0.03], [u, v + 0.05], [u + 0.06, v - 0.03]); } });
+      bz(D, [-0.56, -0.94, -0.2, -0.86, -0.12, -0.5, -0.36, -0.08, -0.5, 0.12, -0.66, 0.1, -0.68, -0.08, -0.8, -0.4, -0.78, -0.78, -0.56, -0.94]);
+      oval(0.06 * r, -1.32 * r, 0.66 * r, 0.56 * r, fur(1.9)); bz(F, [0.2, -1.6, 0.36, -1.8, 0.68, -1.7, 0.68, -1.34, 0.68, -1.06, 0.42, -0.92, 0.2, -0.84, -0.06, -0.92, -0.38, -1.04, -0.38, -1.34, -0.38, -1.7, 0.04, -1.8, 0.2, -1.6]);
+      for (const [u, q] of E) { if (night) { el("#5c3a20", u + 0.02, ev, q * 0.8, eh * 0.8); el("#ffe2a0", u + 0.02, ev, q * 0.69, eh * 0.69); el("#1c1418", u + 0.04, ev, q * 0.36, eh * 0.38); el("#ffffff", u - 0.02, ev - 0.05, 0.035, 0.035); } else curve("#4a3024", 0.07, [u - q * 0.52, ev], [u + 0.02, ev + eh * 0.56], [u + q * 0.58, ev]); }
+      const k = 0.19, m = ev; bz(O, [k - 0.09, m + 0.06, k - 0.06, m, k + 0.06, m, k + 0.1, m + 0.06, k + 0.08, m + 0.18, k + 0.05, m + 0.26, k + 0.02, m + 0.3, k - 0.03, m + 0.24, k - 0.08, m + 0.16, k - 0.09, m + 0.06]);
+      return E.map(([u]) => [3 * sx + u * r, (by + ev) * r, 0.26 * r, "255,206,110"]);
     },
     clinic(r) {                                            // a thick green cross
-      const cy = -r * 0.92, w = r * 0.3, l = r * 0.84, cross = (dx, dy, k, c) => { const a = w - k, b = l - k; x.beginPath(); [[-a, -b], [a, -b], [a, -a], [b, -a], [b, a], [a, a], [a, b], [-a, b], [-a, a], [-b, a], [-b, -a], [-a, -a]].forEach(([u, v], i) => i ? x.lineTo(u + dx, cy + v + dy) : x.moveTo(u + dx, cy + v + dy)); x.closePath(); x.fillStyle = x.strokeStyle = c; x.lineWidth = r * 0.16; x.fill(); x.stroke(); };
-      for (let d = 8; d > 0; d--) cross(d * r * 0.038 * sx, -d * r * 0.038, 0, "#2b6348");
-      cross(0, 0, 0, "#f3ead6"); cross(0, 0, r * 0.1, side(0, l, "#72c79b", "#4fa97c", "#36805c"));
-      line([[-w + r * 0.12, cy - l + r * 0.13], [-w + r * 0.12, cy - w * 0.9]], "rgba(226,255,238,0.5)", r * 0.06); line([[-l + r * 0.14, cy - w + r * 0.12], [-w * 1.1, cy - w + r * 0.12]], "rgba(226,255,238,0.5)", r * 0.06);
+      const cy = -r * 0.92, cross = (w, l) => [[-w, -l], [w, -l], [w, -w], [l, -w], [l, w], [w, w], [w, l], [-w, l], [-w, w], [-l, w], [-l, -w], [-w, -w]].map(([u, v]) => [u * r, cy + v * r]);
+      solid(soft(cross(0.37, 0.92), r * 0.1), r * 0.52, "#f3ead6", "#63b48d", "#2a6148"); trace(soft(cross(0.27, 0.82), r * 0.07)); x.fillStyle = side(0, r * 0.85, "#72c79b", "#4fa97c", "#36805c"); x.fill();
+      line([[-r * 0.17, cy - r * 0.7], [-r * 0.17, cy - r * 0.3]], "rgba(226,255,238,0.5)", r * 0.06); line([[-r * 0.7, cy - r * 0.17], [-r * 0.36, cy - r * 0.17]], "rgba(226,255,238,0.5)", r * 0.06);
     },
-    dojo(r) {                                              // two crossed swords
-      for (const s of [1, -1]) {
-        const L = r * 1.28, w = r * 0.12, back = s > 0 ? 0.1 : 0;      // one lies just behind the other
-        for (let d = 4; d > 0; d--) { x.save(); x.translate((back + d * 0.03) * r * sx, -r * 0.98 - (back + d * 0.03) * r); x.rotate(s * 0.55); shape("#59606c", () => { x.moveTo(-w, r * 0.5); x.lineTo(-w, -L + r * 0.2); x.quadraticCurveTo(-w * 0.6, -L, w, -L - r * 0.06); x.lineTo(w, r * 0.5); }); shape("#6e251c", () => { x.moveTo(-w * 1.15, r * 0.52); x.lineTo(w * 1.15, r * 0.52); x.lineTo(w * 1.15, r * 1.1); x.lineTo(-w * 1.15, r * 1.1); }); shape("#8f6425", () => { x.ellipse(0, r * 0.51, r * 0.28, r * 0.085, 0, 0, 7); }); x.restore(); }
-        x.save(); x.translate(back * r * sx, -r * 0.98 - back * r); x.rotate(s * 0.55);
-        const blade = (dx, c) => shape(c, () => { x.moveTo(-w + dx, r * 0.5); x.lineTo(-w + dx, -L + r * 0.2); x.quadraticCurveTo(-w * 0.6 + dx, -L, w + dx, -L - r * 0.06); x.lineTo(w + dx, r * 0.5); });
-        blade(0, "#e3e6e6"); shape("#a6aeb6", () => { x.moveTo(w * 0.1, r * 0.5); x.lineTo(w * 0.1, -L + r * 0.05); x.lineTo(w, -L - r * 0.06); x.lineTo(w, r * 0.5); });
-        shape(side(0, w * 1.5, "#c9503d", "#a83e2e", "#6e251c"), () => { x.moveTo(-w * 1.15, r * 0.52); x.lineTo(w * 1.15, r * 0.52); x.lineTo(w * 1.15, r * 1.1); x.lineTo(-w * 1.15, r * 1.1); }); for (let i = 0; i < 4; i++) { const v = r * (0.68 + i * 0.12); line([[-w, v], [0, v - r * 0.05], [w, v]], "#f0dcb4", r * 0.045); }
-        shape("#e6b64e", () => { x.ellipse(0, r * 0.51, r * 0.28, r * 0.085, 0, 0, 7); }); shape("#e6b64e", () => { x.ellipse(0, r * 1.11, w * 1.35, r * 0.075, 0, 0, 7); });
-        x.restore();
+    dojo(r) {                                              // two crossed swords, one just behind the other
+      r *= 1.12; for (const [s, o] of [[1, 0.24], [-1, 0]]) {
+        const T = 0.6, c = Math.cos(s * T), n = Math.sin(s * T), tr = (p, d = 0) => p.map(([u, v]) => [(u * c - v * n) * r + d * r * sx, (-0.93 + u * n + v * c) * r - d * r]), bar = (w, a, b) => tr([[-w, a], [w, a], [w, b], [-w, b]]), w = 0.125, z = o + 0.05;
+        solid(soft(bar(0.12, 0.42, 1.08), r * 0.05), r * 0.16, "#b04634", "#cf5a47", "#64201a", (o + 0.03) * r); for (let i = 0; i < 4; i++) { const v = 0.6 + i * 0.13; line(tr([[-0.1, v], [0, v - 0.06], [0.1, v]], o + 0.03), "#f0dcb4", r * 0.045); }
+        solid(soft(bar(0.145, 1.02, 1.12), r * 0.04), r * 0.2, "#e6b64e", "#f2cd76", "#8f6425", (o + 0.01) * r);
+        solid(tr([[-w, 0.4], [-w, -1.12], [-w * 0.4, -1.32], [w, -1.5], [w, 0.4]]), r * 0.12, "#eceeec", "#f7f8f5", "#5b626e", z * r);
+        trace(tr([[w * 0.15, 0.4], [w * 0.15, -1.4], [w, -1.5], [w, 0.4]], z)); x.fillStyle = "#b4bbc2"; x.fill();
+        const ring = Array.from({ length: 18 }, (_, i) => [Math.cos(i / 18 * 6.283) * 0.27, 0.4 + Math.sin(i / 18 * 6.283) * 0.065]); solid(tr(ring), r * 0.2, "#e6b64e", "#f2cd76", "#8f6425", (o + 0.01) * r);
       }
     },
-    bath(r) {                                              // warm water with three curls of steam
-      const curl = (X0, k, c, w, dx = 0, dy = 0) => { x.beginPath(); x.moveTo(X0 + dx, -r * 0.62 + dy); x.bezierCurveTo(X0 - r * 0.34 + dx, -r * (0.62 + 0.36 * k) + dy, X0 + r * 0.34 + dx, -r * (0.62 + 0.66 * k) + dy, X0 + dx, -r * (0.62 + k) + dy); x.strokeStyle = c; x.lineWidth = w; x.stroke(); };
-      for (const [q, k] of [[-0.46, 0.92], [0, 1.2], [0.46, 0.92]]) { for (let d = 5; d > 0; d--) curl(q * r, k, "#2f7680", r * 0.2, d * r * 0.03, -d * r * 0.014); curl(q * r, k, "#bfe4de", r * 0.2); curl(q * r, k, "#e9f7f1", r * 0.07, -r * 0.035); }
-      const dish = () => { x.moveTo(-r * 0.98, -r * 0.56); x.bezierCurveTo(-r * 0.86, -r * 0.02, -r * 0.42, r * 0.1, 0, r * 0.1); x.bezierCurveTo(r * 0.42, r * 0.1, r * 0.86, -r * 0.02, r * 0.98, -r * 0.56); x.quadraticCurveTo(0, -r * 0.12, -r * 0.98, -r * 0.56); };
-      const back = () => { x.ellipse(0, -r * 0.56, r * 0.98, r * 0.24, 0, 0, 7); };
-      x.save(); x.beginPath(); x.rect(-r * 2, -r * 0.6, r * 4, r); x.clip(); shape("#2f7680", back); x.restore(); shape("#7cc6c4", () => { x.ellipse(0, -r * 0.52, r * 0.84, r * 0.17, 0, 0, 7); });
-      for (const [q, k] of [[-0.46, 0.92], [0, 1.2], [0.46, 0.92]]) oval(q * r, -r * 0.58, r * 0.11, r * 0.06, "#e9f7f1");
-      shape(side(0, r, "#5fb3b8", "#3f8f98", "#286069"), dish); x.beginPath(); x.moveTo(-r * 0.96, -r * 0.55); x.quadraticCurveTo(0, -r * 0.11, r * 0.96, -r * 0.55); x.strokeStyle = "#a5dcd6"; x.lineWidth = r * 0.07; x.stroke();
-    },
-    inn(r) {                                               // a moon resting on a pillow
-      const p = (k, c, dy) => shape(c, () => { x.moveTo(-r * 0.94 * k, -r * 0.3 + dy); x.quadraticCurveTo(0, -r * 0.62 * k + dy, r * 0.94 * k, -r * 0.3 + dy); x.quadraticCurveTo(r * 1.06 * k, -r * 0.06 + dy, r * 0.92 * k, r * 0.08 + dy); x.quadraticCurveTo(0, r * 0.4 * k + dy, -r * 0.92 * k, r * 0.08 + dy); x.quadraticCurveTo(-r * 1.06 * k, -r * 0.06 + dy, -r * 0.94 * k, -r * 0.3 + dy); });
-      p(1, "#3c5078", 0); p(0.95, "#5b76a8", -r * 0.05); oval(-r * 0.1, -r * 0.24, r * 0.58, r * 0.12, "#7d97c4"); for (const s of [-1, 1]) oval(s * r * 0.96, -r * 0.1, r * 0.09, r * 0.09, "#d9a838");
-      const R = r * 0.78, cy = -r * 1.0, moon = (k, dx, c) => shape(c, () => { x.arc(dx, cy, R * k, 0.55, 4.95); x.bezierCurveTo(dx - R * 0.42 * k, cy - R * 0.5 * k, dx - R * 0.34 * k, cy + R * 0.52 * k, dx + R * 0.853 * k, cy + R * 0.523 * k); });
-      moon(1.04, r * 0.07, "#b98a4a"); moon(1, 0, "#ffe2a0"); x.save(); x.beginPath(); x.arc(0, cy, R, 0.55, 4.95); x.bezierCurveTo(-R * 0.42, cy - R * 0.5, -R * 0.34, cy + R * 0.52, R * 0.853, cy + R * 0.523); x.clip(); x.beginPath(); x.arc(R * 0.16, cy - R * 0.13, R * 0.98, 1.2, 4.3); x.arc(R * 0.42, cy - R * 0.22, R * 1.02, 4.1, 1.4, true); x.fillStyle = "#e0c58a"; x.fill(); for (const [a, b, q] of [[-0.68, -0.2, 0.1], [-0.6, 0.28, 0.075], [-0.36, 0.66, 0.09]]) oval(a * R, cy + b * R, q * R, q * R, "#e0c58a"); x.restore();
-    },
+
   };
   const lampCol = id === "ramen" ? "#dc4532" : "#f2c25a";
   const shadow = (x0, y0, x1, y1) => { x.beginPath(); [P(x0 - 0.3, y0), P(x1 + 0.75, y0 + 0.2), P(x1 + 0.75, y1 + 0.5), P(x0 - 0.2, y1 + 0.42)].forEach((q, i) => i ? x.lineTo(...q) : x.moveTo(...q)); x.closePath(); x.fillStyle = "rgba(38,48,24,0.22)"; x.fill(); };
@@ -2030,10 +2039,10 @@ function drawBuilding(x, id, lv, flip) {
 
   if (lv < 2) {
     // ── LEVELS 0 AND 1: THE SAME BUILDING ── first derelict, then put right
-    const W = { hall: 1.24, ramen: 1.28, inn: 1.38, clinic: 1.14, dojo: 1.42, library: 1.0, bath: 1.14 }[id], D = { hall: 2.1, ramen: 1.8, inn: 1.65, clinic: 1.9, dojo: 1.65, library: 1.95, bath: 1.75 }[id], B = F - D;
+    const W = { hall: 1.24, ramen: 1.28, inn: 1.38, clinic: 1.14, dojo: 1.42, library: 1.0, bath: 1.14 }[id], D = { hall: 1.7, ramen: 1.8, inn: 1.65, clinic: 1.9, dojo: 1.65, library: 1.95, bath: 1.75 }[id], B = F - D;
     const g = { ramen: "x", bath: "x", clinic: "y", library: "y" }[id], fy = g === "y" ? "x" : "y", age = (c, k0, k1, to) => mixHex(c, to, old ? k0 : k1);
     shadow(-W, B, W, F);
-    const o = block({ x0: -W, x1: W, y0: B, y1: F, door: true, wall: age(L.wall, 0.5, 0.06, "#8d846c"), trim: age(L.trim, 0.45, 0, "#5e5445"), roof: age(L.roof, 0.36, 0.1, "#6f675a"), gable: g, pitch: { hall: 38, ramen: 29, inn: 32, clinic: 40, dojo: 42, library: 43, bath: 34 }[id], over: id === "dojo" ? 0.38 : 0.3, tall: 41, after: old ? (k, z, z1) => {
+    const o = block({ x0: -W, x1: W, y0: B, y1: F, door: true, wall: age(L.wall, 0.5, 0.06, "#8d846c"), trim: age(L.trim, 0.45, 0, "#5e5445"), roof: age(L.roof, 0.36, 0.1, "#6f675a"), gable: g, pitch: { hall: 34, ramen: 29, inn: 32, clinic: 40, dojo: 42, library: 43, bath: 34 }[id], over: id === "dojo" ? 0.38 : 0.3, tall: 41, after: old ? (k, z, z1) => {
       // stains, and boards nailed squarely across each window
       mould(on("y", F, -W, W, z, z1), 3); mould(on("x", W, B, F, z, z1), 3);
       for (const s of [-1, 1]) { const c = (s * 0.44 + s * W) / 2 + s * 0.03, h = Math.min(0.8, W - 0.44 - 0.24) / 2 + 0.075; plank("y", F, c - h, c + h, z + 13, z + 13); plank("y", F, c - h, c + h, s < 0 ? z + 25 : z + 22, s < 0 ? z + 22 : z + 25); }
@@ -2124,12 +2133,29 @@ function drawBuilding(x, id, lv, flip) {
     for (const q of [0, h * 0.5, h]) bar([P(x0, y1, q), P(x1, y1, q), P(x1, y0, q)], q ? 1.3 : 2.6); bar([P(cx, y0, top), P(cx, y1, top)], 2.4); bar([P(x0, y1, h), P(cx, y1, top)], 2);
     if (x.lights) x.lights.push([P(cx, (y0 + y1) / 2, h * 0.7)[0] * sx, P(cx, (y0 + y1) / 2, h * 0.7)[1], 7, "#f2c25a", "still"]);
   }
-  function dome(a, b, z, r) {                            // the observatory
-    const [X, Y] = P(a, b, z); x.fillStyle = "#cfc6b4"; x.beginPath(); x.ellipse(X, Y, r * 1.05, r * 0.52, 0, 0, Math.PI); x.lineTo(X - r * 1.05, Y - 9); x.ellipse(X, Y - 9, r * 1.05, r * 0.52, 0, Math.PI, 0, true); x.fill();
-    const g = x.createRadialGradient(X - r * 0.4, Y - r * 0.85, 2, X, Y - 9, r * 1.15); g.addColorStop(0, "#a5bce2"); g.addColorStop(0.5, L.roof); g.addColorStop(1, darker(L.roof, 0.45)); x.fillStyle = g; x.beginPath(); x.ellipse(X, Y - 9, r, r * 0.5, 0, 0, Math.PI); x.bezierCurveTo(X - r, Y - 9 - r * 1.25, X + r, Y - 9 - r * 1.25, X + r, Y - 9); x.fill();
-    for (const k of [-0.6, 0.6]) { x.beginPath(); x.moveTo(X, Y - 9 - r * 0.93); x.quadraticCurveTo(X + k * r * 1.15, Y - r * 0.8, X + k * r, Y - 9 + r * 0.38); x.strokeStyle = "rgba(24,28,52,0.4)"; x.lineWidth = 1.2; x.stroke(); }
-    x.beginPath(); x.moveTo(X - r * 0.13, Y - 9 - r * 0.9); x.quadraticCurveTo(X - r * 0.42, Y - r * 0.55, X - r * 0.34, Y - 10); x.lineTo(X + r * 0.02, Y - 8); x.quadraticCurveTo(X + r * 0.02, Y - r * 0.6, X + r * 0.12, Y - 9 - r * 0.92); x.closePath(); x.fillStyle = "#fbe7b4"; x.fill();
-    line([[X - r * 0.1, Y - r * 0.62], [X - r * 0.95, Y - r * 1.5]], "#3d3547", r * 0.2); line([[X - r * 0.62, Y - r * 1.16], [X - r * 1.05, Y - r * 1.6]], "#e8bb4a", r * 0.25); oval(X, Y - 11 - r * 0.93, 2.6, 2.6, "#e8bb4a");
+  function dome(a, b, z, r) {                            // the observatory: a true half ball with an open slot, and a brass telescope looking out
+    const [X, Y0] = P(a, b, z), Y = Y0 - 10, night = SKY === "night", V = (p) => [X + p[0] * r, Y + (p[1] * 0.5 - p[2] * 0.866) * r];
+    const add = (p, q, k) => p.map((v, i) => v + q[i] * k), H = [-0.707, 0.707, 0], S = [0.707, 0.707, 0], ray = (e) => [H[0] * Math.cos(e), H[1] * Math.cos(e), Math.sin(e)], path = (p) => { x.beginPath(); p.forEach((q, i) => i ? x.lineTo(...q) : x.moveTo(...q)); };
+    const across = (c) => { const g = x.createLinearGradient(X - r, 0, X + r, 0); g.addColorStop(0, lighter(c, 0.22)); g.addColorStop(0.45, c); g.addColorStop(1, darker(c, 0.38)); return g; };
+    const ring = (R, y0, y1, c) => { x.beginPath(); x.ellipse(X, y0, R, R * 0.5, 0, 0, Math.PI); x.ellipse(X, y1, R, R * 0.5, 0, Math.PI, 0, true); x.closePath(); x.fillStyle = across(c); x.fill(); };
+    oval(X, Y0 + 2, r * 1.16, r * 0.57, "rgba(40,28,24,0.28)"); ring(r * 1.06, Y0, Y + 1, "#d8cdb8"); oval(X, Y + 1, r * 1.06, r * 0.53, "#ece2ce"); ring(r * 1.03, Y + 1, Y - 2, "#c9973f");
+    const g = x.createRadialGradient(X - r * 0.42, Y - r * 0.56, 2, X - r * 0.1, Y - r * 0.2, r * 1.2); g.addColorStop(0, lighter(L.roof, 0.42)); g.addColorStop(0.42, lighter(L.roof, 0.08)); g.addColorStop(1, darker(L.roof, 0.45));
+    x.beginPath(); x.ellipse(X, Y - 2, r, r * 0.5, 0, 0, Math.PI); x.arc(X, Y - 2, r, Math.PI, 0); x.closePath(); x.fillStyle = g; x.fill();
+    x.save(); x.translate(0, -2); x.lineCap = "round"; x.lineJoin = "round";
+    for (const t of [10, 45, 82, 188]) { const c = Math.cos(t / 57.3), s = Math.sin(t / 57.3), p = []; for (let e = 0; e <= 90; e += 9) p.push(V([c * Math.cos(e / 57.3), s * Math.cos(e / 57.3), Math.sin(e / 57.3)])); path(p); x.strokeStyle = "rgba(24,28,52,0.34)"; x.lineWidth = 1.2; x.stroke(); }
+    const strip = (w0, w1, e0, e1) => { const p = [], at = (w, e) => V(add(ray(e).map(v => v * Math.sqrt(1 - w * w)), S, w)); for (let i = 0; i <= 14; i++) p.push(at(w0, e0 + (e1 - e0) * i / 14)); for (let i = 14; i >= 0; i--) p.push(at(w1, e0 + (e1 - e0) * i / 14)); return p; };
+    path(strip(-0.44, 0.44, 0.1, 1.72)); x.closePath(); x.fillStyle = "rgba(24,28,52,0.22)"; x.fill();
+    path(strip(-0.4, -0.24, 0.12, 1.7)); x.closePath(); x.fillStyle = lighter(L.roof, 0.3); x.fill(); path(strip(0.24, 0.4, 0.12, 1.7)); x.closePath(); x.fillStyle = lighter(L.roof, 0.12); x.fill();
+    const slot = strip(-0.24, 0.24, 0.12, 1.7); path(slot); x.closePath(); x.fillStyle = night ? "#fbe7b4" : "#2c2a40"; x.fill(); x.strokeStyle = "#dcae52"; x.lineWidth = 1.5; x.stroke();
+    // the telescope, ring by ring from the eyepiece to the glass
+    const el_ = 0.74, D = ray(el_), N = [-H[0] * Math.sin(el_), -H[1] * Math.sin(el_), Math.cos(el_)], o = V([0, 0, 0]), d2 = V(D), ln = Math.hypot(d2[0] - o[0], d2[1] - o[1]), nx = -(d2[1] - o[1]) / ln, ny = (d2[0] - o[0]) / ln;
+    const disc = (t, q, c, up = 0, flat) => { const m = add(D.map(v => v * t), N, up), C = V(m), p = []; for (let i = 0; i < 28; i++) { const f = i / 28 * 6.283; p.push(V(add(add(m, S, Math.cos(f) * q), N, Math.sin(f) * q))); } path(p); x.closePath(); if (flat) x.fillStyle = c; else { const k = q * r, h = x.createLinearGradient(C[0] + nx * k, C[1] + ny * k, C[0] - nx * k, C[1] - ny * k), s = ny > 0 ? 1 : 0; h.addColorStop(s, lighter(c, 0.42)); h.addColorStop(0.55, c); h.addColorStop(1 - s, darker(c, 0.42)); x.fillStyle = h; } x.fill(); };
+    const run = (t0, t1, q0, q1, c, up) => { const n = Math.ceil((t1 - t0) * r * 2.5); for (let i = 0; i <= n; i++) disc(t0 + (t1 - t0) * i / n, q0 + (q1 - q0) * i / n, c, up); };
+    x.save(); path(slot); x.closePath(); x.clip(); run(0.55, 1.0, 0.15, 0.16, "#5b4a3e"); x.restore();
+    run(0.92, 1.24, 0.16, 0.165, "#5b4a3e"); run(1.24, 1.3, 0.195, 0.195, "#dcae52"); run(1.3, 1.62, 0.175, 0.185, "#c9973f"); run(1.62, 1.68, 0.215, 0.215, "#e6bd62"); run(1.68, 1.86, 0.2, 0.225, "#5b4a3e"); run(1.86, 1.91, 0.24, 0.24, "#e6bd62");
+    disc(1.912, 0.19, "#22304e", 0, true); disc(1.914, 0.155, night ? "#cfe4f2" : "#7fa6c8", 0, true); { const [u, v] = V(add(add(D.map(q => q * 1.916), S, -0.05), N, 0.06)); oval(u, v, 1.5, 1.2, "#f4fbff"); }
+    run(1.06, 1.5, 0.05, 0.05, "#dcae52", 0.27); disc(1.505, 0.032, "#22304e", 0.27, true);
+    x.restore();
   }
   function drum(a, b, r) { const [X, Y] = P(a, b); line([[X - r, Y + 2], [X - r * 0.4, Y - r * 1.1]], "#4a3022", 4); line([[X + r, Y + 2], [X + r * 0.4, Y - r * 1.1]], "#4a3022", 4); x.save(); x.translate(X, Y - r * 1.35); x.fillStyle = "#7d2a20"; x.beginPath(); x.ellipse(r * 0.5, -r * 0.2, r, r * 1.05, 0, 0, 7); x.fill(); x.fillRect(0, -r, r * 0.5, r * 1.8); oval(0, 0, r * 0.98, r * 1.05, "#a83e2e"); oval(0, 0, r * 0.86, r * 0.93, "#efe3cc"); x.strokeStyle = "#4b3a30"; x.lineWidth = r * 0.12; x.beginPath(); x.arc(0, 0, r * 0.34, 0, 5.2); x.stroke(); for (let i = 0; i < 14; i++) { const t = i / 14 * 6.283; oval(Math.cos(t) * r * 0.92, Math.sin(t) * r * 0.99, 1.1, 1.1, "#e8bb4a"); } x.restore(); }
   function rack(a, b) { const p = P(a, b - 0.42), q = P(a, b + 0.42); for (const u of [p, q]) line([u, [u[0], u[1] - 26]], "#5e4230", 3.6); for (const h of [9, 21]) line([[p[0], p[1] - h], [q[0], q[1] - h]], "#6f4e36", 2.6); for (let i = 0; i < 5; i++) { const t = (i + 0.5) / 5, X = p[0] + (q[0] - p[0]) * t, Y = p[1] + (q[1] - p[1]) * t; line([[X, Y - 2], [X + 3, Y - 33]], i % 2 ? "#b98a57" : "#8f6a42", 2); if (i % 2) line([[X + 2.8, Y - 30], [X + 4, Y - 39]], "#cfd3d8", 2.4); } }
@@ -2138,14 +2164,29 @@ function drawBuilding(x, id, lv, flip) {
   // ── LEVELS 2 TO 5, PLACE BY PLACE ──
   const big = lv - 2;                                       // 0..3
   if (id === "hall") {
-    // the castle: a keep on a stone mound that gains a tier every level
-    const W = [1.3, 1.45, 1.5, 1.6][big], D = W * 1.75, B = F - D;
-    shadow(-W, B, W, F);
-    const tower = (x0, y0, fl) => block({ x0, x1: x0 + 0.66, y0, y1: y0 + 0.66, floors: fl, tall: 31, upper: 21, pitch: 25, over: 0.2, shrink: 0.94, gold: lv >= 5 ? 1 : 0, plain: true, stone: "#a5a196" });
-    if (lv >= 4) tower(-W - 1.06, B + 0.3, lv - 2);
-    const k = block({ x0: -W, x1: W, y0: B, y1: F, door: true, floors: [2, 3, 3, 4][big], tall: 40, upper: 27, pitch: [40, 42, 44, 46][big], over: 0.3, shrink: 0.79, gold: [0, 1, 1, 2][big], sw: 0.5 + big * 0.05, stone: "#a5a196" });
-    if (lv >= 4) tower(W + 0.4, F - 1.3, lv - 3);
- if (lv < 4) badge(base + 41); else grand(F + 0.26, base + 46);
+    // the town hall: a broad hall with a clock tower standing up through its roof.
+    // The clock tells the real time.
+    const W = [1.45, 1.55, 1.68, 1.8][big], B = F - [1.9, 2.05, 2.2, 2.3][big], two = lv >= 4; shadow(-W, B, W, F);
+    const k = block({ x0: -W, x1: W, y0: B, y1: F, door: true, floors: two ? 2 : 1, tall: 42, upper: 28, pitch: [36, 34, 32, 34][big], over: 0.32, shrink: 0.94, gold: lv >= 5 ? 1 : 0, sw: 0.5 + big * 0.04, stone: "#b3aea1" });
+    if (lv >= 3) {
+      const h = [0, 50, 58, 70][big], t = [0, 0.56, 0.64, 0.74][big], cy = k.cy, y0 = cy - t, y1 = cy + t, top = k.top, V = k.y1 + 0.32, u = (V - y1) / (V - cy), rise = [36, 34, 32, 34][big], foot = top - rise + rise * (0.5 * u + 0.5 * u * u), z2 = top + h, w = lighter(L.wall, 0.1), tr = L.trim;
+      poly([P(-t, y1, foot), P(t, y1, foot), P(t, y1, z2), P(-t, y1, z2)], lit("y", w)); poly([P(t, y1, foot), P(t, cy, top - 2), P(t, y0, top - 2), P(t, y0, z2), P(t, y1, z2)], lit("x", w));
+      for (const q of [-t + 0.06, t - 0.06]) poly(on("y", y1, q - 0.06, q + 0.06, foot, z2), lit("y", tr), false); for (const q of [y0 + 0.06, y1 - 0.06]) poly(on("x", t, q - 0.06, q + 0.06, q > cy ? foot + 1 : top - 2, z2), lit("x", tr), false);
+      for (const q of [z2 - 5, z2 - h * 0.98 + 2]) { pane("y", y1, -t, t, q, q + 4.5, tr, false); pane("x", t, y0, y1, q, q + 4.5, tr, false); }
+      line([P(-t, y1, foot), P(t, y1, foot)], darker(L.roof, 0.35), 3);
+      // a clock on both sides you can see, thick as a drum
+      const R = t * 32 * 0.8, cz = z2 - 6 - R * 1.06, dial = (sd) => {
+        const [X, Y] = sd === "y" ? P(0, y1, cz) : P(t, cy, cz), m = sd === "y" ? 1 : -1; x.save(); x.translate(X, Y); x.transform(1, 0.5 * m, 0, 1, 0, 0);
+        const disc = (q, d, c) => { x.beginPath(); x.arc(-m * d, d, q, 0, 7); x.fillStyle = c; x.fill(); };
+        disc(R * 1.02, 0, "rgba(40,28,24,0.4)"); for (let d = 0; d <= R * 0.26; d += 0.5) disc(R, d, lit(sd, "#8a6224")); const d = R * 0.26; disc(R, d, lit(sd, "#e0b04a")); disc(R * 0.86, d, lit(sd, "#a87a2c")); disc(R * 0.82, d, sd === "y" ? "#fbf3e2" : "#e9dfcc");
+        x.translate(-m * d, d); for (let i = 0; i < 12; i++) { x.save(); x.rotate(i * Math.PI / 6); x.fillStyle = "#4b3a30"; const big_ = i % 3 === 0; x.fillRect(-R * (big_ ? 0.045 : 0.025), -R * 0.76, R * (big_ ? 0.09 : 0.05), R * (big_ ? 0.18 : 0.1)); x.restore(); } x.restore();
+        const px = X - m * d, py = Y - m * m * 0.5 * d + d; anim({ type: "clock", x: px, y: py, r: R * 0.8, m: m * sx }); if (keep_) keep_.push([px * sx, py, R * 0.92, "255,206,130", "sign"]);
+      };
+      dial("x"); dial("y");
+      const e = t + 0.24, cap = [0, 34, 40, 46][big]; roof([-e, cy - e, e, cy + e], [0, cy, 0, cy], z2 - 1, cap, L.roof, { trim: tr, lift: 6 });
+      const [X, Y] = P(0, cy, z2 + cap); line([[X, Y - 4], [X, Y - 15 - big * 2]], "#c99a3e", 2.6); oval(X, Y - 5, 4.4, 4.2, "#e8bb4a"); oval(X, Y - 16 - big * 2, 2.6, 2.6, "#e8bb4a");
+    }
+    if (lv < 3) badge(base + 41);
     noticeBoard(-1.5, 1.95); flag(-1.0, 1.75, 66 + big * 7, 16, 34 + big * 3, L.cloth); if (lv >= 3) flag(1.05, 1.9, 66 + big * 7, 16, 34 + big * 3, L.cloth);
     if (lv >= 3) hedge(0.95, 1.4, 1.5, 1.64);
   } else if (id === "ramen") {
@@ -2163,19 +2204,19 @@ function drawBuilding(x, id, lv, flip) {
     if (lv >= 4) { const [X, Y] = P(W + 0.42, F + 0.3), h = lv >= 5 ? 104 : 88; line([[X, Y], [X, Y - h]], "#3a2a26", 3.4); x.fillStyle = "#3a2420"; x.fillRect(X + 1, Y - h, 19, 62); x.fillStyle = "#ffe9b0"; x.fillRect(X + 3, Y - h + 2, 15, 58); x.save(); x.translate(X + 10.5, Y - h + 11); x.scale(sx, 1); x.beginPath(); x.arc(0, 0, 7, 0, 7); x.fillStyle = "#b53325"; x.fill(); crest(x, id, 6.4); x.restore(); for (let i = 0; i < 3; i++) { const q = Y - h + 25 + i * 12; line([[X + 6, q], [X + 15, q]], "#8d2c21", 2); line([[X + 10.5, q - 3], [X + 10.5, q + 6]], "#8d2c21", 2); line([[X + 7, q + 5], [X + 14, q + 5]], "#8d2c21", 1.6); } }
 
   } else if (id === "inn") {
-    // a long guest house with balconies, bedding out to air, and a great moon lamp
+    // a long guest house with balconies, and an owl keeping watch over the door
     const W = [1.45, 1.6, 1.7, 1.75][big], B = F - [1.7, 1.8, 1.9, 1.95][big]; shadow(-W, B, W, F);
     if (lv >= 4) block({ x0: -W + 0.1, x1: -W + 1.2, y0: B - 1.45, y1: B - 0.45, floors: lv - 1, tall: 40, upper: 28, pitch: 28, over: 0.28, shrink: 0.97, balcony: true });
     const k = block({ x0: -W, x1: W, y0: B, y1: F, door: true, floors: [2, 2, 3, 3][big], balcony: true, tall: 40, upper: 29, pitch: [34, 32, 34, 34][big], over: 0.32, shrink: 0.97, gold: lv >= 5 ? 1 : 0 });
- if (lv < 4) badge(base + 42);
+ if (lv < 3) badge(base + 42);
     if (lv >= 3) teaDeck(0.8, 1.32, 1.95, 2.35, lv >= 4); else { box(0.85, 1.5, 1.7, 1.82, 5, 8, "#8a6444", "#b98a5c"); for (const a of [0.92, 1.56]) box(a, 1.54, a + 0.08, 1.78, 0, 5, "#6d4a30"); } if (lv >= 4) { pot(2.25, 1.2, 1, "#e77f9d"); }
-    if (lv >= 4) grand(F + 0.3, base + 46);
+    if (lv >= 3) grand(F + 0.3, base + 46);
   } else if (id === "clinic") {
     // a white apothecary with herb beds and a glasshouse
     const W = [1.2, 1.25, 1.3, 1.4][big], B = F - [2.0, 2.2, 2.3, 2.4][big], off = lv >= 3 ? -0.2 : 0; shadow(-W + off, B, W, F);
     const k = block({ x0: -W + off, x1: W + off, y0: B, y1: F, door: true, floors: lv >= 4 ? 2 : 1, tall: 44, upper: 30, gable: "y", pitch: [42, 44, 42, 44][big], over: 0.26, shrink: 0.88, gold: lv >= 5 ? 1 : 0, plain: true });
  
-    if (lv >= 4) grand(F + 0.26, base + 48);
+    if (lv >= 3) grand(F + 0.26, base + (lv >= 4 ? 48 : 40));
     else { const r = [9, 11][big], [X, Y] = P(k.cx, k.y1 + 0.3, k.top - 22); x.save(); x.translate(X, Y); x.transform(1, 0.5, 0, 1, 0, 0); x.beginPath(); x.arc(0, 0, r + 2.4, 0, 7); x.fillStyle = "#355a46"; x.fill(); x.beginPath(); x.arc(0, 0, r, 0, 7); x.fillStyle = "#4a9c74"; x.fill(); crest(x, id, r); x.restore(); }
     planter(-2.2, 1.45, -0.8, 1.95, ["#b39ae0", "#f0e6f6"]); if (lv >= 4) planter(-2.3, 2.1, -0.95, 2.5, ["#f0b545", "#ffffff"]);
     if (lv < 3) { pot(1.0, 1.55, 1, "#e77f9d"); pot(1.55, 1.25, 1); pot(1.7, 0.6, 0.9, "#f0b545"); }
@@ -2187,7 +2228,7 @@ function drawBuilding(x, id, lv, flip) {
     sand(-2.4, 0.95, 2.45, 2.4); flat(-0.5, F, 0.5, 2.4, 0, "#b9b4a8"); 
     const k = block({ x0: -W, x1: W, y0: B, y1: F1, open: "hall", door: true, floors: lv >= 5 ? 2 : 1, tall: 43, upper: 28, pitch: [44, 48, 52, 44][big], over: 0.44, shrink: 0.7, gold: lv >= 5 ? 2 : lv >= 4 ? 1 : 0, sw: 0.6 });
     for (let a = -W + 0.06; a <= W; a += (2 * W - 0.12) / 4) { const [X, Y] = P(a, F1 + 0.28, base), g = x.createLinearGradient(X - 4, 0, X + 4, 0); g.addColorStop(0, "#d0553f"); g.addColorStop(1, "#7d2a20"); x.fillStyle = g; x.fillRect(X - 3.6, Y - 38, 7.2, 39); x.fillStyle = "#3a2b28"; x.fillRect(X - 4.4, Y - 3, 8.8, 4); }
-    if (lv < 4) badge(base + 45, F1 + 0.6); else grand(F1 + 0.5, base + 52);
+    if (lv < 3) badge(base + 45, F1 + 0.6); else grand(F1 + 0.5, base + 52);
     if (lv === 2) { dummy(1.25, 1.7); trainingPost(1.95, 1.5); }
     if (lv >= 3) { ring(0.85, 1.28, 2.2, 2.42); rack(-2.2, 1.55); dummy(-1.05, 1.5); trainingPost(-1.5, 2.15); }
     if (lv >= 4) { trainingPost(-1.0, 2.25); drum(2.45, 0.35, 12); }
@@ -2199,7 +2240,7 @@ function drawBuilding(x, id, lv, flip) {
     const k = block({ x0: -W, x1: W, y0: B, y1: F, door: true, floors: fl, tall: 46, upper: 34, gable: "y", pitch: 46, over: 0.24, shrink: 0.88, win: "books", roofless: lv >= 5 });
     if (lv >= 4) block({ x0: W, x1: W + 1.0, y0: B + 0.45, y1: F - 0.5, join: true, floors: 1, tall: 34, gable: "x", pitch: 22, over: 0.2, win: "books" });
     if (lv >= 5) { const { x0, x1, y0, y1, cx, cy, top } = k; box(x0 - 0.18, y0 - 0.18, x1 + 0.18, y1 + 0.18, top, top + 7, "#6d5a4a", "#a89880"); for (let i = 0; i < 6; i++) { line([P(x0 - 0.18 + i * (x1 - x0 + 0.36) / 5, y1 + 0.18, top + 7), P(x0 - 0.18 + i * (x1 - x0 + 0.36) / 5, y1 + 0.18, top + 16)], "#e8bb4a", 1.8); line([P(x1 + 0.18, y0 - 0.18 + i * (y1 - y0 + 0.36) / 5, top + 7), P(x1 + 0.18, y0 - 0.18 + i * (y1 - y0 + 0.36) / 5, top + 16)], "#e8bb4a", 1.8); } dome(cx, cy, top + 8, 31); line([P(x0 - 0.18, y1 + 0.18, top + 16), P(x1 + 0.18, y1 + 0.18, top + 16), P(x1 + 0.18, y0 - 0.18, top + 16)], "#e8bb4a", 2); }
- if (lv < 4) badge(base + 45); else grand(F + 0.24, base + 50);
+ if (lv < 3) badge(base + 45); else grand(F + 0.24, base + 50);
     // the bookstall outside, and somewhere to sit with what you bought
     if (lv >= 3) bookStall(-2.25, -0.95, 1.55); else bookCart(1.25, 1.65);
     if (lv >= 3) put("bench", 1.35, 1.85, 0.8);
@@ -2214,8 +2255,8 @@ function drawBuilding(x, id, lv, flip) {
 
     { const z = base + 33, y = F1 + 0.66, w = 0.76; for (const q of [-1, 1]) { const u = P(q * (w - 0.08), y, 0); box(q * (w - 0.08) - 0.09, y - 0.09, q * (w - 0.08) + 0.09, y + 0.09, 0, 4, "#a9a496"); x.fillStyle = L.trim; x.fillRect(u[0] - 2.4, u[1] - z, 4.8, z - 3); x.fillStyle = "rgba(255,240,214,0.18)"; x.fillRect(u[0] - 2.4, u[1] - z, 1.4, z - 3); }
       pane("y", y + 0.05, -w, w, z - 5, z, L.trim); roof([-w - 0.16, F1 - 0.02, w + 0.16, y + 0.2], [0, F1 - 0.02, 0, y + 0.2], z - 1, 24, L.roof, { trim: L.trim, wall: L.wall, gable: "y", lift: 0, gold: lv >= 5 ? 1 : 0 });
-      if (lv < 4) sign("y", 0, y + 0.22, z + 8, (c) => { const r = 8.4; c.beginPath(); c.arc(0, 0, r + 1.8, 0, 7); c.fillStyle = lv >= 5 ? "#e8bb4a" : darker(L.trim, 0.1); c.fill(); c.beginPath(); c.arc(0, 0, r, 0, 7); c.fillStyle = L.cloth; c.fill(); crest(c, id, r); }); }
-    if (lv >= 4) { grand(F1 + 0.5, base + 60); }
+      if (lv < 3) sign("y", 0, y + 0.22, z + 8, (c) => { const r = 8.4; c.beginPath(); c.arc(0, 0, r + 1.8, 0, 7); c.fillStyle = lv >= 5 ? "#e8bb4a" : darker(L.trim, 0.1); c.fill(); c.beginPath(); c.arc(0, 0, r, 0, 7); c.fillStyle = L.cloth; c.fill(); crest(c, id, r); }); }
+    if (lv >= 3) grand(F1 + 0.5, base + 60);
     if (lv === 2) { spring(1.55, 1.35, 27, 14); tub(-1.35, 1.75, 14); }
     if (lv === 3) { spring(1.85, 0.75, 36, 19); tub(-1.45, 1.75, 15); }
     // the waterfall rock stands behind the pool, so the water laps over its foot
@@ -2252,6 +2293,10 @@ function drawAnims(x, list, t, X0 = 0, Y0 = 0) {
       x.strokeStyle = "rgba(24,14,18,0.4)"; x.lineWidth = 0.8; x.beginPath(); for (let i = 0; i <= N; i++) i ? x.lineTo(...pt(i, 0)) : x.moveTo(...pt(0, 0)); x.lineTo(...pt(N, 0.5)); for (let i = N; i >= 0; i--) x.lineTo(...pt(i, 1)); x.stroke();
       if (o.type === "flag") { for (const u of [0.12, 0.88]) { x.beginPath(); for (let i = 0; i <= N; i++) i ? x.lineTo(...pt(i, u)) : x.moveTo(...pt(0, u)); x.strokeStyle = "rgba(255,244,220,0.35)"; x.lineWidth = 0.8; x.stroke(); } const q = pt(4.6, 0.5); x.save(); x.translate(...q); if (night) x.globalAlpha = 0.8; crest(x, o.id, Math.min(6, Math.abs(o.w) * 0.36)); x.restore(); }
       else { x.fillStyle = "#6b4a33"; for (const u of [0.12, 0.88]) { const q = pt(0, u); x.fillRect(q[0] - 0.8, q[1] - 1.8, 1.6, 3.6); } }
+    } else if (o.type === "clock") {
+      const d = new Date(), mn = d.getMinutes() + d.getSeconds() / 60, hr = d.getHours() % 12 + mn / 60, c = night ? "#3b2f38" : "#33282a"; x.save(); x.translate(X, Y); x.transform(1, 0.5 * o.m, 0, 1, 0, 0); x.lineCap = "round";
+      for (const [a, len, w] of [[hr / 12, 0.52, 0.13], [mn / 60, 0.8, 0.085]]) { x.save(); x.rotate(a * Math.PI * 2); x.beginPath(); x.moveTo(0, o.r * 0.12); x.lineTo(0, -o.r * len); x.strokeStyle = c; x.lineWidth = o.r * w; x.stroke(); x.restore(); }
+      x.beginPath(); x.arc(0, 0, o.r * 0.11, 0, 7); x.fillStyle = "#c08a34"; x.fill(); x.restore();
     } else if (o.type === "pool") {
       const u = t / 7 + n * 0.41, k = Math.floor(u), p = (u - k) * 2.2; if (p < 1) { const a = rnd(n, k, "pl") * 6.28; for (const d of [0, 0.25]) if (p > d) { x.beginPath(); x.ellipse(X + Math.cos(a) * o.rx * 0.4, Y + Math.sin(a) * o.ry * 0.35, (p - d) * 13, (p - d) * 5.6, 0, 0, 7); x.strokeStyle = `rgba(226,246,248,${0.42 * (1 - p)})`; x.lineWidth = 1; x.stroke(); } }
     } else if (o.type === "falls") {
@@ -4127,7 +4172,7 @@ function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlac
         return;
       }
       // someone walking past, if the tap was on or right next to them
-      const reach = Math.max(18, 19 / v.z);
+      const onBuilding = hits.current.some(h => X >= h.x0 && X <= h.x1 && Y >= h.y0 && Y <= h.y1), reach = onBuilding ? Math.max(11, 8 / v.z) : Math.max(18, 19 / v.z);      // someone in front of a building has to be tapped more exactly, so the building stays easy to open
       const near = walkers.current.filter(w => w.X != null).map(w => ({ w, d: Math.hypot(w.X - X, (w.Y - 15 - Y) * 0.85) })).filter(q => q.d < reach).sort((a, b) => a.d - b.d)[0];
       if (near && onVillager) { haptic(8); onVillager(near.w.id); return; }
       const hit = hits.current.filter(h => X >= h.x0 && X <= h.x1 && Y >= h.y0 && Y <= h.y1).sort((a, b) => b.d - a.d)[0];
