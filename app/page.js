@@ -1707,7 +1707,8 @@ const mixHex = (a, b, k) => {
 const darker = (c, k) => mixHex(c, "#1d1626", k), lighter = (c, k) => mixHex(c, "#fff6df", k);
 
 function isoPen(x, flip) {
-  const P = (a, b, z = 0) => [(a - b) * 32, (a + b) * 16 - z];
+  const slide = { a: 0 };                                  // moves what's drawn along the front of its lot
+  const P = (a, b, z = 0) => [(a + slide.a - b) * 32, (a + slide.a + b) * 16 - z];
   // light comes from the left, so turned buildings swap their light and dark sides
   const lit = (side, c) => (side === "y") !== !!flip ? c : darker(c, 0.24);
   const poly = (pts, col, line = true) => {
@@ -1777,7 +1778,7 @@ function isoPen(x, flip) {
     x.beginPath(); x.ellipse(X - r * 0.25, Y, r * 0.4, r * 0.85, 0, 0, 7); x.fillStyle = "rgba(255,236,180,0.55)"; x.fill();
     x.fillStyle = "#33261c"; x.fillRect(X - r * 0.6, Y - r * 1.4, r * 1.2, 1.8); x.fillRect(X - r * 0.6, Y + r * 1.1, r * 1.2, 1.8);
   };
-  return { x, P, lit, poly, line, pane, box, sign, roof, lantern, on };
+  return { x, P, lit, poly, line, pane, box, sign, roof, lantern, on, slide };
 }
 
 // ── THE BUILDINGS ──────────────────────────────────────────────────────────
@@ -1809,19 +1810,26 @@ function crest(x, id, r, col = "#fffaf0") {
 }
 
 const FRONT = 0.95;                 // where the front walls stand, in tiles from the lot's middle
-const PLINTH = { garden: 0, hall: 16, ramen: 5, inn: 8, clinic: 8, dojo: 10, library: 9, bath: 7 };
-const plinthOf = (id, lv) => lv < 2 ? (id === "hall" ? 11 : 6) : PLINTH[id] + (id === "hall" ? (lv - 2) * 2 : lv >= 4 ? 3 : 0);
+const PLINTH = { garden: 0, hall: 22, ramen: 8, inn: 11, clinic: 11, dojo: 13, library: 12, bath: 10 };
+// The ground a building covers: half its width, its depth, a nudge sideways, and how far back its front stands.
+// It's the same at every level, so nothing in the yard ever has to shift. Levels only add.
+const FOOT = { hall: [2.1, 2.65, 0, 0], ramen: [1.7, 2.4, 0, 0], inn: [1.75, 1.95, 0, 0], clinic: [1.4, 2.4, -0.2, 0], dojo: [1.85, 1.95, 0, 0.35], library: [1.42, 2.84, 0, 0], bath: [1.38, 2.1, -0.25, 0.1] };
+const SLIDE = { dojo: -0.9 };        // the dojo stands off to one side, to leave room for its armoury yard
+const plinthOf = (id) => PLINTH[id];
 
 // How far a flight of steps reaches, for a floor that high (in tiles).
 const stairRun = (h) => Math.ceil(h / 5.5) * 0.19;
 function drawBuilding(x, id, lv, flip) {
   x.save(); if (flip) x.scale(-1, 1);
-  const pen = isoPen(x, flip), { P, lit, poly, line, pane, box, sign, roof, lantern, on } = pen;
+  const pen = isoPen(x, flip), { P, lit, poly, line, pane, box, sign, roof, lantern, on, slide } = pen; slide.a = SLIDE[id] || 0;
   // Drawn a second time with the see-through parts in two marker colours (front
   // wall, side wall), to learn exactly which pixels are glass or open doorway.
   const glass = (side, at, a, b, z0, z1, col) => poly(on(side, at, a, b, z0, z1), x.marking ? (side === "y" ? "#ff00ff" : "#00ffff") : lit(side, col), false);
   const L = LOOKS[id], F = FRONT, base = plinthOf(id, lv), old = lv === 0;
-  let seed = 0; const rr = () => rnd(id + lv, seed++, "bd");
+  // each thing keeps its own run of chance, so its leaves and stones look the same at every level
+  let seed = 0, seedOf = id; const rr = () => rnd(seedOf, seed++, "bd");
+  const fix = (name, fn) => { const k = seedOf, n = seed; seedOf = id + name; seed = 0; fn(); seedOf = k; seed = n; };
+  const from = (level, name, fn) => { if (lv >= level) fix(name, fn); };
   const sx = flip ? -1 : 1;
   const anim = (o) => { if (x.anims) x.anims.push({ ...o, x: o.x * sx }); };
   const oval = (X, Y, a, b, c) => { x.beginPath(); x.ellipse(X, Y, a, b, 0, 0, 7); x.fillStyle = c; x.fill(); };
@@ -1961,7 +1969,7 @@ function drawBuilding(x, id, lv, flip) {
     return { R, top: zTop, x0, x1, y0, y1, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
   };
   const badge = (z, y = F + 0.42, a = 0) => sign("y", a, y, z, (c) => {
-    const r = [9, 9, 10.5, 11.5, 12.5, 13.5][lv]; c.beginPath(); c.arc(0, 0, r + 2, 0, 7); c.fillStyle = old ? "#6b5c45" : lv >= 5 ? "#e8bb4a" : darker(L.trim, 0.1); c.fill();
+    const r = 10.5; c.beginPath(); c.arc(0, 0, r + 2, 0, 7); c.fillStyle = old ? "#6b5c45" : lv >= 5 ? "#e8bb4a" : darker(L.trim, 0.1); c.fill();
     c.beginPath(); c.arc(0, 0, r, 0, 7); c.fillStyle = old ? mixHex(L.cloth, "#7d7460", 0.55) : L.cloth; c.fill(); crest(c, id, r);
   });
   // bedding folded over a railing
@@ -1982,7 +1990,7 @@ function drawBuilding(x, id, lv, flip) {
   };
   const STAGE = { clinic: 0.56, dojo: 0.74, library: 0.8, inn: 0.72, bath: 0.86 };
   const grand = (b, z) => {
-    const r = [0, 0, 0, 18, 21, 25][lv], k = r / 25, hw = STAGE[id] * k; box(-hw, b - 0.4, hw, b + 0.24, z - 5, z, darker(L.trim, 0.05), lighter(L.trim, 0.14));
+    const r = 25, k = r / 25, hw = STAGE[id] * k; box(-hw, b - 0.4, hw, b + 0.24, z - 5, z, darker(L.trim, 0.05), lighter(L.trim, 0.14));
     const [X, Y] = P(0, b + 0.1, z), upright = id === "bath" || id === "inn"; x.save(); x.translate(X, Y); x.scale(sx, 1); if (!upright) x.transform(1, 0.5 * sx, 0, 1, 0, 0); x.lineCap = "round"; x.lineJoin = "round"; const lights = SIGN[id](r); x.restore();
     if (keep_) for (const [u, v, q, c] of lights || [[0, -r * 0.85, r, id === "clinic" ? "150,240,190" : "255,196,116"]]) keep_.push([X * sx + u, Y + v, q, c, "sign"]);
   };
@@ -2287,75 +2295,109 @@ function drawBuilding(x, id, lv, flip) {
   const brazier = (a, b) => { const [X, Y] = P(a, b); shadeAt(a, b, 12, 5.4, 0.3); for (const u of [-6, 0, 6]) line([[X + u * 0.6, Y - 9], [X + u, Y + (u ? 0 : 2.4)]], "#2f3034", 2.2); const g = x.createLinearGradient(X - 9, 0, X + 9, 0); g.addColorStop(0, "#7c7d82"); g.addColorStop(0.5, "#505156"); g.addColorStop(1, "#292a2e"); x.beginPath(); x.moveTo(X - 9, Y - 16); x.bezierCurveTo(X - 8, Y - 8, X + 8, Y - 8, X + 9, Y - 16); x.closePath(); x.fillStyle = g; x.fill(); oval(X, Y - 16, 9, 3.8, "#6a6b70"); oval(X, Y - 16, 7.4, 2.9, "#3a2420"); flameAt(X, Y - 15.6, 1); };
   const hay = (a, b, z) => { const c = "#b3934f"; box(a - 0.3, b - 0.22, a + 0.3, b + 0.22, z, z + 13, c, "#c4a662"); for (let i = 0; i < 26; i++) { const f = rr() < 0.6, u = rr(), q = z + 1 + rr() * 11, p = f ? P(a - 0.3 + 0.6 * u, b + 0.222, q) : P(a + 0.302, b - 0.22 + 0.44 * u, q); line([p, [p[0] + (f ? 4 : -4) * 0.9, p[1] + 1.4]], ["rgba(110,82,34,0.6)", "rgba(222,196,124,0.6)"][i % 2], 0.9); } for (const t of [-0.14, 0.14]) { line([P(a + t, b - 0.22, z + 13.2), P(a + t, b + 0.224, z + 13.2), P(a + t, b + 0.224, z)], "#6b4a2a", 1.5); } };
   const armoury = (full) => {
+    const was = slide.a; slide.a = 0;
     { const c = P(3.75, -2.7); for (let i = 0; i < 170; i++) { const t = rr() * 6.283, d = Math.sqrt(rr()), [X, Y] = P(3.75 + Math.cos(t) * d * 1.02, -2.75 + Math.sin(t) * d * 1.72); oval(X, Y, 9, 4.4, ["rgba(146,120,86,0.5)", "rgba(134,108,76,0.45)", "rgba(156,130,94,0.45)"][i % 3]); } for (let i = 0; i < 26; i++) { const t = i / 26 * 6.283, [X, Y] = P(3.75 + Math.cos(t) * 1.08, -2.75 + Math.sin(t) * 1.8); blades(x, X, Y + 2, 5, 6, ["#6c8a47", "#86a65a"], "ar" + i); } }
     stoneWall(2.38, -4.85, 2.6, -0.85, 17); stoneWall(2.38, -4.85, 4.85, -4.63, 17); box(2.3, -4.93, 2.68, -4.55, 0, 23, "#8f8d86", "#aeaba2"); box(2.25, -4.98, 2.73, -4.5, 23, 27, "#9c9a92", "#bab7ae"); if (full) brazier(3.08, -4.1);
-    // the rack: spears, two swords and a shield
+    if (full) {                                            // the rack: spears, two swords and a shield
     const W1 = "#8a5836", b0 = -3.6, b1 = -1.75, at = (v, z, d = 0) => P(2.84 + 0.2 * (1 - z / 40) + d, v, z); { const [X, Y] = P(3.0, (b0 + b1) / 2); x.save(); x.translate(X, Y); x.transform(1, -0.5, 0, 1, 0, 0); oval(0, 2, 32, 5, "rgba(30,26,18,0.3)"); x.restore(); }
     for (const v of [b0, b1]) line([P(2.74, v, 0), at(v, 38)], "#5a3825", 3.4); for (const z of [9, 31]) { line([at(b0, z, -0.03), at(b1, z, -0.03)], "#5a3825", 5); line([at(b0, z + 0.8, -0.03), at(b1, z + 0.8, -0.03)], "#a06a40", 2.6); }
     [-3.36, -3.08, -2.8].forEach((v, i) => { const p = at(v, 6, 0.05), q = at(v, 50 - i * 2, 0.05); line([p, q], "#4b2f20", 3); line([[p[0] - 0.5, p[1]], [q[0] - 0.5, q[1]]], "#a9724a", 1.5); line([[q[0], q[1] + 1], [q[0], q[1] + 4]], "#a8402f", 3.4); shape("#c3c9cd", () => { x.moveTo(q[0], q[1] - 12); x.quadraticCurveTo(q[0] + 4, q[1] - 5, q[0], q[1] + 1); x.quadraticCurveTo(q[0] - 4, q[1] - 5, q[0], q[1] - 12); }); shape("#eef1f1", () => { x.moveTo(q[0], q[1] - 12); x.quadraticCurveTo(q[0] - 4, q[1] - 5, q[0], q[1] + 1); }); });
     [-2.42, -1.98].forEach((v, i) => { const p = at(v, 5, 0.07), q = at(v, 29, 0.07), e = at(v, 41, 0.07); x.beginPath(); x.moveTo(...p); x.quadraticCurveTo(p[0] - 2.4, (p[1] + q[1]) / 2, ...q); x.strokeStyle = "#5d646e"; x.lineWidth = 4.2; x.lineCap = "round"; x.stroke(); x.strokeStyle = "#dfe4e6"; x.lineWidth = 2.2; x.stroke(); line([q, e], ["#7d2a20", "#2b3350"][i], 4.4); for (let k = 1; k < 4; k++) { const t = k / 4, X = q[0] + (e[0] - q[0]) * t, Y = q[1] + (e[1] - q[1]) * t; line([[X - 1.6, Y + 1], [X + 1.6, Y - 1]], "#e6d2a0", 0.9); } oval(q[0], q[1], 4.4, 2, "#c99a3e"); oval(e[0], e[1], 2.2, 1.6, "#c99a3e"); });
     { const [X, Y] = at(-2.2, 14, 0.14); x.save(); x.translate(X, Y); x.transform(1, -0.5, 0, 1, 0, 0); for (const [r, c] of [[10.4, "#6a6b70"], [9.6, "#a9aaac"], [8, "#7a4a2e"]]) { x.beginPath(); x.arc(0, 0, r, 0, 7); x.fillStyle = c; x.fill(); } for (const u of [-4, 0, 4]) { x.beginPath(); x.moveTo(u, -Math.sqrt(64 - u * u)); x.lineTo(u, Math.sqrt(64 - u * u)); x.strokeStyle = "rgba(40,24,16,0.5)"; x.lineWidth = 1; x.stroke(); } x.beginPath(); x.arc(0, 0, 2.6, 0, 7); x.fillStyle = "#c3c4c6"; x.fill(); x.restore(); }
     for (const v of [b0, b1]) { line([P(3.12, v, 0), at(v, 39)], "#5a3825", 4.6); line([P(3.12, v, 0.8), at(v, 39.8)], "#a06a40", 2.4); }
-    if (full) { hay(2.98, -1.2, 0); hay(2.94, -1.22, 13); } dummy(3.8, -3.05, 1.05); box(4.12, -4.28, 4.56, -3.88, 0, 13, "#8a5836", "#a9724a"); for (const [u, v] of [[4.12, -3.88], [4.56, -3.88], [4.56, -4.28]]) { const p = P(u, v, 0), q = P(u, v, 13); line([p, q], "#5b5c62", 2.6); } line([P(4.12, -3.88, 13), P(4.56, -3.88, 13), P(4.56, -4.28, 13)], "#6b6c72", 2);
-    seat(4.3, -2.95, 4.58, -2.1); if (full) brazier(4.05, -1.35); lowFence(4.85, -4.6, 4.85, -3.4, 11); lowFence(3.0, -0.62, 4.5, -0.62, 11);
+    fix("hay", () => { hay(2.98, -1.2, 0); hay(2.94, -1.22, 13); }); }
+    fix("dummy2", () => dummy(3.8, -3.05, 1.05)); if (full) { box(4.12, -4.28, 4.56, -3.88, 0, 13, "#8a5836", "#a9724a"); for (const [u, v] of [[4.12, -3.88], [4.56, -3.88], [4.56, -4.28]]) { const p = P(u, v, 0), q = P(u, v, 13); line([p, q], "#5b5c62", 2.6); } line([P(4.12, -3.88, 13), P(4.56, -3.88, 13), P(4.56, -4.28, 13)], "#6b6c72", 2); }
+    seat(4.3, -2.95, 4.58, -2.1); if (full) brazier(4.05, -1.35); lowFence(4.85, -4.6, 4.85, -3.4, 11); lowFence(3.0, -0.62, 4.5, -0.62, 11); slide.a = was;
   };
-  // ── THE POND GARDEN ── a gate up from the street, two raked gardens, and a deck over the water.
-  // It's drawn in four pieces, so people can walk through the gate. Its middle is the middle of its lot.
+  // ── THE POND GARDEN ── a gate up from the clinic's street, two raked gardens, and a deck down over the water.
+  // It grows with the town hall. It's drawn in four pieces, so people can walk through the gate.
   const cairn = (a, b, z, k, n) => { let [X, Y] = P(a, b, z); oval(X + 2, Y + 1, 9 * k, 4 * k, "rgba(60,54,42,0.3)"); for (let i = 0; i < n; i++) { const w = (8.4 - i * 1.5) * k * (i === n - 1 ? 0.8 : 1), h = (4.4 - i * 0.45) * k, c = ["#8d897e", "#9c988c", "#827f76"][i % 3], o = ((i * 5) % 3 - 1) * 0.7 * k, g = x.createRadialGradient(X + o - w * 0.4, Y - h * 1.4, 0.5, X + o, Y - h * 0.7, w * 1.1); g.addColorStop(0, lighter(c, 0.42)); g.addColorStop(0.55, c); g.addColorStop(1, darker(c, 0.4)); x.beginPath(); x.ellipse(X + o, Y - h * 0.8, w, h, 0, 0, 7); x.fillStyle = g; x.fill(); Y -= h * 1.42; } };
-  const gardenPart = (n) => {
-    const T = 9, S = "#a9a291", TR = "#5a3a28", TILE = "#5d6672";
+  const gardenPart = (n, g) => {
+    const T = 9, S = "#a9a291", TR = "#5a3a28", TILE = "#5d6672", up = (a, b) => [a - T / 32, b - T / 32];
     if (n === 1) {
-      poly([P(1.3, 4.6), P(4.4, 4.6), P(4.4, 4.8), P(1.5, 4.8)], "rgba(38,44,26,0.2)", false); box(1.3, -4.6, 4.4, 4.6, 0, T, S, "#b9b2a2"); for (const q of [4.6]) line([P(1.3, 4.602, q), P(4.4, 4.602, q), P(4.402, -4.6, q)], "rgba(60,56,46,0.3)", 0.9); for (let i = 0; i < 7; i++) line([P(1.6 + i * 0.4, 4.602, i % 2 ? 0 : 4.6), P(1.6 + i * 0.4, 4.602, i % 2 ? 4.6 : T)], "rgba(60,56,46,0.28)", 0.8); for (let i = 0; i < 22; i++) line([P(4.402, -4.4 + i * 0.42, i % 2 ? 0 : 4.6), P(4.402, -4.4 + i * 0.42, i % 2 ? 4.6 : T)], "rgba(60,56,46,0.28)", 0.8);
-      // the path through the middle, worn flags
-      for (let i = 0; i < 6; i++) for (let j = 0; j < 3; j++) { const u = 1.36 + i * 0.505, v = -0.75 + j * 0.5; flat(u, v + 0.02, u + 0.465, v + 0.47, T, ["#a59c88", "#b0a793", "#9c9380", "#aaa18d"][Math.floor(rr() * 4)], "#7d7564"); }
-      for (const s of [-1, 1]) {
-        const a0 = 1.5, a1 = 3.25, b0 = s < 0 ? -4.3 : 1.1, b1 = s < 0 ? -1.1 : 4.3; box(a0 - 0.12, b0 - 0.12, a1 + 0.12, b1 + 0.12, T, T + 2.6, "#8f897a", "#c0b9a8"); const z = T + 2.8, t = (u, v) => P(u, v, z), q = [t(a0, b0), t(a1, b0), t(a1, b1), t(a0, b1)]; poly(q, "#c9c2b2", "#8f897c");
-        const stones = [[a0 + 0.95, (b0 + b1) / 2 + 0.55 * s, 1.15, 5], [a0 + 0.6, (b0 + b1) / 2 - 0.75 * s, 0.85, 4], [a0 + 1.3, (b0 + b1) / 2 - 0.5 * s, 0.7, 3]];
-        clip(q, () => { for (let v = b0 + 0.06; v < b1; v += 0.11) { const w = Array.from({ length: 15 }, (_, i) => t(a0 + (a1 - a0) * i / 14, v + Math.sin(i * 0.9 + s) * 0.05)); line(w, "rgba(138,130,112,0.75)", 1); line(w.map(([X, Y]) => [X, Y + 1]), "rgba(244,240,230,0.6)", 0.8); } for (const [u, v, k] of stones) { const [X, Y] = t(u, v); oval(X, Y, 23 * k, 11.5 * k, "#c9c2b2"); for (let i = 5; i > 0; i--) { x.beginPath(); x.ellipse(X, Y, (7 + i * 3.1) * k, (3.5 + i * 1.55) * k, 0, 0, 7); x.strokeStyle = i % 2 ? "rgba(138,130,112,0.8)" : "rgba(246,242,232,0.8)"; x.lineWidth = 1; x.stroke(); } } });
-        stones.sort((p, w) => p[0] + p[1] - w[0] - w[1]).forEach(([u, v, k, m]) => cairn(u, v, z, k, m));
+      const A = 4.6, b0 = -4.4, b1 = -1.3;
+      // steps up from the street, behind the bank
+      for (let i = 2; i >= 0; i--) box(-0.78, b0 - 0.19 * (i + 1), 0.78, b0 - 0.19 * i, 0, T - 2.4 - i * 2.6, "#a39c8b", "#c6bfae");
+      poly([P(-A, b1), P(A, b1), P(A + 0.25, b1 + 0.2), P(-A + 0.2, b1 + 0.2)], "rgba(38,44,26,0.2)", false);
+      box(-A, b0, A, b1, 0, T, S, "#8fad66"); line([P(-A, b1 + 0.002, 4.6), P(A, b1 + 0.002, 4.6), P(A + 0.002, b0, 4.6)], "rgba(60,56,46,0.3)", 0.9);
+      for (let i = 0; i < 22; i++) line([P(-4.4 + i * 0.42, b1 + 0.002, i % 2 ? 0 : 4.6), P(-4.4 + i * 0.42, b1 + 0.002, i % 2 ? 4.6 : T)], "rgba(60,56,46,0.28)", 0.8); for (let i = 0; i < 7; i++) line([P(A + 0.002, b0 + 0.2 + i * 0.42, i % 2 ? 0 : 4.6), P(A + 0.002, b0 + 0.2 + i * 0.42, i % 2 ? 4.6 : T)], "rgba(60,56,46,0.28)", 0.8);
+      // turf on top, with a coping of stone round it
+      fix("turf", () => { for (let i = 0; i < 420; i++) { const [X, Y] = P(-A + 0.2 + rr() * (2 * A - 0.4), b0 + 0.18 + rr() * (b1 - b0 - 0.36), T); oval(X, Y, 1.6 + rr() * 2, 0.9 + rr() * 0.5, ["rgba(122,156,80,0.5)", "rgba(166,194,112,0.45)", "rgba(138,170,92,0.5)"][i % 3]); } });
+      for (const q of [[-A, b1 - 0.12, A, b1], [A - 0.12, b0, A, b1], [-A, b0, -A + 0.12, b1], [-A, b0, -0.78, b0 + 0.12], [0.78, b0, A, b0 + 0.12]]) flat(...q, T + 0.1, "#b9b2a2", "#8f897a");
+      // the way in: worn grass at first, laid stone once the town hall is finished
+      if (g < 5) fix("worn", () => { for (let i = 0; i < 150; i++) { const [X, Y] = P((rr() + rr() - 1) * 0.66, b0 + 0.25 + rr() * (b1 - b0 - 0.6), T); oval(X, Y, 4.6, 2.2, "rgba(168,150,108,0.16)"); } });
+      else fix("flags", () => { for (let i = 0; i < 6; i++) for (let j = 0; j < 3; j++) { const u = -0.75 + j * 0.5, v = b0 + 0.05 + i * 0.505; flat(u + 0.02, v, u + 0.47, v + 0.465, T + 0.2, ["#a59c88", "#b0a793", "#9c9380", "#aaa18d"][Math.floor(rr() * 4)], "#7d7564"); } });
+      // the raked gardens
+      for (const s of [1, -1]) { if (g < (s > 0 ? 3 : 4)) continue;
+        const a0 = s < 0 ? -4.3 : 1.2, a1 = s < 0 ? -1.2 : 4.3, c0 = -3.5, c1 = -1.68; box(a0 - 0.12, c0 - 0.12, a1 + 0.12, c1 + 0.12, T, T + 2.6, "#8f897a", "#c0b9a8"); const z = T + 2.8, t = (u, v) => P(u, v, z), q = [t(a0, c0), t(a1, c0), t(a1, c1), t(a0, c1)], m = (a0 + a1) / 2; poly(q, "#c9c2b2", "#8f897c");
+        const stones = [[m + 0.55 * s, c0 + 0.85, 1.15, 5], [m - 0.75 * s, c0 + 0.6, 0.85, 4], [m - 0.5 * s, c0 + 1.3, 0.7, 3]];
+        clip(q, () => { for (let u = a0 + 0.06; u < a1; u += 0.11) { const w = Array.from({ length: 15 }, (_, i) => t(u + Math.sin(i * 0.9 + s) * 0.05, c0 + (c1 - c0) * i / 14)); line(w, "rgba(138,130,112,0.75)", 1); line(w.map(([X, Y]) => [X, Y + 1]), "rgba(244,240,230,0.6)", 0.8); } for (const [u, v, k] of stones) { const [X, Y] = t(u, v); oval(X, Y, 23 * k, 11.5 * k, "#c9c2b2"); for (let i = 5; i > 0; i--) { x.beginPath(); x.ellipse(X, Y, (7 + i * 3.1) * k, (3.5 + i * 1.55) * k, 0, 0, 7); x.strokeStyle = i % 2 ? "rgba(138,130,112,0.8)" : "rgba(246,242,232,0.8)"; x.lineWidth = 1; x.stroke(); } } });
+        stones.sort((p, w) => p[0] + p[1] - w[0] - w[1]).forEach(([u, v, k, h]) => cairn(u, v, z, k, h));
       }
-      // steps up from the street
-      for (let i = 0; i < 3; i++) { const u = 4.4 + i * 0.19; box(u, -0.78, u + 0.19, 0.78, 0, T - 2.4 - i * 2.6, "#a39c8b", "#c6bfae"); } for (const s of [-1, 1]) { const v0 = s < 0 ? -0.94 : 0.78; poly([P(4.4, v0 + 0.16, 0), P(4.98, v0 + 0.16, 0), P(4.98, v0 + 0.16, 3), P(4.4, v0 + 0.16, T + 2)], lit("y", "#9c9585")); poly([P(4.4, v0, T + 2), P(4.4, v0 + 0.16, T + 2), P(4.98, v0 + 0.16, 3), P(4.98, v0, 3)], "#c6bfae"); pane("x", 4.98, v0, v0 + 0.16, 0, 3, "#9c9585"); }
+      // flowers planted along the foot of the bank
+      if (g >= 2) for (const s of [-1, 1]) fix("bed" + s, () => { const p0 = s < 0 ? -A : 1.0, p1 = s < 0 ? -1.0 : A; box(p0, b1, p1, b1 + 0.4, 0, 4, S, "#5a4630"); box(p0, b1 + 0.32, p1, b1 + 0.42, 0, 5, "#b3ab98", "#cbc4b3"); for (let i = 0; i < 7; i++) { const v = p0 + 0.3 + i * (p1 - p0 - 0.6) / 6, [X, Y] = P(v, b1 + 0.18, 4), k = 0.46 + rr() * 0.12; x.save(); x.translate(X, Y); oval(0, -5 * k, 12 * k, 8 * k, "#3f6236"); leaves(0, -7 * k, 12.6 * k, 9 * k, GREEN, 70); if (i % 3 === 1) for (let j = 0; j < 12; j++) { const t = rr() * 6.283, e = Math.sqrt(rr()); oval(Math.cos(t) * e * 10 * k, -8 * k + Math.sin(t) * e * 7 * k, 1.9, 1.6, ["#e88aa8", "#f3b3c6"][j % 2]); } x.restore(); } });
       // the deck over the water
-      { const x0 = 0.2, x1 = 1.32, y0 = -0.72, y1 = 0.72, W1 = "#8a5836"; pane("y", y1 - 0.05, x0, x1, 0, T - 3, "#2e2019", false); for (const u of [x0, 0.72, 1.2]) box(u, y1 - 0.1, u + 0.09, y1, 0, T - 2, "#6b4128"); box(x0, y0, x1, y1, T - 3, T, W1, "#a9724a"); for (let u = x0 + 0.14; u < x1; u += 0.14) line([P(u, y0, T + 0.1), P(u, y1, T + 0.1)], "rgba(80,44,24,0.34)", 0.9); for (const v of [y0 + 0.04, y1 - 0.04]) { for (const u of [x0 + 0.05, (x0 + x1) / 2, x1 - 0.05]) box(u - 0.04, v - 0.04, u + 0.04, v + 0.04, T, T + 11, "#a8402f", "#c4543f"); for (const q of [5, 10]) line([P(x0 + 0.05, v, T + q), P(x1 - 0.05, v, T + q)], q > 6 ? "#c2432f" : "#96362b", q > 6 ? 2.6 : 1.6); } }
-      bushy(1.0, -2.6, 0.9); bushy(0.95, 2.5, 1, true); bushy(1.05, -4.0, 1.05, true); bushy(0.9, 3.7, 0.8); return;
+      if (g >= 5) { const x0 = -0.72, x1 = 0.72, y0 = b1 - 0.02, y1 = 0.3, W1 = "#8a5836"; pane("x", x1 - 0.05, y0, y1, 0, T - 3, "#2e2019", false); for (const v of [-0.7, -0.2, 0.2]) box(x1 - 0.1, v, x1, v + 0.09, 0, T - 2, "#6b4128"); box(x0, y0, x1, y1, T - 3, T, W1, "#a9724a"); for (let v = y0 + 0.14; v < y1; v += 0.14) line([P(x0, v, T + 0.1), P(x1, v, T + 0.1)], "rgba(80,44,24,0.34)", 0.9); for (const u of [x0 + 0.04, x1 - 0.04]) { for (const v of [y0 + 0.05, (y0 + y1) / 2, y1 - 0.05]) box(u - 0.04, v - 0.04, u + 0.04, v + 0.04, T, T + 11, "#a8402f", "#c4543f"); for (const q of [5, 10]) line([P(u, y0 + 0.05, T + q), P(u, y1 - 0.05, T + q)], q > 6 ? "#c2432f" : "#96362b", q > 6 ? 2.6 : 1.6); } }
+      return;
     }
+    const w = -4.15;
     if (n === 3) {
-      for (const s of [-1, 1]) { const v = s * 1.0; box(4.15 - 0.16, v - 0.16, 4.15 + 0.16, v + 0.16, T, T + 4, "#99948a"); box(4.15 - 0.1, v - 0.1, 4.15 + 0.1, v + 0.1, T + 4, T + 54, "#6b4128"); line([P(4.15 + 0.102, v + 0.09, T + 5), P(4.15 + 0.102, v + 0.09, T + 53)], "rgba(196,140,96,0.5)", 1); } for (const [z, h] of [[44, 3], [51, 4.6]]) box(4.09, -1.26, 4.21, 1.26, T + z, T + z + h, "#6b4128", "#8a5836"); pane("x", 4.212, -0.24, 0.24, T + 45.4, T + 52.6, "#3a2a22", false); pane("x", 4.214, -0.2, 0.2, T + 46.4, T + 51.6, "#a08a56", false);
-      roof([3.68, -1.55, 4.62, 1.55], [4.15, -1.55, 4.15, 1.55], T + 55, 13, TILE, { trim: TR, wall: "#e6dcc6", gable: "y", lift: 0 }); andon(4.78, -1.1); andon(4.78, 1.1); return;
+      for (const s of [-1, 1]) { const v = s * 1.0; box(v - 0.16, w - 0.16, v + 0.16, w + 0.16, T, T + 4, "#99948a"); box(v - 0.1, w - 0.1, v + 0.1, w + 0.1, T + 4, T + 54, "#6b4128"); line([P(v - 0.09, w + 0.102, T + 5), P(v - 0.09, w + 0.102, T + 53)], "rgba(196,140,96,0.5)", 1); } for (const [z, h] of [[44, 3], [51, 4.6]]) box(-1.26, w - 0.06, 1.26, w + 0.06, T + z, T + z + h, "#6b4128", "#8a5836"); pane("y", w + 0.062, -0.24, 0.24, T + 45.4, T + 52.6, "#3a2a22", false); pane("y", w + 0.064, -0.2, 0.2, T + 46.4, T + 51.6, "#a08a56", false);
+      roof([-1.55, w - 0.47, 1.55, w + 0.47], [-1.55, w, 1.55, w], T + 55, 13, TILE, { trim: TR, wall: "#e6dcc6", gable: "x", lift: 0 }); if (g >= 2) for (const s of [-1, 1]) andon(...up(s * 1.02, w + 0.38)); return;
     }
-    const s = n === 2 ? -1 : 1, b0 = s < 0 ? -4.55 : 1.16, b1 = s < 0 ? -1.16 : 4.55, m = 5, d = (b1 - b0) / m, w = 4.15; box(w - 0.05, b0, w + 0.05, b1, T, T + 3, "#7a5238"); for (let i = 0; i < m; i++) { const p = b0 + i * d, q = p + d; pane("x", w + 0.04, p, q, T + 3, T + 14, "#e4dccb", false); line([P(w + 0.042, p, T + 8.5), P(w + 0.042, q, T + 8.5)], "#7a5238", 1); for (const t of [0.33, 0.67]) line([P(w + 0.042, p + d * t, T + 3), P(w + 0.042, p + d * t, T + 14)], "#7a5238", 0.9); } for (let i = 0; i <= m; i++) { const p = b0 + i * d; box(w - 0.06, p - 0.05, w + 0.07, p + 0.05, T, T + 14.6, "#5a3a28"); }
-    roof([w - 0.19, b0 - 0.1, w + 0.19, b1 + 0.1], [w, b0 - 0.1, w, b1 + 0.1], T + 14.5, 4, TILE, { trim: TR, wall: "#e6dcc6", gable: "y", lift: 0 });
-    // a planted strip along the street
-    const p0 = s < 0 ? -4.6 : 1.02, p1 = s < 0 ? -1.02 : 4.6; box(4.42, p0, 4.9, p1, 0, 5, S, "#5a4630"); box(4.82, p0, 4.92, p1, 0, 6.5, "#b3ab98", "#cbc4b3"); for (let i = 0; i < 7; i++) { const v = p0 + 0.3 + i * (p1 - p0 - 0.6) / 6, [X, Y] = P(4.64, v, 5); x.save(); x.translate(X, Y); const k = 0.48 + rr() * 0.12; oval(0, -5 * k, 12 * k, 8 * k, "#3f6236"); leaves(0, -7 * k, 12.6 * k, 9 * k, GREEN, 70); if (i % 3 === 1) for (let j = 0; j < 12; j++) { const t = rr() * 6.283, e = Math.sqrt(rr()); oval(Math.cos(t) * e * 10 * k, -8 * k + Math.sin(t) * e * 7 * k, 1.9, 1.6, ["#e88aa8", "#f3b3c6"][j % 2]); } x.restore(); }
+    const s = n === 2 ? -1 : 1, b0 = s < 0 ? -4.55 : 1.16, b1 = s < 0 ? -1.16 : 4.55, m = 5, d = (b1 - b0) / m; box(b0, w - 0.05, b1, w + 0.05, T, T + 3, "#7a5238"); for (let i = 0; i < m; i++) { const p = b0 + i * d, q = p + d; pane("y", w + 0.04, p, q, T + 3, T + 14, "#e4dccb", false); line([P(p, w + 0.042, T + 8.5), P(q, w + 0.042, T + 8.5)], "#7a5238", 1); for (const t of [0.33, 0.67]) line([P(p + d * t, w + 0.042, T + 3), P(p + d * t, w + 0.042, T + 14)], "#7a5238", 0.9); } for (let i = 0; i <= m; i++) { const p = b0 + i * d; box(p - 0.05, w - 0.06, p + 0.05, w + 0.07, T, T + 14.6, "#5a3a28"); }
+    roof([b0 - 0.1, w - 0.19, b1 + 0.1, w + 0.19], [b0 - 0.1, w, b1 + 0.1, w], T + 14.5, 4, TILE, { trim: TR, wall: "#e6dcc6", gable: "x", lift: 0 });
+  };
+  const restPavilion = (a, b) => {
+    const w = 0.98, d = 0.8, W1 = "#8a5836", H = 62; shadeAt(a + 0.1, b + 0.1, 62, 30, 0.24); box(a - w - 0.12, b - d - 0.12, a + w + 0.12, b + d + 0.12, 0, 3, "#a8a396"); box(a - w, b - d, a + w, b + d, 3, 7, "#8a5f3f", "#b98d62");
+    for (let v = b - d + 0.16; v < b + d; v += 0.16) line([P(a - w + 0.03, v, 7.1), P(a + w - 0.03, v, 7.1)], "rgba(80,44,24,0.35)", 0.8);
+    box(a - 0.4, b + d + 0.12, a + 0.4, b + d + 0.38, 0, 3.4, "#a8a396");
+    const post = (u, v) => box(a + u * (w - 0.06) - 0.05, b + v * (d - 0.06) - 0.05, a + u * (w - 0.06) + 0.05, b + v * (d - 0.06) + 0.05, 7, H, W1);
+    post(-1, -1);
+    // lattice backs behind the benches
+    for (const z of [18, 27]) { line([P(a - w + 0.06, b - d + 0.06, z), P(a + w - 0.06, b - d + 0.06, z)], "#6b4128", 2.4); line([P(a - w + 0.06, b - d + 0.06, z), P(a - w + 0.06, b + d - 0.06, z)], "#6b4128", 2.4); }
+    for (let i = 1; i < 11; i++) { const t = i / 11; line([P(a - w + 0.06 + t * (2 * w - 0.12), b - d + 0.06, 8), P(a - w + 0.06 + t * (2 * w - 0.12), b - d + 0.06, 27)], "#8a5836", 1.3); if (i < 9) line([P(a - w + 0.06, b - d + 0.06 + i / 9 * (2 * d - 0.12), 8), P(a - w + 0.06, b - d + 0.06 + i / 9 * (2 * d - 0.12), 27)], "#8a5836", 1.3); }
+    box(a - w + 0.14, b - d + 0.14, a + w - 0.14, b - d + 0.52, 7, 14, "#6f452c", "#a9724a"); box(a - w + 0.14, b - d + 0.52, a - w + 0.52, b + d - 0.2, 7, 14, "#6f452c", "#a9724a");
+    for (const u of [-0.22, 0.24, 0.66]) cushion(a + u, b - d + 0.33, 14, 0.17, "#4a8f70"); for (const v of [0.02, 0.4]) cushion(a - w + 0.33, b + v, 14, 0.17, "#4a8f70");
+    lowTable(a + 0.22, b + 0.2, 7, 0.28, 0.22, 7); teapot(a + 0.16, b + 0.18, 15); { const [X, Y] = P(a + 0.38, b + 0.26, 15); x.fillStyle = "#86a69c"; x.fillRect(X - 2.2, Y - 3, 4.4, 2.6); oval(X, Y - 0.6, 2.2, 1.1, "#6f8f86"); oval(X, Y - 3, 2.2, 1.1, "#a9c4ba"); }
+    post(1, -1); post(-1, 1); post(1, 1); for (const [p, q] of [[[-1, 1], [1, 1]], [[1, -1], [1, 1]]]) line([P(a + p[0] * (w - 0.02), b + p[1] * (d - 0.02), H - 6), P(a + q[0] * (w - 0.02), b + q[1] * (d - 0.02), H - 6)], "#6b4128", 3);
+    const E = [a - w - 0.24, b - d - 0.24, a + w + 0.24, b + d + 0.24], k = w - d; const [X, Y] = P(a, b, H + 27); roof(E, [a - k * 0.5 - 0.03, b - 0.06, a + k * 0.5 + 0.03, b + 0.06], H, 27, L.roof, { trim: "#6b4128", lift: 6 }); oval(X, Y - 0.5, 6, 3.2, "#3f6650"); oval(X, Y - 3, 4.4, 2.6, "#7fae92"); oval(X, Y - 7, 3.2, 3.6, "#5f9474"); oval(X - 1, Y - 8, 1.1, 1.4, "#a9cdb6");
   };
   // a cherry tree of the yard's own: the map draws it, so it sways and keeps its colour at night
   const yardTree = (a, b, k) => { const [X, Y] = P(a, b); if (x.trees) x.trees.push([X * sx, Y, k]); };
-  if (id === "garden") { gardenPart(lv); x.restore(); return; }
+  if (id === "garden") { gardenPart(lv % 10, Math.floor(lv / 10)); x.restore(); return; }
   const lampCol = id === "ramen" ? "#dc4532" : "#f2c25a";
   const shadow = (x0, y0, x1, y1) => { for (const [d, c] of [[0.62, 0.09], [0.46, 0.1], [0.32, 0.13]]) { x.beginPath(); [P(x0 - 0.2, y0), P(x1 + 0.2, y0 - 0.12), P(x1 + 0.2 + d * 0.7, y0 - 0.12 + d * 0.45), P(x1 + 0.2 + d * 0.7, y1 + 0.24 + d * 0.55), P(x0 - 0.2 + d * 0.3, y1 + 0.24 + d * 0.55), P(x0 - 0.2, y1 + 0.24)].forEach((q, i) => i ? x.lineTo(...q) : x.moveTo(...q)); x.closePath(); x.fillStyle = `rgba(38,48,24,${c})`; x.fill(); } };
 
   // ── the walk from the street to the steps ──
   { flat(-0.52, F + 0.2, 0.52, 2.2, 0, old ? "#8f8c84" : "#a5a198"); for (let i = 0; i < 5; i++) for (const k of [0, 1]) flat(k ? 0.02 : -0.48, F + 0.24 + i * 0.4, k ? 0.48 : -0.02, F + 0.6 + i * 0.4, 0, old ? ((i + k) % 2 ? "#9c9990" : "#a7a49a") : (i + k) % 2 ? "#b9b4a8" : "#c6c1b4", false); }
 
+  // the clinic's green cross, in its gable until it earns the big one
+  const crossSign = (k) => { const q = 11, [X, Y] = P(k.cx, k.y1 + 0.3, k.top - 22); x.save(); x.translate(X, Y); x.transform(1, 0.5, 0, 1, 0, 0); x.beginPath(); x.arc(0, 0, q + 2.4, 0, 7); x.fillStyle = "#355a46"; x.fill(); x.beginPath(); x.arc(0, 0, q, 0, 7); x.fillStyle = "#4a9c74"; x.fill(); crest(x, id, q); x.restore(); };
+  // what every place has in its yard from the day it's put right, and keeps
+  const firstThings = () => {
+    if (id === "hall") seat(1.9, 3.9, 3.0, 4.2);
+    if (id === "ramen") chalkboard(1.02, 3.55);
+    if (id === "inn") seat(0.8, 1.5, 1.7, 1.8);
+    if (id === "clinic") { fix("bed1", () => planter(-2.2, 1.45, -0.8, 1.95, ["#b39ae0", "#f0e6f6"])); fix("bed2", () => planter(-2.3, 2.1, -0.95, 2.5, ["#f0b545", "#ffffff"])); }
+    if (id === "dojo") fix("post1", () => trainingPost(-1.5, 2.15));
+    if (id === "library") fix("cart", () => bookCart(1.25, 1.65));
+    if (id === "bath" && lv < 4) tub(-1.75, 1.85, 15);
+  };
   if (lv < 2) {
     // ── LEVELS 0 AND 1: THE SAME BUILDING ── first derelict, then put right
-    const W = { hall: 1.24, ramen: 1.28, inn: 1.38, clinic: 1.14, dojo: 1.42, library: 1.0, bath: 1.14 }[id], D = { hall: 1.7, ramen: 1.8, inn: 1.65, clinic: 1.9, dojo: 1.65, library: 1.95, bath: 1.75 }[id], B = F - D;
-    const g = { ramen: "x", bath: "x", clinic: "y", library: "y" }[id], fy = g === "y" ? "x" : "y", age = (c, k0, k1, to) => mixHex(c, to, old ? k0 : k1);
-    shadow(-W, B, W, F);
-    const o = block({ x0: -W, x1: W, y0: B, y1: F, door: true, wall: age(L.wall, 0.5, 0.06, "#8d846c"), trim: age(L.trim, 0.45, 0, "#5e5445"), roof: age(L.roof, 0.36, 0.1, "#6f675a"), gable: g, pitch: { hall: 34, ramen: 29, inn: 32, clinic: 40, dojo: 42, library: 43, bath: 34 }[id], over: id === "dojo" ? 0.38 : 0.3, tall: 41, after: old ? (k, z, z1) => {
+    const [W, D, off, set] = FOOT[id], F1 = F - set, x0 = off - W, x1 = off + W, B = F1 - D;
+    const g = { ramen: "x", bath: "x", clinic: "y", library: "y" }[id], fy = g === "y" ? "x" : "y", age = (c, k0, k1, to) => mixHex(c, to, old ? k0 : k1); let o;
+    shadow(x0, B, x1, F1);
+    fix("walls", () => { o = block({ x0, x1, y0: B, y1: F1, door: true, plain: id === "clinic", stone: id === "hall" ? "#b3aea1" : undefined, wall: age(L.wall, 0.5, 0.06, "#8d846c"), trim: age(L.trim, 0.45, 0, "#5e5445"), roof: age(L.roof, 0.36, 0.1, "#6f675a"), gable: g, pitch: { hall: 34, ramen: 30, inn: 34, clinic: 44, dojo: 50, library: 46, bath: 36 }[id], over: { hall: 0.32, ramen: 0.36, inn: 0.32, clinic: 0.26, dojo: 0.44, library: 0.24, bath: 0.32 }[id], tall: { hall: 42, ramen: 44, inn: 40, clinic: 44, dojo: 43, library: 46, bath: 42 }[id], after: old ? (k, z, z1) => {
       // stains, and boards nailed squarely across each window
-      mould(on("y", F, -W, W, z, z1), 3); mould(on("x", W, B, F, z, z1), 3);
-      for (const s of [-1, 1]) { const c = (s * 0.44 + s * W) / 2 + s * 0.03, h = Math.min(0.8, W - 0.44 - 0.24) / 2 + 0.075; plank("y", F, c - h, c + h, z + 13, z + 13); plank("y", F, c - h, c + h, s < 0 ? z + 25 : z + 22, s < 0 ? z + 22 : z + 25); }
-      const m = Math.max(1, Math.round(D / 1.05)); for (let i = 0; i < m; i++) { const c = B + D * (i + 0.5) / m, h = D / m * 0.34 + 0.075; plank("x", W, c - h, c + h, i % 2 ? z + 14 : z + 12, i % 2 ? z + 12 : z + 14); plank("x", W, c - h, c + h, z + 23, z + 23); }
-    } : null });
+      mould(on("y", F1, x0, x1, z, z1), 3); mould(on("x", x1, B, F1, z, z1), 3);
+      for (const s of [-1, 1]) { const e = s < 0 ? x0 : x1, c = (s * 0.44 + e) / 2 + s * 0.03, h = Math.min(0.8, Math.abs(e) - 0.44 - 0.24) / 2 + 0.075; plank("y", F1, c - h, c + h, z + 13, z + 13); plank("y", F1, c - h, c + h, s < 0 ? z + 25 : z + 22, s < 0 ? z + 22 : z + 25); }
+      const m = Math.max(1, Math.round(D / 1.05)); for (let i = 0; i < m; i++) { const c = B + D * (i + 0.5) / m, h = D / m * 0.34 + 0.075; plank("x", x1, c - h, c + h, i % 2 ? z + 14 : z + 12, i % 2 ? z + 12 : z + 14); plank("x", x1, c - h, c + h, z + 23, z + 23); }
+    } : null }); });
     if (old) { hole(o.R, fy, 0.34, 0.42, 0.13, 0.26); hole(o.R, fy, 0.76, 0.6, 0.08, 0.17); if (!g) hole(o.R, "x", 0.55, 0.4, 0.12, 0.2); }
-    else {
-
-      if (id === "ramen") { crate(1.35, 1.5); barrel(0.95, 1.75, 0.8); } if (id === "clinic") { pot(1.05, 1.5, 1, "#b39ae0"); pot(1.5, 1.2, 0.85); }
-      if (id === "dojo") trainingPost(1.3, 1.6); if (id === "library") bookCart(1.2, 1.6); if (id === "bath") tub(1.45, 1.45, 16); if (id === "hall") noticeBoard(-1.45, 1.6); if (id === "inn") { box(0.85, 1.5, 1.7, 1.82, 5, 8, "#8a6444", "#b98a5c"); for (const a of [0.92, 1.56]) box(a, 1.54, a + 0.08, 1.78, 0, 5, "#6d4a30"); }
-    }
-    badge(base + 38);
+    if (id === "clinic" && !old) crossSign(o); else badge(base + { hall: 41, ramen: 50, inn: 42, clinic: 38, dojo: 45, library: 45, bath: 38 }[id], F1 + (id === "dojo" ? 0.6 : 0.42));
+    if (!old) firstThings();
     x.restore(); return;
   }
 
@@ -2463,14 +2505,15 @@ function drawBuilding(x, id, lv, flip) {
   const sand = (x0, y0, x1, y1) => { flat(x0, y0, x1, y1, 0, "#c9bda4"); for (let b = y0 + 0.1; b < y1; b += 0.11) line([P(x0 + 0.05, b), P(x1 - 0.05, b)], "rgba(140,124,96,0.4)", 0.8); };
 
   // ── LEVELS 2 TO 5, PLACE BY PLACE ──
-  const big = lv - 2;                                       // 0..3
+  // Levels only ever add. Each thing is named with the level it arrives at, and never moves after.
+  const [W, DEEP, off, set] = FOOT[id], F1 = F - set, B = F1 - DEEP; shadow(off - W, B, off + W, F1);
   if (id === "hall") {
     // the town hall: a broad hall with a clock tower standing up through its roof.
     // The clock tells the real time.
-    const W = [1.45, 1.75, 1.95, 2.1][big], B = F - [1.9, 2.3, 2.5, 2.65][big], two = lv >= 4; shadow(-W, B, W, F);
-    const k = block({ x0: -W, x1: W, y0: B, y1: F, door: true, floors: two ? 2 : 1, tall: 42, upper: 28, pitch: [36, 34, 32, 34][big], over: 0.32, shrink: 0.94, gold: lv >= 5 ? 1 : 0, sw: lv >= 3 ? 0.92 : 0.5, stoop: lv >= 3 ? 0.62 : 0, stone: "#b3aea1" });
+    const two = lv >= 4;
+    const k = block({ x0: -W, x1: W, y0: B, y1: F, door: true, floors: two ? 2 : 1, tall: 42, upper: 28, pitch: 34, over: 0.32, shrink: 0.94, gold: lv >= 5 ? 1 : 0, sw: lv >= 3 ? 0.92 : 0.5, stoop: lv >= 3 ? 0.62 : 0, stone: "#b3aea1" });
     if (lv >= 3) {
-      const h = [0, 50, 58, 70][big], t = [0, 0.56, 0.64, 0.74][big], cy = k.cy, y0 = cy - t, y1 = cy + t, top = k.top, V = k.y1 + 0.32, u = (V - y1) / (V - cy), rise = [36, 34, 32, 34][big], foot = top - rise + rise * (0.5 * u + 0.5 * u * u), z2 = top + h, w = lighter(L.wall, 0.1), tr = L.trim;
+      const h = 70, t = 0.74, cy = k.cy, y0 = cy - t, y1 = cy + t, top = k.top, V = k.y1 + 0.32, u = (V - y1) / (V - cy), rise = 34, foot = top - rise + rise * (0.5 * u + 0.5 * u * u), z2 = top + h, w = lighter(L.wall, 0.1), tr = L.trim;
       poly([P(-t, y1, foot), P(t, y1, foot), P(t, y1, z2), P(-t, y1, z2)], lit("y", w)); poly([P(t, y1, foot), P(t, cy, top - 2), P(t, y0, top - 2), P(t, y0, z2), P(t, y1, z2)], lit("x", w));
       for (const q of [-t + 0.06, t - 0.06]) poly(on("y", y1, q - 0.06, q + 0.06, foot, z2), lit("y", tr), false); for (const q of [y0 + 0.06, y1 - 0.06]) poly(on("x", t, q - 0.06, q + 0.06, q > cy ? foot + 1 : top - 2, z2), lit("x", tr), false);
       for (const q of [z2 - 5, z2 - h * 0.98 + 2]) { pane("y", y1, -t, t, q, q + 4.5, tr, false); pane("x", t, y0, y1, q, q + 4.5, tr, false); }
@@ -2484,11 +2527,11 @@ function drawBuilding(x, id, lv, flip) {
         const px = X - m * d, py = Y - m * m * 0.5 * d + d; anim({ type: "clock", x: px, y: py, r: R * 0.8, m: m * sx }); if (keep_) keep_.push([px * sx, py, R * 0.92, "255,206,130", "sign"]);
       };
       dial("x"); dial("y");
-      const e = t + 0.24, cap = [0, 34, 40, 46][big]; roof([-e, cy - e, e, cy + e], [0, cy, 0, cy], z2 - 1, cap, L.roof, { trim: tr, lift: 6 });
-      const [X, Y] = P(0, cy, z2 + cap); line([[X, Y - 4], [X, Y - 15 - big * 2]], "#c99a3e", 2.6); oval(X, Y - 5, 4.4, 4.2, "#e8bb4a"); oval(X, Y - 16 - big * 2, 2.6, 2.6, "#e8bb4a");
+      const e = t + 0.24, cap = 46; roof([-e, cy - e, e, cy + e], [0, cy, 0, cy], z2 - 1, cap, L.roof, { trim: tr, lift: 6 });
+      const [X, Y] = P(0, cy, z2 + cap); line([[X, Y - 4], [X, Y - 21]], "#c99a3e", 2.6); oval(X, Y - 5, 4.4, 4.2, "#e8bb4a"); oval(X, Y - 22, 2.6, 2.6, "#e8bb4a");
     }
     if (lv < 3) badge(base + 41);
-    if (lv < 3) noticeBoard(-1.5, 1.95);
+    if (lv < 3) newsBoard(3.2, 2.0, 0.85);
     else {
       // a pillared porch over the steps, with the name cut into its beam
       const w = 1.12, y0 = F + 0.24, y1 = F + 0.86, S = "#b3aea1", z = base + 37, post = (a, y) => { const [X, Y] = P(a, y, base); box(a - 0.11, y - 0.11, a + 0.11, y + 0.11, base, base + 4, "#a09a8c"); cyl(X, Y - 3, 3.7, 34, "#48689c"); box(a - 0.1, y - 0.1, a + 0.1, y + 0.1, z - 3, z, "#e2b85c"); };
@@ -2497,80 +2540,76 @@ function drawBuilding(x, id, lv, flip) {
       box(-w - 0.14, y0, w + 0.14, y1 - 0.02, z, z + 19, L.trim, "#7a5238"); pane("y", y1 - 0.018, -w, w, z + 1.8, z + 14, "#2c3a50", false); line([P(-w, y1 - 0.016, z + 1.8), P(w, y1 - 0.016, z + 1.8), P(w, y1 - 0.016, z + 14), P(-w, y1 - 0.016, z + 14), P(-w, y1 - 0.016, z + 1.8)], "#e2b85c", 1.1); for (const a of [-0.62, 0.62]) line([P(a - 0.26, y1 - 0.012, z + 7.7), P(a + 0.26, y1 - 0.012, z + 7.7)], "#e2b85c", 1.2); crestDisc(0, y1 + 0.02, z + 8, 8.4);
       roof([-w - 0.34, F - 0.02, w + 0.34, y1 + 0.1], [0, F - 0.02, 0, y1 + 0.1], z + 19, 24, L.roof, { trim: L.trim, wall: L.wall, gable: "y", lift: 0, gold: lv >= 5 ? 1 : 0 });
       // the square: guardian lions by the steps, the news board, stone lamps, and the village's old pine
-      guardian(-1.45, 2.4); guardian(1.45, 2.4); newsBoard(3.2, 2.0, [0, 0.62, 0.74, 0.85][big]);
-      if (lv >= 4) { oldPine(-3.1, 2.7, 0.8 + (big - 2) * 0.16); stoneLamp(-1.1, 4.2); stoneLamp(1.1, 4.2); }
-      if (lv >= 5) { seat(1.9, 3.9, 3.0, 4.2); stoneLamp(4.2, -0.4); stoneLamp(4.2, 1.4); }
+      guardian(-1.45, 2.4); guardian(1.45, 2.4); newsBoard(3.2, 2.0, 0.85);
+      from(5, "pine", () => oldPine(-3.1, 2.7, 0.96));
+      if (lv >= 4) for (const [a, b] of [[4.2, -0.4], [4.2, 1.4], [-1.1, 4.2], [1.1, 4.2]]) stoneLamp(a, b);
     }
+    firstThings();
   } else if (id === "ramen") {
     // an open-front noodle bar, with a bowl on the roof that keeps getting bigger
-    const W = [1.35, 1.5, 1.62, 1.7][big], B = F - [1.9, 2.1, 2.3, 2.4][big]; shadow(-W, B, W, F);
     if (lv >= 4) { flat(-2.35, 1.35, -0.6, 2.35, 0, "#8a6444"); for (let b = 1.5; b < 2.35; b += 0.14) line([P(-2.35, b), P(-0.6, b)], "rgba(50,30,20,0.35)", 0.9); }
     const k = block({ x0: -W, x1: W, y0: B, y1: F, open: "shop", door: true, floors: lv >= 4 ? 2 : 1, balcony: lv >= 4, tall: 44, upper: 30, gable: "x", pitch: 30, over: 0.36, shrink: 0.9, gold: lv >= 5 ? 1 : 0 });
     // the counter and stools
     box(-W + 0.05, F + 0.12, -0.5, F + 0.34, base, base + 15, "#7d4a2f", "#c08a58"); box(0.5, F + 0.12, W - 0.05, F + 0.34, base, base + 15, "#7d4a2f", "#c08a58");
-    const n = 2 + (big > 0); for (let i = 0; i < n; i++) for (const s of [-1, 1]) { const [X, Y] = P(s * (0.68 + i * 0.36), F + 0.62); line([[X, Y], [X, Y - 12]], "#8f9296", 2.2); oval(X, Y, 4.5, 2.2, "#5d5f63"); oval(X, Y - 11, 6, 3.2, "#8d2c21"); oval(X, Y - 13, 6, 3.2, "#cf4a38"); }
+    const n = 3; for (let i = 0; i < n; i++) for (const s of [-1, 1]) { const [X, Y] = P(s * (0.68 + i * 0.36), F + 0.62); line([[X, Y], [X, Y - 12]], "#8f9296", 2.2); oval(X, Y, 4.5, 2.2, "#5d5f63"); oval(X, Y - 11, 6, 3.2, "#8d2c21"); oval(X, Y - 13, 6, 3.2, "#cf4a38"); }
 
-    for (let i = 0; i < 3 + big; i++) lantern(-W + (i + 0.5) * 2 * W / (3 + big), F + 0.33, base + 28, "#dc4532", 5);
-    if (lv >= 3) { const z = base + 50, yb = F + 0.12, hw = 0.3 + big * 0.06; box(-hw, yb - 0.3, hw, yb + 0.16, z - 5, z, "#5d3524", "#7a4a30"); const [bx, by] = P(0, yb - 0.02, z + 1); bowl(bx, by, [0, 19, 24, 30][big]); } else { badge(base + 50); }
-    if (lv >= 3) { table(1.35, 1.95, "#c9432f", lv >= 4); } if (lv >= 4) table(-1.5, 1.9, "#c9432f", true);
-    if (lv >= 3) chalkboard(1.02, 3.55); if (lv >= 4) teaCart(3.05, -0.75);
-    if (lv >= 4) { const [X, Y] = P(W + 0.42, F + 0.3), h = lv >= 5 ? 104 : 88; line([[X, Y], [X, Y - h]], "#3a2a26", 3.4); x.fillStyle = "#3a2420"; x.fillRect(X + 1, Y - h, 19, 62); x.fillStyle = "#ffe9b0"; x.fillRect(X + 3, Y - h + 2, 15, 58); x.save(); x.translate(X + 10.5, Y - h + 11); x.scale(sx, 1); x.beginPath(); x.arc(0, 0, 7, 0, 7); x.fillStyle = "#b53325"; x.fill(); crest(x, id, 6.4); x.restore(); for (let i = 0; i < 3; i++) { const q = Y - h + 25 + i * 12; line([[X + 6, q], [X + 15, q]], "#8d2c21", 2); line([[X + 10.5, q - 3], [X + 10.5, q + 6]], "#8d2c21", 2); line([[X + 7, q + 5], [X + 14, q + 5]], "#8d2c21", 1.6); } }
-    if (lv >= 4) vegetables(2.75, 1.15);
+    for (let i = 0; i < 6; i++) lantern(-W + (i + 0.5) * 2 * W / 6, F + 0.33, base + 28, "#dc4532", 5);
+    if (lv >= 3) { const z = base + 50, yb = F + 0.12, hw = 0.48; box(-hw, yb - 0.3, hw, yb + 0.16, z - 5, z, "#5d3524", "#7a4a30"); const [bx, by] = P(0, yb - 0.02, z + 1); bowl(bx, by, 30); } else { badge(base + 50); }
+    if (lv >= 3) { table(1.35, 1.95, "#c9432f", true); } if (lv >= 4) table(-1.5, 1.9, "#c9432f", true);
+    firstThings(); if (lv >= 5) teaCart(3.05, -0.75);
+    if (lv >= 5) { const [X, Y] = P(W + 0.42, F + 0.3), h = 104; line([[X, Y], [X, Y - h]], "#3a2a26", 3.4); x.fillStyle = "#3a2420"; x.fillRect(X + 1, Y - h, 19, 62); x.fillStyle = "#ffe9b0"; x.fillRect(X + 3, Y - h + 2, 15, 58); x.save(); x.translate(X + 10.5, Y - h + 11); x.scale(sx, 1); x.beginPath(); x.arc(0, 0, 7, 0, 7); x.fillStyle = "#b53325"; x.fill(); crest(x, id, 6.4); x.restore(); for (let i = 0; i < 3; i++) { const q = Y - h + 25 + i * 12; line([[X + 6, q], [X + 15, q]], "#8d2c21", 2); line([[X + 10.5, q - 3], [X + 10.5, q + 6]], "#8d2c21", 2); line([[X + 7, q + 5], [X + 14, q + 5]], "#8d2c21", 1.6); } }
+    from(4, "greens", () => vegetables(2.75, 1.15));
 
   } else if (id === "inn") {
     // a long guest house with balconies, and an owl keeping watch over the door
-    const W = [1.45, 1.6, 1.7, 1.75][big], B = F - [1.7, 1.8, 1.9, 1.95][big]; shadow(-W, B, W, F);
     if (lv >= 4) block({ x0: -W + 0.1, x1: -W + 1.2, y0: B - 1.45, y1: B - 0.45, floors: lv - 1, tall: 40, upper: 28, pitch: 28, over: 0.28, shrink: 0.97, balcony: true });
-    const k = block({ x0: -W, x1: W, y0: B, y1: F, door: true, floors: [2, 2, 3, 3][big], balcony: true, tall: 40, upper: 29, pitch: [34, 32, 34, 34][big], over: 0.32, shrink: 0.97, gold: lv >= 5 ? 1 : 0 });
-    if (lv < 3) { badge(base + 42); andon(-0.98, 2.4); andon(0.98, 2.4); }
+    const k = block({ x0: -W, x1: W, y0: B, y1: F, door: true, floors: lv >= 4 ? 3 : 2, balcony: true, tall: 40, upper: 29, pitch: 34, over: 0.32, shrink: 0.97, gold: lv >= 5 ? 1 : 0 });
+    firstThings();
+    if (lv < 3) { badge(base + 42); andon(1.0, 2.5); andon(-1.0, 2.7); }
     else {
       const X1 = W + 0.2, y0 = -1.5, y1 = 1.45;
-      if (lv >= 4) { yardTree(X1 + 1.9, y0 - 1.0, 1.3); fence(X1 + 0.1, y0 - 0.35, X1 + 2.5, y0 - 0.35, 27); bamboo(X1 + 1.95, y0 - 0.05, X1 + 2.45, y0 + 0.95, 9 + big, 62); bushy(X1 + 1.95, y0 + 1.45, 0.8); }
+      if (lv >= 4) { yardTree(X1 + 1.9, y0 - 1.0, 1.3); fence(X1 + 0.1, y0 - 0.35, X1 + 2.5, y0 - 0.35, 27); fix("bamboo", () => bamboo(X1 + 1.95, y0 - 0.05, X1 + 2.45, y0 + 0.95, 12, 62)); fix("bush1", () => bushy(X1 + 1.95, y0 + 1.45, 0.8)); }
       deck(X1, y0, X1 + 1.5, y1, base); noren(-0.64, 0.64, F + 0.16, base + 11.5, base + 33); sandals(-0.42, 2.45, 0.6);
-      if (lv >= 4) { boulder(x, ...P(X1 + 1.85, y1 + 0.05), 8, 9, "#8d897e"); boulder(x, ...P(X1 + 1.98, y1 - 0.45), 6, 6, "#7c7b74"); bushy(X1 + 1.15, y1 + 0.5, 0.85); }
-      blossomJar(-0.98, 1.5); if (lv >= 4) towelStand(-2.4, 1.6); andon(1.0, 2.5); andon(-1.0, 2.7); innPost(-4.1, 2.15, true);
+      if (lv >= 4) { boulder(x, ...P(X1 + 1.85, y1 + 0.05), 8, 9, "#8d897e"); boulder(x, ...P(X1 + 1.98, y1 - 0.45), 6, 6, "#7c7b74"); fix("bush2", () => bushy(X1 + 1.15, y1 + 0.5, 0.85)); }
+      fix("jar", () => blossomJar(-0.98, 1.5)); if (lv >= 5) towelStand(-2.4, 1.6); andon(1.0, 2.5); andon(-1.0, 2.7); innPost(-4.1, 2.15, true);
     }
   } else if (id === "clinic") {
     // a white apothecary with herb beds and a glasshouse
-    const W = [1.2, 1.25, 1.3, 1.4][big], B = F - [2.0, 2.2, 2.3, 2.4][big], off = lv >= 3 ? -0.2 : 0; shadow(-W + off, B, W, F);
-    const k = block({ x0: -W + off, x1: W + off, y0: B, y1: F, door: true, floors: lv >= 4 ? 2 : 1, tall: 44, upper: 30, gable: "y", pitch: [42, 44, 42, 44][big], over: 0.26, shrink: 0.88, gold: lv >= 5 ? 1 : 0, plain: true });
+    const k = block({ x0: -W + off, x1: W + off, y0: B, y1: F, door: true, floors: lv >= 4 ? 2 : 1, tall: 44, upper: 30, gable: "y", pitch: 44, over: 0.26, shrink: 0.88, gold: lv >= 5 ? 1 : 0, plain: true });
  
-    if (lv >= 3) grand(F + 0.26, base + (lv >= 4 ? 48 : 40));
-    else { const r = [9, 11][big], [X, Y] = P(k.cx, k.y1 + 0.3, k.top - 22); x.save(); x.translate(X, Y); x.transform(1, 0.5, 0, 1, 0, 0); x.beginPath(); x.arc(0, 0, r + 2.4, 0, 7); x.fillStyle = "#355a46"; x.fill(); x.beginPath(); x.arc(0, 0, r, 0, 7); x.fillStyle = "#4a9c74"; x.fill(); crest(x, id, r); x.restore(); }
-    planter(-2.2, 1.45, -0.8, 1.95, ["#b39ae0", "#f0e6f6"]); if (lv >= 4) planter(-2.3, 2.1, -0.95, 2.5, ["#f0b545", "#ffffff"]);
-    if (lv < 3) { pot(1.0, 1.55, 1, "#e77f9d"); pot(1.55, 1.25, 1); pot(1.7, 0.6, 0.9, "#f0b545"); }
-    if (lv >= 3) glasshouse(W + 0.12, [0, -0.7, -1.2, -1.55][big], [0, 2.2, 2.4, 2.55][big], [0, 0.75, 0.8, 0.9][big], [0, 26, 30, 38][big]);
-    if (lv >= 3) { pot(1.0, 1.6, 1, "#e77f9d"); pot(1.55, 1.5, 0.95); medicineTable(3.65, 3.8); }
+    if (lv >= 3) grand(F + 0.26, base + 48); else crossSign(k);
+    firstThings();
+    from(4, "glass", () => glasshouse(W + 0.12, -1.55, 2.55, 0.9, 38));
+    from(2, "pots", () => { pot(1.0, 1.6, 1, "#e77f9d"); pot(1.55, 1.5, 0.95); });
+    from(3, "table", () => medicineTable(3.65, 3.8));
+    from(5, "pavilion", () => restPavilion(-3.45, 3.6));
   } else if (id === "dojo") {
     // a wide, low hall thrown open to a sand training yard
-    const W = [1.5, 1.62, 1.75, 1.85][big], F1 = F - 0.35, B = F1 - [1.6, 1.75, 1.85, 1.95][big]; shadow(-W, B, W, F1);
     sand(-2.4, 0.95, 2.45, 2.4); flat(-0.5, F, 0.5, 2.4, 0, "#b9b4a8"); 
-    const k = block({ x0: -W, x1: W, y0: B, y1: F1, open: "hall", door: true, floors: lv >= 5 ? 2 : 1, tall: 43, upper: 28, pitch: [44, 48, 52, 44][big], over: 0.44, shrink: 0.7, gold: lv >= 5 ? 2 : lv >= 4 ? 1 : 0, sw: 0.6 });
+    const k = block({ x0: -W, x1: W, y0: B, y1: F1, open: "hall", door: true, floors: lv >= 5 ? 2 : 1, tall: 43, upper: 28, pitch: lv >= 5 ? 44 : 50, over: 0.44, shrink: 0.7, gold: lv >= 5 ? 2 : lv >= 4 ? 1 : 0, sw: 0.6 });
     for (let a = -W + 0.06; a <= W; a += (2 * W - 0.12) / 4) { const [X, Y] = P(a, F1 + 0.28, base), g = x.createLinearGradient(X - 4, 0, X + 4, 0); g.addColorStop(0, "#d0553f"); g.addColorStop(1, "#7d2a20"); x.fillStyle = g; x.fillRect(X - 3.6, Y - 38, 7.2, 39); x.fillStyle = "#3a2b28"; x.fillRect(X - 4.4, Y - 3, 8.8, 4); }
     if (lv < 3) badge(base + 45, F1 + 0.6); else grand(F1 + 0.5, base + 52);
-    if (lv === 2) { dummy(1.25, 1.7); trainingPost(1.95, 1.5); }
-    if (lv >= 3) { ring(0.85, 1.28, 2.2, 2.42); rack(-2.2, 1.55); dummy(-1.05, 1.5); trainingPost(-1.5, 2.15); }
-    if (lv >= 4) { armoury(lv >= 5); trainingPost(-1.0, 2.25); drum(2.45, 0.35, 12); }
+    from(2, "dummy", () => dummy(-1.05, 1.5)); firstThings();
+    from(3, "ring", () => { ring(0.85, 1.28, 2.2, 2.42); rack(-2.2, 1.55); });
+    from(4, "arms", () => armoury(lv >= 5)); if (lv >= 5) drum(2.45, 0.35, 12);
 
     if (lv >= 4) { const a = P(-0.72, 2.38), b = P(0.72, 2.38); for (const u of [a, b]) { x.fillStyle = "#c2432f"; x.fillRect(u[0] - 4, u[1] - 62, 8, 62); x.fillStyle = "#3a2b28"; x.fillRect(u[0] - 5, u[1] - 6, 10, 7); } const m = (e, h, w, c) => line([[a[0] - e * 1, a[1] - h - e * 0.5], [b[0] + e, b[1] - h + e * 0.5]], c, w); m(3, 46, 5, "#b23b29"); m(12, 62, 7, "#c94a35"); m(15, 67, 5, "#3b3338"); }
   } else if (id === "library") {
     // a tall book tower that ends in an observatory
-    const W = [1.05, 1.2, 1.32, 1.42][big], B = F - W * 2, fl = [2, 2, 3, 3][big]; shadow(-W, B, W, F);
+    const fl = lv >= 4 ? 3 : 2;
     const k = block({ x0: -W, x1: W, y0: B, y1: F, door: true, floors: fl, tall: 46, upper: 34, gable: "y", pitch: 46, over: 0.24, shrink: 0.88, win: "books", gold: lv >= 5 ? 2 : 0 });
-    if (lv >= 4) block({ x0: W, x1: W + 1.0, y0: B + 0.45, y1: F - 0.5, join: true, floors: 1, tall: 34, gable: "x", pitch: 22, over: 0.2, win: "books" });
+    if (lv >= 5) block({ x0: W, x1: W + 1.0, y0: B + 0.45, y1: F - 0.5, join: true, floors: 1, tall: 34, gable: "x", pitch: 22, over: 0.2, win: "books" });
  if (lv < 3) badge(base + 45); else grand(F + 0.24, base + 50);
     // a quiet garden to read in
-    if (lv < 3) bookCart(1.25, 1.65);
-    else {
-      yardTree(-3.9, -0.4, 1.35); bookShelves(-4.33, 2.1, 3.75); flatBooks(-4.35, 1.3, 0, ["#8f3a30", "#c08a3c", "#3c6650", "#2f4a78"], 0.22, 0.17);
-      readingNook(-2.55, 2.75); if (lv >= 4) { scrollCrate(-4.55, 4.12); calligraphy(3.95, 1.25); lowFence(-4.1, 4.68, -1.8, 4.68, 9); } if (lv >= 5) { shogi(2.15, 3.1); lowFence(1.45, 4.88, 3.05, 4.88, 9); lowFence(3.2, 3.3, 3.2, 4.72, 9); }
-    }
+    firstThings();
+    from(3, "ink", () => calligraphy(3.95, 1.25));
+    from(4, "nook", () => { yardTree(-3.9, -0.4, 1.35); bookShelves(-4.33, 2.1, 3.75); flatBooks(-4.35, 1.3, 0, ["#8f3a30", "#c08a3c", "#3c6650", "#2f4a78"], 0.22, 0.17); readingNook(-2.55, 2.75); scrollCrate(-4.55, 4.12); lowFence(-4.1, 4.68, -1.8, 4.68, 9); });
+    from(5, "shogi", () => { shogi(2.15, 3.1); lowFence(1.45, 4.88, 3.05, 4.88, 9); lowFence(3.2, 3.3, 3.2, 4.72, 9); });
   } else if (id === "bath") {
     // a bathhouse behind its hot springs, with a tall brick chimney
-    const W = [1.2, 1.25, 1.3, 1.38][big], F1 = F - (lv >= 3 ? 0.1 : 0), B = F1 - [1.8, 1.9, 2.0, 2.1][big], off = lv >= 3 ? -0.25 : 0; shadow(-W + off, B, W, F1);
     if (lv >= 3) fence(W + 0.2, B - 0.05, 2.55, B - 0.05, 26); if (lv >= 4) fence(-2.75, 1.0, -2.75, 2.6, 22);
 
-    const k = block({ x0: -W + off, x1: W + off, y0: B, y1: F1, door: true, floors: lv >= 4 ? 2 : 1, tall: 42, upper: 29, gable: "x", pitch: [36, 38, 36, 36][big], over: 0.32, shrink: 0.86, gold: lv >= 5 ? 1 : 0 });
+    const k = block({ x0: -W + off, x1: W + off, y0: B, y1: F1, door: true, floors: lv >= 4 ? 2 : 1, tall: 42, upper: 29, gable: "x", pitch: 36, over: 0.32, shrink: 0.86, gold: lv >= 5 ? 1 : 0 });
 
     // a small tiled porch on two posts, the badge hung in its gable
 
@@ -2578,11 +2617,10 @@ function drawBuilding(x, id, lv, flip) {
       pane("y", y + 0.05, -w, w, z - 5, z, L.trim); roof([-w - 0.16, F1 - 0.02, w + 0.16, y + 0.2], [0, F1 - 0.02, 0, y + 0.2], z - 1, 24, L.roof, { trim: L.trim, wall: L.wall, gable: "y", lift: 0, gold: lv >= 5 ? 1 : 0 });
       if (lv < 3) sign("y", 0, y + 0.22, z + 8, (c) => { const r = 8.4; c.beginPath(); c.arc(0, 0, r + 1.8, 0, 7); c.fillStyle = lv >= 5 ? "#e8bb4a" : darker(L.trim, 0.1); c.fill(); c.beginPath(); c.arc(0, 0, r, 0, 7); c.fillStyle = L.cloth; c.fill(); crest(c, id, r); }); }
     if (lv >= 3) grand(F1 + 0.5, base + 60);
-    if (lv === 2) { spring(1.55, 1.35, 27, 14); tub(-1.35, 1.75, 14); }
-    if (lv === 3) { spring(1.85, 0.75, 36, 19); tub(-1.45, 1.75, 15); }
+    firstThings();
     // the waterfall rock stands behind the pool, so the water laps over its foot
     const fall = lv >= 5 ? P(2.0, -0.32) : null;
-    if (fall) {
+    if (fall) fix("rocks", () => {
       const [X, Y] = fall;
       for (const q of [[X + 17, Y - 8, 15, 38, "#75736c"], [X - 15, Y - 6, 12, 30, "#7f7c73"], [X + 1, Y - 9, 16, 50, "#86827a"], [X + 28, Y + 1, 10, 18, "#85827a"]]) boulder(x, ...q);
       leaves(X - 17, Y - 33, 8, 5, GREEN, 36); leaves(X + 18, Y - 45, 8, 5, GREEN, 36);
@@ -2593,8 +2631,8 @@ function drawBuilding(x, id, lv, flip) {
       boulder(x, X, Y - 1, 13.5, 22, "#7a776f"); oval(X, Y - 21.5, 9.6, 3, "#55534c"); oval(X, Y - 21.8, 8.4, 2.4, "#3f7f86");
       x.beginPath(); x.moveTo(X - 7, Y - 21); x.lineTo(X + 7, Y - 21); x.lineTo(X + 8, Y + 1); x.quadraticCurveTo(X, Y + 4, X - 8, Y + 1); x.closePath(); x.fillStyle = "rgba(40,48,48,0.5)"; x.fill();
       boulder(x, X - 15, Y + 1, 7.5, 12, "#8d897e"); boulder(x, X + 15.5, Y + 1, 8, 13, "#7c7972");
-    }
-    if (lv >= 4) { spring(1.9, 0.6, 42, 23); if (fall) anim({ type: "falls", x: fall[0], y: fall[1] }); cedarTub(-1.75, 1.85, lv >= 5 ? 31 : 28); }
+    });
+    from(2, "spring", () => spring(1.9, 0.6, 42, 23)); if (fall) anim({ type: "falls", x: fall[0], y: fall[1] }); if (lv >= 4) cedarTub(-1.75, 1.85, 31);
   }
   x.restore();
 }
@@ -3310,19 +3348,21 @@ const wx = (c, r) => ORIGIN_X + (c - r) * TW2;
 const wy = (c, r) => ORIGIN_Y + (c + r) * TH2;
 const VIEW_BOX = { x0: MID.x - 780, x1: MID.x + 780, y0: MID.y - 1000, y1: MID.y + 900 };
 const LAND = { night: "#4a6250", day: "#7f9764" };      // the grass past the edge of the picture
-// Lampposts beside every front walk. They're part of the town, not decorations.
-const LAMPS = Object.values(MAP_PLOTS).flatMap(p => [{ c: p.c + (p === MAP_PLOTS.library ? 1.05 : p === MAP_PLOTS.dojo ? 1.4 : -1.2), r: p.r + LOT - 0.98, lc: p.c + (p === MAP_PLOTS.library ? 1.05 : p === MAP_PLOTS.dojo ? 1.4 : -1.2), lr: p.r + LOT - 0.1 }, { c: p.c + LOT - 0.98, r: p.r - 1.2, lc: p.c + LOT - 0.1, lr: p.r - 1.2 }]);
-
-// More of them along the outer streets, and at the corners with no lanterns strung across.
-{ const lots = new Set(Object.values(MAP_PLOTS).map(p => p.c + "," + p.r)), B = [6, 18, 30, 42, 54, 66];
+// Lampposts: one to each stretch of street, the same distance apart all over town. The street corners have their
+// strings of lanterns. They're part of the town, not decorations.
+const LAMPS = [];
+{ const at = Object.fromEntries(Object.entries(MAP_PLOTS).map(([id, p]) => [p.c + "," + p.r, id])), B = [6, 18, 30, 42, 54, 66], NEAR = { hall: -3, library: 1.05, clinic: 1.6, dojo: 1.2 }, SIDE = { hall: -3, dojo: 1.8 };
   const add = (c, r, lc, lr) => { const X = wx(c, r) - MID.x, Y = wy(c, r) - MID.y; if (Math.abs(X) < 800 && Y > -640 && Y < 900) LAMPS.push({ c, r, lc, lr }); };
-  for (const q of STREETS) for (const m of B) { const one = lots.has(m + "," + (q - LOT)); for (const d of one ? [3.4] : [-3, 3]) { const e = one ? 1 : -1; add(m + d, q + 0.98 * e, m + d, q + 0.1 * e); add(q + 0.98 * e, m + d, q + 0.1 * e, m + d); } }
+  for (const q of STREETS) for (const m of B) {
+    const A = at[m + "," + (q - LOT)], C = at[(q - LOT) + "," + m], d = (id, flip) => !id ? 0 : !!MAP_PLOTS[id].flip === flip ? NEAR[id] ?? -1.4 : SIDE[id] ?? 0;      // clear of the front walk
+    const u = m + d(A, false), v = m + d(C, true); add(u, q - 0.98, u, q - 0.1); add(q - 0.98, v, q - 0.1, v);
+  }
 }
 
 // Small, repeatable randomness, so the map is the same every time you open it.
 function rnd(a, b, salt) { return roll(`${a},${b},${salt}`); }
 
-const POND = { c: 40.05, r: 54 };
+const POND = { c: 42, r: 55.75 };
 const GARDEN = { c: 42, r: 54 };      // the middle of the pond garden's lot    // the pond garden, bottom left
 const FIELD = { c: 53.4, r: 41.4 };   // the rice fields, bottom right
 const onStreet = (c, r, pad = 0) => STREETS.some(q => Math.abs(c - q) < STREET_W + pad || Math.abs(r - q) < STREET_W + pad);
@@ -3346,7 +3386,7 @@ const TAG_Y = { hall: 126, inn: 84, library: 142, ramen: 96, dojo: 92, clinic: 5
 const YARDS = {
   hall: [[-2.4, -2, 2.4, 3], [-4.4, 1.4, -1.8, 4], [1.6, 1.4, 4.4, 3], [1.8, 3.8, 3.1, 4.4], [3.9, -0.7, 4.5, 1.7], [-1.4, 3.9, 1.4, 4.5]],
   inn: [[1.9, -2.6, 4.5, 2.2], [-4.2, 1.1, 1.4, 3]], library: [[-4.9, -1.5, -0.9, 4.6], [1.2, 0.8, 5, 4.8], [-2, -2, 2.7, 2]],
-  clinic: [[-2.4, 1.3, -0.7, 2.6], [0.9, -1.6, 2.5, 2], [2.3, 3.3, 4.9, 4.3]], bath: [[0.6, -1, 3.2, 2.3], [-2.9, 0.9, -0.4, 2.9]], ramen: [[-2.4, 1, 2.6, 3], [2.4, -1.7, 3.8, 1.8], [0.6, 3.2, 1.4, 3.9]], dojo: [[-2.6, 0.9, 3, 3], [2, -5, 5, -0.5]],
+  clinic: [[-5, 2, -2, 5], [-2.4, 1.3, -0.7, 2.6], [0.9, -1.6, 2.5, 2], [2.3, 3.3, 4.9, 4.3]], bath: [[0.6, -1, 3.2, 2.3], [-2.9, 0.9, -0.4, 2.9]], ramen: [[-2.4, 1, 2.6, 3], [2.4, -1.7, 3.8, 1.8], [0.6, 3.2, 1.4, 3.9]], dojo: [[-3.6, -2, 2.2, 3], [2, -5, 5, -0.5]],
 };
 const MAP_LAYOUT = (() => {
   // tiles under each building and its steps
@@ -3374,7 +3414,8 @@ const MAP_LAYOUT = (() => {
     const k = rnd(i, j, "kind"), pink = k > 0.45 && !pinks.some(q => Math.hypot(q[0] - X, (q[1] - Y) * 1.3) < 235); if (pink) pinks.push([X, Y]);
     woods.push({ kind: pink ? "tree-2" : k < 0.2 ? "tree-1" : k > 0.93 ? "bush" : "tree-4", c: Math.floor(c), r: Math.floor(r), x: X, y: Y, sc: 1.05 + rnd(i, j, "sz") * 0.3 });
   }
-  for (let c = 42; c < 47; c++) for (let r = 49; r < 59; r++) blocked.add(c + "," + r);      // the pond garden
+  for (let c = 41; c < 43; c++) blocked.add(c + ",53");
+  for (let c = 37; c < 47; c++) for (let r = 49; r < 53; r++) blocked.add(c + "," + r);      // the pond garden
   return { blocked, woods };
 })();
 
@@ -3391,10 +3432,11 @@ const STARTER_SPOTS = [
   ["tree-4", 37, 31], ["tree-2", 45, 25], ["tree-4", 42, 25],
   ["tree-4", 37, 43], ["tree-2", 41, 37], ["tree-1", 44, 38],
   WELL_SPOT,
-  ["street-lamp", 38, 51], ["bench", 40, 50], ["signpost", 23, 49], 
+  ["bench", 45, 56], ["signpost", 23, 49], 
 ];
 // When a building's yard grows, only what's in the way moves: your things to the nearest open spot, ours away.
 function clearDecor(items) {
+  items = items.map(d => d.free && d.kind === "bench" && d.c === 40 && d.r === 50 ? { ...d, c: 45, r: 56 } : d);
   const keep = items.filter(d => onLand(d.c, d.r)), used = new Set(keep.map(d => d.c + "," + d.r));
   for (const d of items) {
     if (d.free || onLand(d.c, d.r)) continue; let best = null;
@@ -3428,7 +3470,7 @@ function settleDecor(items) {
   }
   return [...out, ...starterDecor().filter(d => !used.has(d.c + "," + d.r))];
 }
-const STARTER_VERSION = 10;
+const STARTER_VERSION = 11;
 // The village grew from 42 tiles across to 60, so what you'd placed spreads out with it.
 const spreadDecor = (items) => items.map(d => ({ ...d, c: Math.round((d.c - 20.5) * 1.5 + 29.5), r: Math.round((d.r - 20.5) * 1.5 + 29.5) }));
 
@@ -3473,8 +3515,8 @@ function drawGroundArt(x) {
     for (const k of [-0.4, 0, 0.4]) { ln(at(a + k, b - 0.8), at(a + k, b + 0.8), "rgba(92,90,104,0.5)", 1); ln(at(a - 0.8, b + k), at(a + 0.8, b + k), "rgba(92,90,104,0.5)", 1); }
   }
   // the front walk: slabs from the bottom step out to the street
-  for (const p of Object.values(MAP_PLOTS)) {
-    const y0 = 2.0, y1 = LOT - STREET_W + 0.1, w = 0.66, q = (a0, b0, a1, b1, col, dy) => p.flip ? quad(p.c + b0, p.r + a0, p.c + b1, p.r + a1, col, dy) : quad(p.c + a0, p.r + b0, p.c + a1, p.r + b1, col, dy);
+  for (const [id, p] of Object.entries(MAP_PLOTS)) {
+    const o = SLIDE[id] || 0, y0 = 2.0, y1 = LOT - STREET_W + 0.1, w = 0.66, q = (a0, b0, a1, b1, col, dy) => p.flip ? quad(p.c + b0, p.r + a0 + o, p.c + b1, p.r + a1 + o, col, dy) : quad(p.c + a0 + o, p.r + b0, p.c + a1 + o, p.r + b1, col, dy);
     q(-w, y0, w, y1, "#aaa7a4"); edge("#827f82", 1.6);
     const n = 6; for (let i = 0; i < n; i++) for (const k of [0, 1]) { const b0 = y0 + (y1 - y0) * i / n, b1 = y0 + (y1 - y0) * (i + 1) / n; q(k ? 0.03 : -w + 0.05, b0 + 0.03, k ? w - 0.05 : -0.03, b1 - 0.03, (i + k) % 2 ? "#9d9a9a" : "#b5b2ae"); }
   }
@@ -4023,21 +4065,23 @@ function spotsIn(S, D) {
   if (SPOTS.key === key) return SPOTS.list;
   const out = [], look = (dc, dr) => facing((dc - dr) * 32, (dc + dr) * 16);
   // round the buildings: a runs along the front, b comes out toward the street
-  const yard = (id, a, b, pose, da, db, o = {}) => { const p = MAP_PLOTS[id], at = (u, v) => p.flip ? [p.c + v, p.r + u] : [p.c + u, p.r + v], col = o.col ?? a; out.push({ key: `${id}${lvOf(id)}:${a},${b}`, home: id, at: at(a, b), via: [at(col, LOT - 0.4), ...(o.by || []).map(q => at(...q))], node: at(Math.round(col), LOT), back: p.c + p.r + 1.6, pose, dir: p.flip ? look(db, da) : look(da, db), who: ANYONE, secs: 14, side: p.flip ? -1 : 1, ...o }); };
+  const yard = (id, a, b, pose, da, db, o = {}) => { const p = MAP_PLOTS[id], o_ = SLIDE[id] || 0, at = (u, v) => p.flip ? [p.c + v, p.r + u + o_] : [p.c + u + o_, p.r + v], col = o.col ?? a; out.push({ key: `${id}${lvOf(id)}:${a},${b}`, home: id, at: at(a, b), via: [at(col, LOT - 0.4), ...(o.by || []).map(q => at(...q))], node: at(Math.round(col), LOT), back: p.c + p.r + 1.6, pose, dir: p.flip ? look(db, da) : look(da, db), who: ANYONE, secs: 14, side: p.flip ? -1 : 1, ...o }); };
   for (const b of BUILDINGS) {
     const id = b.id, lv = lvOf(id); if (id !== "hall" && !S.built.has(id)) continue;
-    if (id === "hall") { if (lv < 3) { yard(id, 0.95, 2.75, "sweep", -1, 0.2, { who: GROWN }); yard(id, -1.5, 2.6, "browse", 0, -1, { col: -1.7, secs: 9 }); } else { yard(id, 1.55, 3.4, "sweep", -1, 0.2, { who: GROWN }); yard(id, 3.2, 2.66, "browse", 0, -1, { col: 3.4, secs: 10 }); if (lv >= 5) for (const a of [2.15, 2.75]) yard(id, a, 4.14, "sit", 0, 1, { secs: 18 }); } }
-    if (id === "ramen") { if (lv >= 2) for (const a of lv >= 4 ? [-1.04, -0.68] : [-1.04, -0.68, 0.68, 1.04]) yard(id, a, 1.57, "sit", 0, -1, { up: 5, secs: 18 }); else yard(id, -0.95, 2.4, "sweep", 1, 0, { who: GROWN, col: -0.7 }); }
-    if (id === "inn") { if (lv >= 3) { const a = [1.8, 1.9, 1.95][lv - 3] + 0.72, up = plinthOf(id, lv) + 4; for (const [b, d] of [[-1.0, 1], [0.72, -1]]) yard(id, a, b, "tea", 0, d, { col: a, by: [[a - 0.4, 1.9]], up, secs: 22 }); yard(id, -1.7, 2.9, "sweep", 1, 0, { who: GROWN }); } else yard(id, 0.9, 2.4, "sweep", -1, 0, { who: GROWN }); }
-    if (id === "clinic") { if (lv >= 2) { yard(id, -1.15, 1.27, "water", -0.35, 1, { col: -0.7, by: [[-0.68, 1.27]], who: GROWN }); yard(id, -1.8, 1.27, "kneel", 0, 1, { col: -0.7, by: [[-0.68, 1.27]] }); } else yard(id, 0.9, 2.3, "sweep", -1, 0, { who: GROWN }); }
-    if (id === "dojo") { if (lv >= 3) { yard(id, 1.12, 1.85, "swing", 1, 0, { who: ABLE, up: 8 }); yard(id, 1.95, 1.85, "swing", -1, 0, { who: ABLE, up: 8 }); } else if (lv === 2) yard(id, 0.72, 1.9, "swing", 1, 0, { who: ABLE }); else yard(id, -1.0, 2.2, "swing", 0, 1, { who: ABLE, col: -0.7 }); }
-    if (id === "library") { if (lv >= 3) {
-      const up = 6, col = -1.35, w = [col, 4.05]; yard(id, -3.8, 2.75, "study", 1, 0, { col, by: [w, [-3.3, 3.95]], up, secs: 24 }); yard(id, -2.55, 3.82, "study", 0, -1, { col, by: [w], up, secs: 24 }); yard(id, -1.3, 2.75, "tea", -1, 0, { col, by: [[-1.05, 3.9]], up, secs: 20 }); yard(id, -3.78, 3.5, "browse", -1, 0, { col, by: [w, [-3.2, 3.98]], secs: 11 });
-      if (lv >= 4) yard(id, 3.8, 2.45, "browse", 0, -1, { col: 3.9, secs: 14 }); if (lv >= 5) for (const [b, d] of [[2.17, 1], [4.03, -1]]) yard(id, 2.15, b, "play", 0, d, { col: 1.1, by: [[1.1, b]], up, secs: 26 });
-    } else yard(id, 1.2, 2.25, "browse", 0, -1, { secs: 10 }); }
+    if (id === "hall") { yard(id, 1.55, 3.4, "sweep", -1, 0.2, { who: GROWN }); if (lv >= 2) yard(id, 3.2, 2.66, "browse", 0, -1, { col: 3.4, secs: 10 }); if (lv >= 1) for (const a of [2.15, 2.75]) yard(id, a, 4.14, "sit", 0, 1, { secs: 18 }); }
+    if (id === "ramen") { if (lv >= 2) for (const a of lv >= 3 ? [-1.04, -0.68] : [-1.04, -0.68, 0.68, 1.04]) yard(id, a, 1.57, "sit", 0, -1, { up: 5, secs: 18 }); else yard(id, -0.95, 2.4, "sweep", 1, 0, { who: GROWN, col: -0.7 }); }
+    if (id === "inn") { if (lv >= 3) { const a = 2.67, up = plinthOf(id) + 4; for (const [b, d] of [[-1.0, 1], [0.72, -1]]) yard(id, a, b, "tea", 0, d, { col: a, by: [[a - 0.4, 1.9]], up, secs: 22 }); yard(id, -1.7, 2.9, "sweep", 1, 0, { who: GROWN }); } else yard(id, 0.9, 2.4, "sweep", -1, 0, { who: GROWN }); }
+    if (id === "clinic") { if (lv >= 1) { yard(id, -1.15, 1.27, "water", -0.35, 1, { col: -0.7, by: [[-0.68, 1.27]], who: GROWN }); yard(id, -1.8, 1.27, "kneel", 0, 1, { col: -0.7, by: [[-0.68, 1.27]] }); } else yard(id, 0.9, 2.3, "sweep", -1, 0, { who: GROWN }); }
+    if (id === "dojo") { if (lv >= 3) { yard(id, 1.12, 1.85, "swing", 1, 0, { who: ABLE, up: 8 }); yard(id, 1.95, 1.85, "swing", -1, 0, { who: ABLE, up: 8 }); } else yard(id, -0.72, 2.3, "swing", -1, 0, { who: ABLE }); if (lv >= 4) { const o = { who: ABLE, by: [[5.3, 0.4], [5.0, -2.3]], col: 5.3 }; yard(id, 4.95, -2.3, "swing", -1, -0.4, o); } }
+    if (id === "library") {
+      const up = 6, col = -1.35, w = [col, 4.05];
+      if (lv >= 1 && lv < 5) yard(id, 1.25, 2.25, "browse", 0, -1, { secs: 10 }); if (lv >= 3) yard(id, 3.8, 2.45, "browse", 0, -1, { col: 3.9, secs: 14 });
+      if (lv >= 4) { yard(id, -3.8, 2.75, "study", 1, 0, { col, by: [w, [-3.3, 3.95]], up, secs: 24 }); yard(id, -2.55, 3.82, "study", 0, -1, { col, by: [w], up, secs: 24 }); yard(id, -1.3, 2.75, "tea", -1, 0, { col, by: [[-1.05, 3.9]], up, secs: 20 }); yard(id, -3.78, 3.5, "browse", -1, 0, { col, by: [w, [-3.2, 3.98]], secs: 11 }); }
+      if (lv >= 5) for (const [b, d] of [[2.17, 1], [4.03, -1]]) yard(id, 2.15, b, "play", 0, d, { col: 1.1, by: [[1.1, b]], up, secs: 26 });
+    }
     if (id === "bath") {
       const soak = (a, b, col, eb, seats) => seats.forEach(([dx, dy], i) => yard(id, col, eb + i * 0.02, "soak", 0, 1, { pool: [a, b, dx, dy], who: ABLE, secs: 26, dir: ["south-west", "south", "south-east"][i % 3] }));
-      if (lv === 2) soak(1.55, 1.35, 1.6, 2.2, [[-9, 0], [9, 2]]); if (lv === 3) soak(1.85, 0.75, 1.9, 1.95, [[-15, 2], [14, 2], [0, -5]]); if (lv >= 4) { soak(1.9, 0.6, 1.95, 2.0, [[-19, 3], [17, 4], [-2, -2]]); soak(-1.75, 1.85, -1.75, 2.85, [[-10, -21], [11, -19]]); }
+      if (lv >= 2) soak(1.9, 0.6, 1.95, 2.0, [[-19, 3], [17, 4], [-2, -2]]); if (lv >= 4) soak(-1.75, 1.85, -1.75, 2.85, [[-10, -21], [11, -19]]);
       if (lv < 2) yard(id, 0.95, 2.35, "sweep", -1, 0, { who: GROWN });
     }
   }
@@ -4053,8 +4097,8 @@ function spotsIn(S, D) {
   };
   decorOf(D).forEach(d => plant(d, true)); MAP_LAYOUT.woods.forEach(d => plant(d, false));
   // the pond garden: someone raking the gravel, someone looking out over the water
-  { const G = [GARDEN.c, GARDEN.r], up = 9, in_ = [[G[0] + 5.2, G[1]], [G[0] + 4.2, G[1], up]], add = (k, a, b, pose, dir, o) => out.push({ key: "g" + k, home: null, mine: true, at: [G[0] + a, G[1] + b], via: in_, node: [48, 54], back: 0, pose, dir, who: ANYONE, up, secs: 18, ...o });
-    add("rake", 1.75, -0.55, "sweep", look(0, -1), { who: GROWN }); add("view", 0.75, 0.05, "listen", look(-1, 0), { secs: 22 }); add("tidy", 3.2, 0.6, "sweep", look(0, 1), { who: GROWN }); }
+  { const G = [GARDEN.c, GARDEN.r], up = 9, gl = lvOf("hall"), in_ = [[G[0], G[1] - 5.2], [G[0], G[1] - 3.9, up]], add = (k, a, b, pose, dir, o) => out.push({ key: "g" + k, home: null, mine: true, at: [G[0] + a, G[1] + b], via: in_, node: [42, 48], back: 0, pose, dir, who: ANYONE, up, secs: 18, ...o });
+    if (gl >= 3) add("rake", 0.98, -2.5, "sweep", look(1, 0), { who: GROWN }); if (gl >= 5) add("view", 0, -0.35, "listen", look(0, 1), { secs: 22 }); add("tidy", -0.5, -2.7, "sweep", look(-1, 0), { who: GROWN }); }
   // the fields
   for (const r of [FIELD.r + 0.7, FIELD.r + 1.9]) out.push({ key: "f" + r, home: null, at: [FIELD.c - 2.98, r], via: [[48.6, r]], node: [48, Math.round(r)], back: 0, pose: "hoe", dir: "south-east", who: ABLE, secs: 20 });
   // somewhere to stop and talk: two places facing each other at the side of the road
@@ -4141,7 +4185,7 @@ const ROUTES = new Map();
 function planRoute(from, to, lvA = 2, lvB = 2) {
   const key = [from.key || from, to.key || to, lvA, lvB].join(">"); if (ROUTES.has(key)) return ROUTES.get(key);
   const A = MAP_PLOTS[from] || MAP_PLOTS.hall, B = MAP_PLOTS[to] || MAP_PLOTS.hall;
-  const front = (p, d) => p.flip ? [p.c + d, p.r] : [p.c, p.r + d];
+  const front = (p, d, o = 0) => p.flip ? [p.c + d, p.r + o] : [p.c + o, p.r + d];
   const s = from.node || front(A, LOT), e = to.node || front(B, LOT), k = (q) => q[0] + "," + q[1];
   const prev = new Map([[k(s), null]]), open = [s];
   while (open.length && !prev.has(k(e))) {
@@ -4154,8 +4198,8 @@ function planRoute(from, to, lvA = 2, lvB = 2) {
   }
   const mid = []; for (let q = e; q; q = prev.get(k(q))) mid.unshift(q);
   // [x, y, how far back it sorts]: in front of the building while on its steps
-  const spot = (p, d, z) => { const [c, r] = front(p, d); return [wx(c, r), wy(c, r) - z, Math.max(c + r, p.c + p.r + 1.6)]; };
-  const door = (p, id, lv) => { const h = plinthOf(id, lv), f = FRONT - (id === "dojo" && lv > 1 ? 0.35 : 0); const q = id === "hall" && lv >= 3 ? 0.62 : 0, run = stairRun(h) + q; return [spot(p, f + 0.07, h), spot(p, f + 0.26 + q, h), spot(p, f + 0.24 + run, 2), spot(p, f + 0.4 + run, 0)]; };
+  const spot = (p, d, z) => { const [c, r] = front(p, d, p === MAP_PLOTS.dojo ? SLIDE.dojo : 0); return [wx(c, r), wy(c, r) - z, Math.max(c + r, p.c + p.r + 1.6)]; };
+  const door = (p, id, lv) => { const h = plinthOf(id, lv), f = FRONT - FOOT[id][3]; const q = id === "hall" && lv >= 3 ? 0.62 : 0, run = stairRun(h) + q; return [spot(p, f + 0.07, h), spot(p, f + 0.26 + q, h), spot(p, f + 0.24 + run, 2), spot(p, f + 0.4 + run, 0)]; };
   const inTo = (q) => [...q.via, [...q.at, q.pool ? 0 : q.up || 0]].map(([c, r, h = 0]) => [wx(c, r), wy(c, r) - h, Math.max(c + r, q.back)]);
   const stops = [...(from.node ? inTo(from).reverse() : door(A, from, lvA)), ...mid.map(([c, r]) => [wx(c, r), wy(c, r), c + r]), ...(to.node ? inTo(to) : door(B, to, lvB).reverse())], out = [];
   for (let i = 0; i < stops.length - 1; i++) { const [a, b] = [stops[i], stops[i + 1]], n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 5)); for (let j = 0; j < n; j++) out.push([0, 1, 2].map(q => a[q] + (b[q] - a[q]) * j / n)); }
@@ -4374,7 +4418,7 @@ function VillageCanvas({ data, sim, dk, onOpen, onVillager, height, mode, onPlac
       }
       items.push({ depth: 37, draw: () => drawGate(ctx) });
       // the pond garden: its ground first, then the wall either side of the gate, so people can walk through
-      for (const [n, d] of [[1, 84], [2, 97.2], [3, 100.2], [4, 103.1]]) items.push({ depth: d, draw: () => { const e = buildingPic("garden", n, false), X = wx(GARDEN.c, GARDEN.r), Y = wy(GARDEN.c, GARDEN.r); ctx.drawImage(e.cv, X - e.ox, Y - e.oy, e.w, e.h); } });
+      const gl = Math.max(1, S.ledger.hallLv || 0); for (const [n, d] of [[1, 84], [2, 90.8], [3, 91.9], [4, 96.5]]) if (gl > 1 || n % 2) items.push({ depth: d, draw: () => { const e = buildingPic("garden", gl * 10 + n, false), X = wx(GARDEN.c, GARDEN.r), Y = wy(GARDEN.c, GARDEN.r); ctx.drawImage(e.cv, X - e.ox, Y - e.oy, e.w, e.h); } });
       { const e = thingPic("mill"), X = wx(MILL.c, MILL.r), Y = wy(MILL.c, MILL.r) - 6; items.push({ depth: MILL.c + MILL.r + 0.4, draw: () => { ctx.drawImage(e.cv, X - e.ox * 1.12, Y - e.oy * 1.12, e.w * 1.12, e.h * 1.12); drawWheel(ctx, T);  } }); }
       // the lampposts, each with a faint cone of light down to the road
       const post = thingPic("street-lamp"), night = SKY === "night";
@@ -7328,7 +7372,7 @@ export default function App() {
         return { ...d, town: { ...d.town, starter: STARTER_VERSION, decor: has ? decorOf(d) : [...decorOf(d), { id: "s-well", kind, c, r, free: true }] } }; });
       return;
     }
-    if (data.town.starter === 9) { update(d => ({ ...d, town: { ...d.town, starter: STARTER_VERSION, decor: clearDecor(decorOf(d)) } })); return; }
+    if (data.town.starter === 9 || data.town.starter === 10) { update(d => ({ ...d, town: { ...d.town, starter: STARTER_VERSION, decor: clearDecor(decorOf(d)) } })); return; }
     update(d => ({ ...d, town: { ...d.town, starter: STARTER_VERSION,
       decor: settleDecor(spreadDecor(decorOf(d).filter(x => !x.free))) } }));
   }, [data && data.town.starter]);
